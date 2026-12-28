@@ -1,11 +1,11 @@
 // Tests of viewer/junctions.js: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { junctionKey, junctionsOf, laySurface, rampStarts, withStreets } from './junctions.js'
-import { withChosen } from './joints.js'
+import { deckJunctions, junctionKey, junctionsOf, laySurface, rampStarts, withStreets } from './junctions.js'
+import { Joints, STATED, withChosen } from './joints.js'
 import { meetingPoints, tablesOfParts } from './meets.js'
 import { cutPacked, packLayer, unpackLayer } from './prepare.js'
-import { newBuffer, segmentStyle } from './segments.js'
+import { newBuffer, segmentPart, segmentStyle } from './segments.js'
 import { Grow } from './grow.js'
 
 const UNIT = 0.1
@@ -244,5 +244,23 @@ test('a part of the roads draws the surfaces of the whole map, each once', () =>
       return junctionsOf(part, UNIT, own, looks)
     })
     assert.deepEqual(told(parts), whole, `${count} parts`)
+  }
+})
+
+// four arms on a deck 6.5 m high, 60 m long
+const onDeck = (angles = [0, 90, 180, 270]) => angles.map(angle => { const [x, y] = way(angle); return { points: [[0, 0, 6.5], [x, y, 6.5]], spans: [1, 0, 0, 1] } })
+
+test('a junction on a deck has a surface of its own, and no junction on the ground has one there', () => {
+  const layer = layerOf([...onDeck(), ...star([0, 90, 180]).map(({ points }) => ({ points: points.map(([x, y]) => [x + 500, y]) }))])
+  const table = withStreets(layer, meetingPoints(layer, UNIT), UNIT)
+  assert.deepEqual([[...table.decks], [...table.streets].map(Boolean)], [[1, 0], [false, true]])
+  const { surfaceOf } = deckJunctions(layer, UNIT, table, looks)
+  const surface = surfaceOf(0)
+  sound(surface)
+  assert.equal(surface.arms.length, 4)
+  // a ramp that leaves a deck at a narrow angle has none
+  for (const angle of [15, 25]) {
+    const fork = layerOf(onDeck([0, angle, 180]))
+    assert.equal(deckJunctions(fork, UNIT, withStreets(fork, meetingPoints(fork, UNIT), UNIT), looks).surfaceOf(0), null)
   }
 })

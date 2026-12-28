@@ -40,6 +40,8 @@ import { pathToFileURL } from 'node:url'
 
 const [viewer, cityFile, terrainFile, east, north, ...lists] = process.argv.slice(2)
 const load = name => import(pathToFileURL(join(resolve(viewer), name)))
+const { deckGround } = await load('deck-ground.js')
+const { deckFloors } = await load('deck-floor.js')
 const [{ Pool }, { openCity, readCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { fitRoads }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { LEVEL, carriedBases, levelLine, segmentBases }, { shapedGround, streetsOf }, { readTerrain }, { waterTest }, { junctionsOf, withStreets }, { openingsOf }, trunks, { polygonClearance }, { waterLinePieces }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'shape.js', 'terrain.js', 'water.js', 'junctions.js', 'openings.js', 'trunks.js', 'green.js', 'prepare.js'].map(load))
 
 const bytes = path => {
@@ -115,7 +117,7 @@ const who = once('who', () => joints.whoGoesOn(layer, unit, table()))
 const fitted = once('fitted', () => {
   const own = unpackLayer(packLayer(fitRoads(layer, unit, trees || null)))
   if (surface) {
-    const { vertices, bases } = carriedBases(own, unit, surface)
+    const { vertices, bases } = carriedBases(own, unit, surface, meets.onAdded(deckGround(layer, unit, surface, table()), layer, own))
     own.carried = new Map(Array.from(vertices, (v, k) => [v, bases[k]]))
   }
   return own
@@ -133,7 +135,10 @@ const joined = once('joined', () => joints.withoutBreaks(fitted(), unit, meets.w
 // what the plain look draws off the ground is cut by, and the ground under it
 const standing = once('standing', () => {
   const base = kept(f => segmentBases(fitted(), f, unit, surface, own.heldOf(f, levelAt)))
-  const own = new joints.Joints(fitted(), unit, joined(), joints.STATED, { only: 'standing', baseOf: surface && base, levelAt: surface && levelAt })
+  // with the junctions on decks; those on the ground are lists of their own
+  const { decks, ahead } = withStreets(fitted(), joined(), unit)
+  const floors = deckFloors(fitted(), unit, { ...joined(), decks, ahead }, joints.STATED, under(fitted()).baseOf)
+  const own = new joints.Joints(fitted(), unit, { ...joined(), decks, ahead, floors }, joints.STATED, { only: 'standing', baseOf: surface && base, levelAt: surface && levelAt })
   return { own, base }
 })
 const lying = once('lying', () => new joints.Joints(fitted(), unit, joined(), looks(), { only: 'lying' }))

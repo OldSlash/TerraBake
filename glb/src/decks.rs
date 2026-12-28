@@ -3,9 +3,11 @@
 //! where they meet. Tunnels, and what is indoors or covered, are not drawn.
 use crate::{
     Cancel, City, Layer,
+    deck_floor::{Floors, Laid},
     drape::Ground,
     ground::{Opening, Openings},
     joints::{Climb, Cover, Cut, Joints, Look, Only, on_border},
+    junctions::Crossings,
     lines::{self, Clearance, Stretch, along_line, measured, miters, stations, stretches},
     mesh::{Mesh, Paint, Patch, Square, square_of},
     net::{Line, Mode, Net, P, State, between, midway},
@@ -189,6 +191,85 @@ impl Strip {
                         .map(|pair| ([corner(0), pair[0], pair[1]], edge)),
                 );
             }
+        }
+        out
+    }
+
+    /// What of it lies outside the stretches `covered`, each from its place on the left and on the right edge to another, as
+    /// strips of their own that end along the edge of what covers it.
+    fn uncovered(&self, covered: &[Covered]) -> Vec<Strip> {
+        let last = self.sections.len() - 1;
+        let [first, end] = [self.sections[0].s, self.sections[last].s];
+        let at = |[l, r]: [f64; 2]| {
+            let place = |s: f64| {
+                let beyond = self.sections.iter().position(|own| own.s >= s);
+                let n = beyond.unwrap_or(last).max(1);
+                let (a, b) = (&self.sections[n - 1], &self.sections[n]);
+                let t = if b.s > a.s {
+                    (s - a.s) / (b.s - a.s)
+                } else {
+                    0.
+                };
+                a.toward(b, t.clamp(0., 1.))
+            };
+            let (left, right, middle) = (place(l), place(r), place((l + r) / 2.));
+            Section {
+                at: [left.at[0], right.at[1]],
+                up: [
+                    left.up[0] + left.base - middle.base,
+                    right.up[1] + right.base - middle.base,
+                ],
+                s: (l + r) / 2.,
+                ..middle
+            }
+        };
+        let least = |ends: [f64; 2]| ends[0].min(ends[1]);
+        let most = |ends: [f64; 2]| ends[0].max(ends[1]);
+        let mut out = vec![];
+        let mut put = |from: Option<[f64; 2]>, to: Option<[f64; 2]>| {
+            let low = from.map_or(first - 1., most);
+            let high = to.map_or(end + 1., least);
+            if high - low <= 0.05 {
+                return;
+            }
+            let inside = |own: &&Section| own.s > low + 1e-3 && own.s < high - 1e-3;
+            let mut sections: Vec<Section> = from.map(at).into_iter().collect();
+            sections.extend(self.sections.iter().filter(inside));
+            sections.extend(to.map(at));
+            if sections.len() > 1 {
+                out.push(Strip {
+                    sections,
+                    core: [
+                        self.core[0].filter(|_| from.is_none()),
+                        self.core[1].filter(|_| to.is_none()),
+                    ],
+                    lip: [
+                        if from.is_none() {
+                            self.lip[0].clone()
+                        } else {
+                            vec![]
+                        },
+                        if to.is_none() {
+                            self.lip[1].clone()
+                        } else {
+                            vec![]
+                        },
+                    ],
+                });
+            }
+        };
+        let mut from = None;
+        for &[start, stop] in covered {
+            if most(stop) <= first || least(start) >= end {
+                continue;
+            }
+            if least(start) > first + 0.05 {
+                put(from, Some(start));
+            }
+            from = Some(stop);
+        }
+        if from.is_none_or(|from| least(from) < end - 0.05) {
+            put(from, None);
         }
         out
     }
@@ -454,6 +535,46 @@ fn strip(
     out
 }
 
+impl Strip {
+    /// Lets a walk follow the surface of a crossing on a bridge: `drapes`: the way along the part and the heights of its edges there,
+    /// `at`: how far along that the strip begins.
+    fn drape(&mut self, drapes: &[Vec<[f64; 3]>], at: f64) {
+        for places in drapes {
+            let (first, last) = (places[0][0] - at, places[places.len() - 1][0] - at);
+            // the sections the strip has, its ends among them
+            for own in &mut self.sections {
+                if own.s < first - 0.3 || own.s > last + 0.3 {
+                    continue;
+                }
+                let mut i = 0;
+                while i + 2 < places.len() && places[i + 1][0] - at < own.s {
+                    i += 1;
+                }
+                let (p, q) = (places[i], places[i + 1]);
+                let t = ((own.s - p[0] + at) / (q[0] - p[0])).clamp(0., 1.);
+                own.up = [1, 2].map(|k| p[k] + t * (q[k] - p[k]) - own.base);
+            }
+            for [s, left, right] in places {
+                let s = s - at;
+                let n = self.sections.iter().position(|own| own.s >= s);
+                let Some(n) = n.filter(|&n| n > 0 && self.sections[n].s - s >= 0.01) else {
+                    continue;
+                };
+                let (p, q) = (&self.sections[n - 1], &self.sections[n]);
+                let t = if q.s > p.s {
+                    (s - p.s) / (q.s - p.s)
+                } else {
+                    0.
+                };
+                let mut own = p.toward(q, t);
+                own.up = [left - own.base, right - own.base];
+                own.s = s;
+                self.sections.insert(n, own);
+            }
+        }
+    }
+}
+
 /// Metres from an end of a stretch that is `long` to a place `s` metres along it.
 fn away(end: usize, long: f64, s: f64) -> f64 {
     if end == 0 { s } else { long - s }
@@ -587,6 +708,23 @@ fn cuts(
 
 /// Where the left and the right edge of a stretch are left out: from where to where in metres along it.
 type Gaps = [Vec<[f64; 2]>; 2];
+
+/// A stretch of a strip that lies beneath another way: where it begins on the left and on the right edge, and where it ends.
+type Covered = [[f64; 2]; 2];
+
+/// Where both edges of a line lie beneath another, of the stretches of either.
+fn beneath([left, right]: &Gaps) -> Vec<Covered> {
+    let mut out = vec![];
+    for [a, b] in left {
+        for [c, d] in right {
+            if b.min(*d) - a.max(*c) > 0.05 {
+                out.push([[*a, *c], [*b, *d]]);
+            }
+        }
+    }
+    out.sort_by(|p, q| p[0][0].total_cmp(&q[0][0]));
+    out
+}
 
 /// What the stretches of an edge leave of it, before the first and after the last too.
 fn outside(stretches: &[[f64; 2]]) -> Vec<[f64; 2]> {
@@ -780,9 +918,54 @@ struct Drawer<'a> {
     sheets: Sheets,
     openings: Openings,
     decks: Vec<piers::Deck>,
+    floors: Floors,
 }
 
 impl Drawer<'_> {
+    /// The surfaces of the crossings up on bridges, in the colour of their widest road, and the floor between their walks in that
+    /// of these.
+    fn floor(&mut self) {
+        let thick = self.thickness.deck;
+        for Laid {
+            line,
+            paved,
+            surface,
+        } in std::mem::take(&mut self.floors.laid)
+        {
+            let way = if paved {
+                rules::way_of(1, rules::FOOTWAY)
+            } else {
+                self.net.lines[line].way
+            };
+            let colour = rules::bridge_tint(way.colour);
+            let place = |n: usize, by: f64| -> Place {
+                let [x, y, up] = surface.places[n];
+                [x, y, up + by]
+            };
+            for corners in &surface.index {
+                let square = square_of([place(corners[0], 0.)[0], place(corners[0], 0.)[1]]);
+                let sheets = &mut self.sheets;
+                sheets.floor(square, colour, corners.map(|n| place(n, 0.)), Seen::Above);
+                let under = corners.map(|n| place(n, -thick));
+                sheets.floor(square, rules::CONCRETE, under, Seen::Below);
+            }
+            for (line, bare) in &surface.sides {
+                for (ends, _) in line.windows(2).zip(bare).filter(|(_, bare)| **bare) {
+                    let [a, b] = [ends[0], ends[1]].map(|n| place(n, 0.));
+                    let square = square_of([a[0], a[1]]);
+                    let from = [b[1] - a[1], a[0] - b[0]];
+                    for (colour, low, high) in [
+                        (rules::CONCRETE, -thick, 0.),
+                        (rules::PARAPET, 0., rules::PARAPET_M),
+                    ] {
+                        let ends = [a, b].map(|p| ([p[0], p[1]], [p[2] + low, p[2] + high]));
+                        self.sheets.wall(square, colour, ends, from);
+                    }
+                }
+            }
+        }
+    }
+
     fn part(&mut self, line: usize, part: usize) {
         let net = self.net;
         let own = &net.lines[line];
@@ -802,9 +985,23 @@ impl Drawer<'_> {
             } else {
                 cuts(net, &mut self.joints, line, part, stretch)
             };
-            let Some(cuts) = cuts else {
+            let Some(mut cuts) = cuts else {
                 continue;
             };
+            // an end in place of which the surface of a crossing lies has no corners cut for what it meets
+            let long = net.length(stretch.from, stretch.to);
+            let at = net.length(net.parts[part].vertices.start, stretch.from);
+            let hidden: Vec<[f64; 2]> = if rail || !stretch.state.bridge {
+                vec![]
+            } else {
+                let own = self.floors.hidden(part).iter();
+                own.map(|span| span.map(|s| s - at)).collect()
+            };
+            for (cut, s) in cuts.iter_mut().zip([0., long]) {
+                if hidden.iter().any(|[p, q]| s > p - 0.01 && s < q + 0.01) {
+                    *cut = None;
+                }
+            }
             let vertices = &net.parts[part].vertices;
             let (miters, bases) = laid.get_or_insert_with(|| {
                 (
@@ -816,7 +1013,7 @@ impl Drawer<'_> {
             let bases = bases
                 .as_deref()
                 .map(|bases| &bases[stretch.from - first..=stretch.to - first]);
-            let strip = strip(
+            let mut strip = strip(
                 net,
                 part,
                 stretch,
@@ -825,24 +1022,51 @@ impl Drawer<'_> {
                 bases,
                 &cuts,
             );
-            let long = net.length(stretch.from, stretch.to);
-            let none = unbegun(&cuts, long);
+            if own.way.light && stretch.state.bridge {
+                strip.drape(self.floors.drapes(part), at);
+            }
+            let mut none = unbegun(&cuts, long);
+            let hidden: Vec<[f64; 2]> = (hidden.into_iter())
+                .filter(|[p, q]| *q > 0. && *p < long)
+                .collect();
+            none.iter_mut().for_each(|none| none.extend(&hidden));
             // where its edges are open for others that come in
             let mut gaps = none.clone();
             // and where a parapet would stand within a deck that meets this one
             let mut inner = Gaps::default();
+            // and where a walk lies in a road or in tracks, which are drawn over it as on the ground
+            let mut covered = vec![];
             if !rail && (stretch.mode == Mode::Sunken || stretch.state.bridge) {
                 let mouths = mouths.get_or_insert_with(|| self.joints.mouths(line, part));
-                let at = net.length(vertices.start, stretch.from);
                 for (gaps, mouths) in gaps.iter_mut().zip(mouths) {
                     gaps.extend(mouths.iter().map(|mouth| mouth.map(|s| s - at)));
                 }
                 if stretch.state.bridge {
-                    let within = within.get_or_insert_with(|| self.joints.within(line, part));
+                    let within = within.get_or_insert_with(|| {
+                        let mut within = self.joints.within(line, part);
+                        for (edges, open) in within.edges.iter_mut().zip(self.floors.open(part)) {
+                            edges.extend(open);
+                        }
+                        within
+                    });
                     let to = at + long;
-                    for (inner, within) in inner.iter_mut().zip(within) {
+                    for (inner, within) in inner.iter_mut().zip(&within.edges) {
                         let own = within.iter().filter(|[p, q]| *q > at && *p < to);
                         inner.extend(own.map(|gap| gap.map(|s| s - at)));
+                    }
+                    if own.way.light {
+                        let from = |ends: [f64; 2]| ends.map(|s| s - at);
+                        covered = beneath(&within.under);
+                        covered.iter_mut().for_each(|own| *own = own.map(from));
+                    }
+                    if !hidden.is_empty() {
+                        let apart = |[a, b]: &Covered| {
+                            let (from, to) = (a[0].min(a[1]), b[0].max(b[1]));
+                            !hidden.iter().any(|[p, q]| from < q + 1. && to > p - 1.)
+                        };
+                        covered.retain(apart);
+                        covered.extend(hidden.iter().map(|[p, q]| [[*p; 2], [*q; 2]]));
+                        covered.sort_by(|p, q| p[0][0].total_cmp(&q[0][0]));
                     }
                 }
             }
@@ -852,7 +1076,7 @@ impl Drawer<'_> {
                     stretch,
                     &strip,
                     &cuts,
-                    (&none, &gaps, &inner),
+                    (&none, &gaps, &inner, &covered),
                     bases.is_some(),
                 );
                 self.pier_deck(own, stretch, bases, &cuts);
@@ -874,20 +1098,41 @@ impl Drawer<'_> {
         stretch: &Stretch,
         strip: &Strip,
         cuts: &Ends,
-        (none, gaps, inner): (&Gaps, &Gaps, &Gaps),
+        (none, gaps, inner, covered): (&Gaps, &Gaps, &Gaps, &[Covered]),
         on_ground: bool,
     ) {
         let bridge = stretch.state.bridge;
-        let mut body = Body {
-            sheets: &mut self.sheets,
-            strip,
+        let seen = if covered.is_empty() {
+            vec![]
+        } else {
+            strip.uncovered(covered)
         };
+        let seen: Vec<&Strip> = if covered.is_empty() {
+            vec![strip]
+        } else {
+            seen.iter().collect()
+        };
+        let covered_on = |side: usize| covered.iter().map(move |[p, q]| [p[side], q[side]]);
         let top = if bridge {
             rules::bridge_tint(line.way.colour)
         } else {
             line.way.colour
         };
-        body.floor(top, |up| up, Seen::Above);
+        // a walk lies on what it crosses in one plane, and tracks over the surface of a crossing
+        let over = match line.way.name {
+            _ if !bridge => 0.,
+            _ if line.way.light => rules::WALK_M,
+            "tram" | "light_rail" => rules::RAIL_M,
+            _ => 0.,
+        };
+        for strip in &seen {
+            let sheets = &mut self.sheets;
+            Body { sheets, strip }.floor(top, |up| up + over, Seen::Above);
+        }
+        let mut body = Body {
+            sheets: &mut self.sheets,
+            strip,
+        };
         // a deck has an underside; a ramp of a road or rail stands on sides down to the ground, that of a
         // light way is a thin deck, open below
         let slab = bridge || line.way.light;
@@ -899,17 +1144,21 @@ impl Drawer<'_> {
             _ => 0.,
         };
         for (side, (none, inner)) in none.iter().zip(inner).enumerate() {
-            let flank = |up: f64| [bottom(up), up];
+            let flank = |up: f64| [bottom(up), up + over];
             let gaps = [none.as_slice(), inner.as_slice()].concat();
             body.wall(rules::CONCRETE, side, false, flank, &gaps);
             // within another deck only a step of some centimetres shows of it: a line of concrete there would blink
             if !inner.is_empty() {
-                let gaps = [none.as_slice(), &outside(inner)].concat();
+                let mut gaps = [none.as_slice(), &outside(inner)].concat();
+                gaps.extend(covered_on(side));
                 body.wall(top, side, false, flank, &gaps);
             }
         }
         if slab {
-            body.floor(rules::CONCRETE, bottom, Seen::Below);
+            for strip in &seen {
+                let sheets = &mut *body.sheets;
+                Body { sheets, strip }.floor(rules::CONCRETE, bottom, Seen::Below);
+            }
         }
         // the tracks of a viaduct are lines side by side: no parapet between them
         let railed = bridge && !line.rail();
@@ -965,7 +1214,8 @@ impl Drawer<'_> {
                 }
                 if stretch.state.joined & bit != 0 {
                     let kerb = |up: f64| [up, up + rules::KERB_M];
-                    body.wall(rules::PARAPET, side, false, kerb, gaps);
+                    let gaps: Vec<_> = gaps.iter().copied().chain(covered_on(side)).collect();
+                    body.wall(rules::PARAPET, side, false, kerb, &gaps);
                 } else {
                     let rail = |up: f64| [up, up + rules::PARAPET_M];
                     let gaps = [gaps.as_slice(), inner[side].as_slice()].concat();
@@ -1114,10 +1364,15 @@ pub fn layers(
     if on.is_some() {
         joints.hang();
     }
+    let crossings = Crossings::new(roads);
+    let floors = Floors::new(net, &roads.table.points, &crossings, |line| {
+        joints.base_alone(line)
+    });
     let mut drawer = Drawer {
         net,
         ground,
         joints,
+        floors,
         thickness: Thickness::new(city),
         sheets: Sheets::default(),
         openings: vec![],
@@ -1135,6 +1390,7 @@ pub fn layers(
             }
         }
     }
+    drawer.floor();
     let Drawer {
         mut sheets,
         openings,

@@ -54,11 +54,16 @@ pub mod shape {
     /// `RIM` it goes.
     pub const SIDE: f64 = 0.2;
     pub const DEEP_M: f64 = 1.5;
-    pub const FAR_M: f64 = 90.0;
+    pub const FAR_M: f64 = 160.0;
+    /// The sine of the angle from which on a way crosses another and does not run along it.
+    pub const ACROSS: f64 = 0.5;
     pub const RIM: f64 = 0.1;
     /// From where a deck begins, and beside a deck, that are near it.
     pub const NEAR_M: f64 = 150.0;
     pub const UNDER_M: f64 = 10.0;
+    /// Within so many metres before a deck a way falls from the edge of what the deck crosses, by so many at least.
+    pub const BRINK_M: f64 = 25.0;
+    pub const BANK_LOW_M: f64 = 1.0;
     /// At most between the places of a street or a shore.
     pub const STEP_M: f64 = 10.0;
     /// What the mesh may leave a street by, and how high a bank may stand above its water, before
@@ -349,6 +354,9 @@ pub fn way_of(kind: i16, class: u8) -> Way {
     *table.get(usize::from(class)).unwrap_or(&table[0])
 }
 
+/// The class of the walks, whose colour the floor between the decks of a crossing has.
+pub const FOOTWAY: u8 = 11;
+
 /// The colour of a way on a bridge.
 pub fn bridge_tint(colour: Colour) -> Colour {
     let mix = |c: u8, with: u32| ((3 * u32::from(c) + with + 2) / 4) as u8;
@@ -401,6 +409,10 @@ pub const KERB_M: f64 = 0.2;
 /// So far a carriageway lies below the walks and rails beside it on one deck, in the looks that draw it as
 /// wide as it has room.
 pub const SUNK_M: f64 = 0.12;
+/// A walk on a deck lies so far over tracks and lanes at its height.
+pub const WALK_M: f64 = 0.03;
+/// And tracks that run in streets, over the surface of a crossing, as on the ground.
+pub const RAIL_M: f64 = 0.09;
 /// The lowest underside of a deck that gets piers.
 pub const PIER_MIN_M: f64 = 3.0;
 pub const PIER_SPACING_ROAD_M: f64 = 30.0;

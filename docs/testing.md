@@ -215,7 +215,7 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   lines, towers and trees, each body seen from outside; the golden files' meshes against those the
   viewer's modules build.
 - `tests/ground.rs`: the height of the shaped ground, and what shows on top at each place, against the
-  viewer's modules; water that is level under a bridge and falls along a river.
+  viewer's modules; water that is level under a bridge, falls along a river and stands over no low bridge.
 - `tests/rules.rs`: every width, height and colour of the crate equal to the viewer's, read from
   its modules. A change of the plain look fails here until the export follows it.
 - In the modules: the outlines cut into triangles (courts, repeated points, outlines that touch or

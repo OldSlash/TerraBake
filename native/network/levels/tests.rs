@@ -2,24 +2,52 @@
 //! decimetres at places along a line.
 use super::*;
 
-const RAIL: &str = "rail/standard_gauge";
+pub(in super::super) const RAIL: &str = "rail/standard_gauge";
 const TRAM: &str = "rail/tram";
-const STREET: &str = "road/residential";
-const WALK: &str = "road/footway";
+pub(in super::super) const STREET: &str = "road/residential";
+pub(in super::super) const WALK: &str = "road/footway";
 
 /// Lines by name: class, points in metres, level, whether it is a bridge, and the connectors
 /// with the metres along the line.
 #[derive(Default)]
-struct Town {
+pub(in super::super) struct Town {
     lines: Vec<Segment>,
 }
 impl Town {
-    fn line(
+    pub(in super::super) fn line(
         &mut self,
         id: &str,
         class: &str,
         pts: &[P],
         (level, bridge): (i32, bool),
+        connectors: &[(&str, f64)],
+    ) {
+        let flags = if bridge {
+            r#"[{"values":["is_bridge"]}]"#
+        } else {
+            ""
+        };
+        self.flagged(id, class, pts, (level, flags), connectors);
+    }
+    /// A tunnel along y = 1000.
+    pub(in super::super) fn tunnel(
+        &mut self,
+        id: &str,
+        class: &str,
+        x: [f64; 2],
+        level: i32,
+        at: &[(&str, f64)],
+    ) {
+        let at: Vec<_> = at.iter().map(|c| (c.0, c.1 - x[0])).collect();
+        let flags = r#"[{"values":["is_tunnel"]}]"#;
+        self.flagged(id, class, &x.map(|x| [x, 1000.]), (level, flags), &at);
+    }
+    fn flagged(
+        &mut self,
+        id: &str,
+        class: &str,
+        pts: &[P],
+        (level, flags): (i32, &str),
         connectors: &[(&str, f64)],
     ) {
         let s = settings::shipped().unwrap();
@@ -34,11 +62,7 @@ impl Town {
             subtype,
             class,
             subclass: "",
-            flags: if bridge {
-                r#"[{"values":["is_bridge"]}]"#
-            } else {
-                ""
-            },
+            flags,
             levels: &json!([{ "value": level }]).to_string(),
             widths: "",
             connectors: &json!(connectors).to_string(),
@@ -56,7 +80,14 @@ impl Town {
             .push(parse(row, &line, &g, &s, &fields).expect("a segment"));
     }
     /// A line along y = 1000 from `x`, with a vertex at every connector.
-    fn along(&mut self, id: &str, class: &str, x: [f64; 2], how: (i32, bool), at: &[(&str, f64)]) {
+    pub(in super::super) fn along(
+        &mut self,
+        id: &str,
+        class: &str,
+        x: [f64; 2],
+        how: (i32, bool),
+        at: &[(&str, f64)],
+    ) {
         let mut pts = vec![x[0]];
         pts.extend(at.iter().map(|c| c.1).filter(|&c| c > x[0] && c < x[1]));
         pts.push(x[1]);
@@ -65,12 +96,18 @@ impl Town {
         self.line(id, class, &pts, how, &at);
     }
     /// A line of level 0 across y = 1000 at `x`, sharing the connector there if it has one.
-    fn across(&mut self, id: &str, class: &str, x: f64, connector: Option<&str>) {
+    pub(in super::super) fn across(
+        &mut self,
+        id: &str,
+        class: &str,
+        x: f64,
+        connector: Option<&str>,
+    ) {
         let pts = [[x, 940.], [x, 1000.], [x, 1060.]];
         let at: Vec<_> = connector.iter().map(|&c| (c, 60.)).collect();
         self.line(id, class, &pts, (0, false), &at);
     }
-    fn bake(self) -> Baked {
+    pub(in super::super) fn bake(self) -> Baked {
         let mut tiles = Tiles::from([([0, 0], vec![])]);
         let mut stats = report::Chunk::default();
         let s = settings::shipped().unwrap();
@@ -97,16 +134,16 @@ fn grid() -> Grid {
     Grid::new([137.64, 36.26], None, 10000., 0.1).unwrap()
 }
 
-struct Baked {
+pub(in super::super) struct Baked {
     lines: HashMap<String, (Vec<P>, Vec<i32>)>,
     stats: report::Chunk,
 }
 impl Baked {
-    fn heights(&self, id: &str) -> &[i32] {
+    pub(in super::super) fn heights(&self, id: &str) -> &[i32] {
         &self.lines[id].1
     }
     /// The height of a line along y = 1000 at `x`.
-    fn at(&self, id: &str, x: f64) -> f64 {
+    pub(in super::super) fn at(&self, id: &str, x: f64) -> f64 {
         let (pts, zs) = &self.lines[id];
         let i = pts.partition_point(|p| p[0] <= x).clamp(1, pts.len() - 1);
         let t = (x - pts[i - 1][0]) / (pts[i][0] - pts[i - 1][0]);
@@ -114,7 +151,7 @@ impl Baked {
         a + (b - a) * t
     }
     /// The steepest metre per metre of a line, its heights rounded to decimetres.
-    fn steepest(&self, id: &str) -> f64 {
+    pub(in super::super) fn steepest(&self, id: &str) -> f64 {
         let (pts, zs) = &self.lines[id];
         (pts.windows(2).zip(zs.windows(2)))
             .map(|(p, z)| (f64::from((z[1] - z[0]).abs()) - 1.).max(0.) / 10. / len(p[0], p[1]))

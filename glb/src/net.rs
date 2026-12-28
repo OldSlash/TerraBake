@@ -11,6 +11,9 @@ use crate::{
 };
 use std::{collections::HashMap, ops::Range};
 
+/// So high over the land, in metres, lies a deck beside its foot at least, if the file has it that high.
+const FOOT_OVER_M: f64 = 0.1;
+
 /// A place or a way in the plane: east, north.
 pub(crate) type P = [f64; 2];
 
@@ -457,6 +460,33 @@ impl Net {
             };
             below + t * (above - below)
         }));
+        // What rises from the ground does not dip into it before that falls away: where the way to the next anchor leads down
+        // a bank, the street would end in the land on top of it.
+        let own = out.len() - n;
+        let mut ahead = 0..n;
+        let mut back = (0..n).rev();
+        let ways: [(&mut dyn Iterator<Item = usize>, usize); 2] = [(&mut ahead, 1), (&mut back, 0)];
+        for (way, before) in ways {
+            let mut on = false;
+            for i in way {
+                let z = self.zs[a + i] / 10.;
+                if z == 0. {
+                    on = true;
+                    continue;
+                }
+                if !on {
+                    continue;
+                }
+                let least = ground.surface_at(self.places[a + i]) + z.min(FOOT_OVER_M) - z;
+                on = z > 0.
+                    && !tunnel(i - before)
+                    && known(i).is_none()
+                    && least > out[own + i] + 0.05;
+                if on {
+                    out[own + i] = least;
+                }
+            }
+        }
     }
 }
 

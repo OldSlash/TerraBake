@@ -2,7 +2,7 @@
   "files": {
     "grid/135/-18_3874.city.parquet": "52a4471a13026826cf698ade9c6106cfe6e9ceaf9d51a033f6dc0c369e153286",
     "grid/135/-18_3874.sources.parquet": "c062d94723ca270b083063f27c6ebcb1a68b1eefea37839922724439d3ef1106",
-    "grid/135/-18_3875.city.parquet": "8940d0b102af4fd74cc247c448fd85841a40239c3616fa5be654bfe42cd9a9ac",
+    "grid/135/-18_3875.city.parquet": "5c61ddc8703cd92e166c9ffb2d53ca32ef85febeee5508cc3ead446b34d38d4e",
     "grid/135/-18_3875.sources.parquet": "498fc75539774553b611011d4d34889ffdfce51f074dc824b9987b1597096bd2",
     "grid/135/-19_3874.city.parquet": "9eab70603f6404c63fcb662afc5eb4ef3514f764d5c7d4a0049d65ee3b8e73e0",
     "grid/135/-19_3874.sources.parquet": "ef6ec3cba10ec58d2d4cf132c21bee393b6c95e9ec3823889df11990143b8de2",
@@ -32,6 +32,7 @@
             "segments": {
               "heights": {
                 "clearances short": 0,
+                "crossing vertices inserted": 1,
                 "crossings checked": 1,
                 "decks raised": 0,
                 "nodes where a ramp did not fit": 0,
@@ -273,9 +274,9 @@
             "none": 2
           },
           "vertices_per_segment": {
-            "mean": 5.0,
-            "median": 5.0,
-            "p95": 5.9
+            "mean": 5.5,
+            "median": 5.5,
+            "p95": 6.85
           },
           "with_several_parts": 0
         },
@@ -681,9 +682,9 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 9097.0,
-        "bytes_per_line_vertex": 128.667,
-        "file_bytes": 9097,
+        "bytes_per_km2": 9103.0,
+        "bytes_per_line_vertex": 111.143,
+        "file_bytes": 9103,
         "header_bytes": 7699,
         "layers": {
           "road_points": {
@@ -833,16 +834,16 @@
                 "stored": 34
               },
               "xs": {
-                "raw": 53,
-                "stored": 55
+                "raw": 57,
+                "stored": 58
               },
               "y0": {
                 "raw": 25,
                 "stored": 34
               },
               "ys": {
-                "raw": 53,
-                "stored": 58
+                "raw": 57,
+                "stored": 61
               },
               "zs": {
                 "raw": 42,
@@ -850,17 +851,17 @@
               }
             },
             "features": 2,
-            "raw": 653,
-            "stored": 772,
-            "vertices": 6
+            "raw": 661,
+            "stored": 778,
+            "vertices": 7
           }
         },
         "side_files_bytes": 1338,
         "tiles": {
           "count": 1,
-          "largest_bytes": 9097,
-          "median_bytes": 9097.0,
-          "smallest_bytes": 9097,
+          "largest_bytes": 9103,
+          "median_bytes": 9103.0,
+          "smallest_bytes": 9103,
           "without_features": 0
         }
       },
@@ -900,6 +901,7 @@
             "segments": {
               "heights": {
                 "clearances short": 0,
+                "crossing vertices inserted": 1,
                 "crossings checked": 1,
                 "decks raised": 0,
                 "nodes where a ramp did not fit": 0,

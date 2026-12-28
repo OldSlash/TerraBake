@@ -18,6 +18,7 @@
 // number of its class, so that classes can be switched off by rebuilding the index.
 
 import { listOf, lengthOf } from './lists.js'
+import { hiddenOf, openFor } from './deck-floor.js'
 import { free } from './free.js'
 import { Buckets, Grow } from './grow.js'
 import { GroundCuts, alongLine, shifted, stationsOf } from './joints.js'
@@ -31,6 +32,9 @@ export const MITER_LIMIT = 2.5
 export const PARAPET_M = 1.0
 export const KERB_M = 0.2 // where a deck goes on beyond the edge (road-room.js)
 export const SUNK_M = 0.12 // a carriageway on such a deck lies this far below its walks and rails
+export const RAIL_M = 0.09 // and tracks that run in streets, over the surface of a crossing (junctions.js), as on the ground
+export const IN_STREETS = new Set(['tram', 'light_rail'])
+export const WALK_M = 0.03 // a walk on a deck lies over tracks and lanes at its height
 export const PIER_MIN_M = 3 // the lowest underside that gets piers
 export const PIER_SPACING_M = { road: 30, rail: 12, light: 15 }
 export const DECK_THICKNESS_M = 1.5 // when the file's header does not say
@@ -88,6 +92,8 @@ export function segmentStyle (kind, classCode) {
   const [width, colour, rank] = (rail ? RAIL_STYLE : ROAD_STYLE)[name] || (rail ? RAIL_STYLE.unknown : ROAD_STYLE.unknown)
   return { name, group: rail ? 'rail' : 'road', width, colour, rank, light: !rail && LIGHT.has(name) }
 }
+
+const PAVED = segmentStyle(1, Object.keys(ROAD_CLASSES).find(code => ROAD_CLASSES[code] === 'footway'))
 
 export function bridgeTint (colour) {
   return [Math.round(colour[0] * 0.75 + 200 * 0.25), Math.round(colour[1] * 0.75 + 120 * 0.25), Math.round(colour[2] * 0.75 + 60 * 0.25)]
@@ -451,6 +457,72 @@ function upright (buffer, places, low, high, colour, cls) {
     vertex(buffer, x, high(y) + lift, z, colour)
   }
   faces(buffer, base, places.length, cls)
+}
+
+// Where both edges of a line lie beneath another, of the stretches of either: [[from on the left, on the right], [to on the left, on the right]].
+function beneath ({ left, right } = { left: [], right: [] }) {
+  const out = []
+  for (const [a, b] of left) for (const [c, d] of right) if (Math.min(b, d) - Math.max(a, c) > 0.05) out.push([[a, c], [b, d]])
+  return out.sort((p, q) => p[0][0] - q[0][0])
+}
+
+// Lets a walk follow the surface of a crossing on a bridge: `drapes`: of deck-floor.js, `at`: how far along its part the strip begins.
+function draped (points, drapes, at) {
+  for (const { places } of drapes) {
+    const [first, last] = [places[0] - at, places[places.length - 3] - at]
+    // the points the strip has, its ends among them
+    for (const p of points) {
+      if (p.s < first - 0.3 || p.s > last + 0.3) continue
+      let i = 0
+      while (i + 6 < places.length && places[i + 3] - at < p.s) i += 3
+      const t = Math.max(0, Math.min(1, (p.s - places[i] + at) / (places[i + 3] - places[i])))
+      p.ly = places[i + 1] + t * (places[i + 4] - places[i + 1]) - p.b
+      p.ry = places[i + 2] + t * (places[i + 5] - places[i + 2]) - p.b
+    }
+    for (let i = 0; i < places.length; i += 3) {
+      const s = places[i] - at
+      const n = points.findIndex(p => p.s >= s)
+      if (n < 1 || points[n].s - s < 0.01) continue
+      const [p, q] = [points[n - 1], points[n]]
+      const t = q.s > p.s ? (s - p.s) / (q.s - p.s) : 0
+      const own = {}
+      for (const key of ['lx', 'ly', 'lz', 'rx', 'ry', 'rz', 'b']) own[key] = p[key] + t * (q[key] - p[key])
+      points.splice(n, 0, { ...own, s, ly: places[i + 1] - own.b, ry: places[i + 2] - own.b })
+    }
+  }
+}
+
+// What of the points of a strip lies outside such stretches, as strips of their own that end along the edge of what covers it.
+function uncovered (points, stretches) {
+  const [first, last] = [points[0].s, points[points.length - 1].s]
+  const at = ([l, r]) => {
+    const mid = (s, keys) => {
+      const beyond = points.findIndex(p => p.s >= s)
+      const n = beyond < 0 ? points.length - 1 : Math.max(1, beyond)
+      const [p, q] = [points[n - 1], points[n]]
+      const t = q.s > p.s ? Math.max(0, Math.min(1, (s - p.s) / (q.s - p.s))) : 0
+      return keys.map(key => p[key] + t * (q[key] - p[key]))
+    }
+    const [[lx, ly, lz, lb], [rx, ry, rz, rb], [b]] = [mid(l, ['lx', 'ly', 'lz', 'b']), mid(r, ['rx', 'ry', 'rz', 'b']), mid((l + r) / 2, ['b'])]
+    return { lx, ly: ly + lb - b, lz, rx, ry: ry + rb - b, rz, b, s: (l + r) / 2 }
+  }
+  const out = []
+  const put = (from, to) => {
+    const [low, high] = [from ? Math.max(...from) : first - 1, to ? Math.min(...to) : last + 1]
+    if (high - low <= 0.05) return
+    const own = points.filter(p => p.s > low + 1e-3 && p.s < high - 1e-3)
+    if (from) own.unshift(at(from))
+    if (to) own.push(at(to))
+    if (own.length > 1) out.push(own)
+  }
+  let from = null
+  for (const [start, end] of stretches) {
+    if (Math.max(...end) <= first || Math.min(...start) >= last) continue
+    if (Math.min(...start) > first + 0.05) put(from, start)
+    from = end
+  }
+  if (!from || Math.min(...from) < last - 0.05) put(from, null)
+  return out
 }
 
 // What the stretches [from, to] of a line leave, before the first and after the last too.
@@ -966,11 +1038,19 @@ export function segmentPart (layer, features, unit, options = {}) {
           e = last + 1
           continue
         }
+        // an end in place of which a surface lies has no corners cut for what it meets
+        const at = length(a, e)
+        const taken = s.bridge && !s.enclosed && style.group !== 'rail' && joints?.table?.floors ? hiddenOf(joints.table.floors, p).map(([p, q]) => [p - at, q - at]) : []
+        const bare = [0, length(e, last + 1)].map(s => taken.some(([p, q]) => s > p - 0.01 && s < q + 0.01))
+        bare.forEach((is, k) => { if (is) cuts[k] = null })
         const points = hidden(e) || (md === 'ground' && !s.enclosed) ? null : pointsOf(e, last + 1, half, sunk, cuts)
+        if (points && s.bridge && style.light && joints?.table?.floors) draped(points, joints.table.floors.drapes.filter(({ part }) => part === p), at)
         // where its edges are open for others that come in
         const gaps = { left: null, right: null }
         // and where a parapet would stand within a deck that meets this one
         const inner = { left: [], right: [] }
+        // where a walk lies in a road or in tracks, which are drawn over it as on the ground
+        let covered = []
         // and where they have not begun: at the same places in every look, whose vertices are carried from one to the
         // other by their number (roads.js `besideBodies`)
         const none = { left: [], right: [] }
@@ -982,13 +1062,22 @@ export function segmentPart (layer, features, unit, options = {}) {
           })
         }
         if (joints && points && !s.enclosed && (md === 'sunken' || s.bridge)) {
-          mouths ??= joints.openOf(p, () => ({ ...joints.mouths(f, a, b - 1), within: style.group === 'rail' ? inner : joints.within(f, a, b - 1) }))
-          const at = length(a, e)
+          mouths ??= joints.openOf(p, () => {
+            const rail = style.group === 'rail'
+            const open = joints.mouths(f, a, b - 1)
+            const within = rail ? inner : joints.within(f, a, b - 1)
+            const floor = !rail && joints.table?.floors ? openFor(joints.table.floors, p) : null
+            return { left: open.left, right: open.right, within: floor ? { left: [...within.left, ...floor.left], right: [...within.right, ...floor.right] } : within, under: style.light ? beneath(within.under) : [] }
+          })
           const [from, to] = [at, at + length(e, last + 1)]
+          const gone = taken.filter(([p, q]) => q > 0 && p < to - from)
           for (const side of ['left', 'right']) {
+            none[side].push(...gone)
             gaps[side] = [...none[side], ...mouths[side].map(([p, q]) => [p - at, q - at])]
             if (s.bridge) inner[side] = mouths.within[side].filter(([p, q]) => q > from && p < to).map(([p, q]) => [p - at, q - at])
           }
+          if (s.bridge && mouths.under.length) covered = mouths.under.map(ends => ends.map(end => end.map(s => s - at)))
+          if (gone.length) covered = [...covered.filter(([a, b]) => !gone.some(([p, q]) => Math.min(...a) < q + 1 && Math.max(...b) > p - 1)), ...gone.map(([p, q]) => [[p, p], [q, q]])].sort((p, q) => p[0][0] - q[0][0])
         }
         // The stretch as piers.js takes it: a deck that has piers every `step` metres, or with 0 a ramp or a trench, which has none
         // and keeps those of others off.
@@ -1023,7 +1112,12 @@ export function segmentPart (layer, features, unit, options = {}) {
           counts.stretches++
           counts.raised++
           const lanes = s.bridge ? options.deck ? ranked(options.deck(style)) : options.colour ? colour : bridgeTint(colour) : colour
-          strip(bodies, points, lanes, cls)
+          // a walk lies on what it crosses in one plane
+          const seen = covered.length ? uncovered(points, covered) : [points]
+          const coveredOn = side => covered.map(([p, q]) => [p[side > 0 ? 0 : 1], q[side > 0 ? 0 : 1]])
+          const over = !s.bridge ? 0 : style.light ? WALK_M : IN_STREETS.has(style.name) ? RAIL_M : 0
+          const top = over ? y => y + over : y => y
+          for (const own of seen) strip(bodies, own, lanes, cls, top)
           // a deck has an underside; a road or rail ramp stands on sides down to the
           // ground; footways and steps are always thin decks, open below
           const slab = s.bridge || style.light
@@ -1031,20 +1125,20 @@ export function segmentPart (layer, features, unit, options = {}) {
           const bottom = slab ? s.bridge && options.base ? y => y - deckThickness : y => Math.max(y - deckThickness, 0) : () => 0
           const [own, rail, flank] = s.structure && style.light ? ofBridge() : [concrete, parapet, side]
           for (const [to, name] of [[1, 'left'], [-1, 'right']]) {
-            wall(bodies, points, to, bottom, y => y, flank ?? own, cls, [...none[name], ...inner[name]])
+            wall(bodies, points, to, bottom, top, flank ?? own, cls, [...none[name], ...inner[name]])
             // within another deck only a step of some centimetres shows of it: a line of concrete there would blink
-            if (inner[name].length) wall(bodies, points, to, bottom, y => y, lanes, cls, [...none[name], ...outside(inner[name])])
+            if (inner[name].length) wall(bodies, points, to, bottom, top, lanes, cls, [...none[name], ...outside(inner[name]), ...coveredOn(to)])
           }
-          if (slab) strip(bodies, points, own, cls, bottom)
+          if (slab) for (const part of seen) strip(bodies, part, own, cls, bottom)
           const railed = s.bridge && style.group !== 'rail'
           if (joints) {
-            if (cuts[0] && !cuts[0].begun) closeEnd(cuts[0], points[0], 'l', 'r', bottom, railed, flank ?? own, rail, cls)
-            if (cuts[1] && !cuts[1].begun) closeEnd(cuts[1], points[points.length - 1], 'r', 'l', bottom, railed, flank ?? own, rail, cls)
+            if (cuts[0] && !cuts[0].begun && !bare[0]) closeEnd(cuts[0], points[0], 'l', 'r', bottom, railed, flank ?? own, rail, cls)
+            if (cuts[1] && !cuts[1].begun && !bare[1]) closeEnd(cuts[1], points[points.length - 1], 'r', 'l', bottom, railed, flank ?? own, rail, cls)
           }
           // tracks of a viaduct are separate lines side by side: no parapet between them
           if (railed) {
             for (const [to, bit, name] of [[1, 1, 'left'], [-1, 2, 'right']]) {
-              if (!(s.joined & 4 * bit)) wall(bodies, points, to, y => y, y => y + (s.joined & bit ? KERB_M : PARAPET_M), rail, cls, s.joined & bit ? gaps[name] : [...(gaps[name] ?? []), ...inner[name]])
+              if (!(s.joined & 4 * bit)) wall(bodies, points, to, y => y, y => y + (s.joined & bit ? KERB_M : PARAPET_M), rail, cls, [...(gaps[name] ?? []), ...(s.joined & bit ? coveredOn(to) : inner[name])])
             }
           }
           deckOf(s.bridge ? spacing : 0, own)
@@ -1105,6 +1199,44 @@ export function segmentPart (layer, features, unit, options = {}) {
         bodies.cls.push2(cls, cls)
       }
     }
+  }
+  // the surfaces of the crossings up on bridges (deck-plate.js), in the colour of their widest road, and the floor between their walks in that of these: every place twice, of which one
+  // is in a triangle, so that no shader draws lines there
+  const layPlates = () => {
+    const own = new Set(features)
+    for (const { owner, paved, places, index, lines } of joints.table.floors.plates) {
+      if (!own.has(owner)) continue
+      const style = paved ? { ...PAVED } : segmentStyle(layer.kind[owner], layer.columns.class ? layer.columns.class[owner] : 0)
+      const tint = options.deck ? options.deck(style) : options.colour ? options.colour(style) : bridgeTint(style.colour)
+      const [colour, concrete, parapet] = [tint, options.side ? options.side(style) : options.body ? options.body(CONCRETE, style) : CONCRETE, options.body ? options.body(PARAPET, style) : PARAPET].map(c => (options.ranks ? [c[0], c[1], joints.table.ranks?.[owner] ?? owner % options.ranks] : c))
+      const cls = classId.get(style.name)
+      for (const [down, tone, turned] of [[0, colour, false], [thickness, concrete, true]]) {
+        const first = bodies.next
+        for (let i = 0; i < places.length; i += 3) for (let k = 0; k < 2; k++) vertex(bodies, places[i], places[i + 2] - down, -places[i + 1], tone)
+        for (let i = 0; i < index.length; i += 3) {
+          const [p, q, r] = [index[i], index[i + 1], index[i + 2]].map(n => first + 2 * n)
+          if (turned) bodies.index.push3(p, r, q)
+          else bodies.index.push3(p, q, r)
+          bodies.cls.push(cls)
+        }
+      }
+      for (const { at, bare } of lines) {
+        const place = n => [places[3 * at[n]], places[3 * at[n] + 2], -places[3 * at[n] + 1], 0]
+        for (let from = 0; from < bare.length;) {
+          let to = from + 1
+          while (to < bare.length && bare[to] === bare[from]) to++
+          if (bare[from]) {
+            const run = Array.from({ length: to - from + 1 }, (_, n) => place(from + n))
+            upright(bodies, run, y => y - thickness, y => y, concrete, cls)
+            upright(bodies, run, y => y, y => y + PARAPET_M, parapet, cls)
+          }
+          from = to
+        }
+      }
+    }
+  }
+  if (!lying && joints?.table?.floors && !options.bare) {
+    layPlates()
   }
   // ground ribbons in drawing order: lower levels first, then minor classes first; with
   // terrain (`level`) they are level across and go into their own buffer with pulls
