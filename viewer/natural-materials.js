@@ -816,6 +816,7 @@ flat varying vec2 vDuty;   // the glazed share of a bay and of a floor
 varying vec3 vMean;
 #ifdef BLOCK_WALLS
 flat varying uint vRoof; // the colour of the roof
+flat varying float vBase; // how much of the wall at the foot has no windows, in metres
 #endif
 uniform float farPixel;
 void main() {
@@ -848,11 +849,16 @@ void main() {
   else if (type < 5.5) { size = vec2(4.5, 3.6); vDuty = vec2(.95, .46); }
   else vDuty = vec2(0.); // plain stone
   float floors = max(1., floor((whole.y - .5) / size.y));
+  float base = 0.;
+  #ifdef BLOCK_WALLS
+  // on a slope the storeys hang from the roof; what is left under them of what it has added is a base
+  vBase = base = clamp(whole.y - .25 - floors * size.y, 0., blockLift);
+  #endif
   float bays = floor(whole.x / size.x + .35);
   float rise = far.y * whole.y;
   // a roof's height is in the high bits of its two shares
   vec2 high = floor(facade / 4096.);
-  vFacade = roof > .5 ? vec4((facade - high * 4096.) / 4095., high.x + 16. * high.y, 0.) : vec4(far.x * bays, (rise - .25) / size.y, rise, whole.y);
+  vFacade = roof > .5 ? vec4((facade - high * 4096.) / 4095., high.x + 16. * high.y, 0.) : vec4(far.x * bays, (rise - base - .25) / size.y, rise, whole.y);
   vKind = vec4(type, roof, jitter, floors);
   vec4 at = modelViewMatrix * vec4(position, 1.);
   gl_Position = projectionMatrix * at;
@@ -900,6 +906,7 @@ flat varying vec2 vDuty;
 varying vec3 vMean;
 #ifdef BLOCK_WALLS
 flat varying uint vRoof;
+flat varying float vBase;
 #endif
 ${shadows}
 ${filters}
@@ -1041,6 +1048,13 @@ void main() {
     pane = mix(pane, vec3(.080,.070,.058) + .30 * pane, .75 * street);
     colour = mix(wall * light, pane, glazed);
     float metres = max(fwidth(vFacade.z), .01);
+    #ifdef BLOCK_WALLS
+    // the base, of plain stone
+    if (vBase > 0.) {
+      vec3 stone = mix(vTint * .8, vec3(.30, .28, .25), .7) * (.7 + .6 * materialAt(vec2(vFacade.x * 3., vFacade.z) / 8., 1.).x);
+      colour = mix(colour, stone * light, clamp((vBase - vFacade.z) / metres + .5, 0., 1.));
+    }
+    #endif
     // the top floor of a tower stands behind louvres
     colour *= 1. - .30 * step(8.5, vKind.w) * inside * clamp((row - vKind.w + 1.1) / w.y + .5, 0., 1.);
     // the band over the ground floor

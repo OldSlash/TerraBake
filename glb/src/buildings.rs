@@ -11,6 +11,7 @@ use crate::{
     net::{P, round},
     outline::{self, Failed},
     rules::{self, house as rule},
+    sections::{self, Ring},
 };
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -89,22 +90,12 @@ fn heights(row: &Row) -> [f64; 2] {
     [row.min.min(row.height), row.height].map(|v| f64::from(v) / DECIMETRES)
 }
 
-/// An outline with its holes, and its roof: triangles over corners.
+/// An outline with its holes, and its roof: triangles over its corners.
 struct Polygon {
     rings: Vec<Vec<P>>,
-    corners: Vec<P>,
+    /// Of the outline of a step, by ring and edge, which step lies behind it (`sections`).
+    beside: Vec<Vec<Option<usize>>>,
     roof: Vec<[u32; 3]>,
-}
-
-impl Polygon {
-    /// The number of a corner of the roof, which has few.
-    fn corner(&mut self, p: P) -> u32 {
-        let known = self.corners.iter().position(|q| *q == p);
-        known.unwrap_or_else(|| {
-            self.corners.push(p);
-            self.corners.len() - 1
-        }) as u32
-    }
 }
 
 /// The ground under houses and where bridges lie over it.
@@ -210,18 +201,19 @@ impl Stands {
             lift: middle.max(most + storey - top).max(0.),
         }
     }
+
+    /// The heights of the foot and of the roof of a house that stands so.
+    fn span(&self, row: &Row) -> [f64; 2] {
+        let [foot, top] = heights(row);
+        [self.base + foot, self.base + top + self.lift / DECIMETRES]
+    }
 }
 
 /// A house cut across the slope into some one above another. `None` where it is too shallow for
-/// two.
+/// two, or where an outline crosses itself.
 fn steps(city: &City, whole: &[Polygon], ground: &Ground, rise: f64) -> Option<Vec<Vec<Polygon>>> {
     // in units of the file, on whose places the corners of a step lie too
     let units = |p: P| p.map(|v| v / city.unit);
-    let ring_in_units = |ring: &[P]| {
-        ring.iter()
-            .map(|p| units(*p).map(round))
-            .collect::<Vec<P>>()
-    };
     // the way the ground rises, from a plane laid through that along the outline
     let places: Vec<[f64; 3]> = along(whole.iter().flat_map(|p| &p.rings))
         .map(|p| {
@@ -256,70 +248,46 @@ fn steps(city: &City, whole: &[Polygon], ground: &Ground, rise: f64) -> Option<V
     if count < 2. {
         return None;
     }
-    let steps = (0..count as usize).map(|k| {
-        let [from, to] = [k, k + 1].map(|k| low + (high - low) * k as f64 / count);
-        // what of a ring lies in the step, if anything does
-        let within = |ring: &[P]| {
-            let mut ring = ring_in_units(ring);
-            if k > 0 {
-                ring = beyond(&ring, way, from);
-            }
-            if k + 1 < count as usize {
-                ring = beyond(&ring, way.map(|v| -v), -to);
-            }
-            // half way between two units it is the higher one, whatever the last bits say
-            let whole = |v: f64| round(v + 1e-3) * city.unit;
-            let mut ring: Vec<P> = ring.iter().map(|p| p.map(whole)).collect();
-            ring.dedup();
-            while ring.len() > 1 && ring.first() == ring.last() {
-                ring.pop();
-            }
-            (ring.len() > 2).then_some(ring)
-        };
-        // the triangles of the whole roof are cut, as the outline may cross itself along the cut
-        let cut = |polygon: &Polygon| {
-            let outer = within(polygon.rings.first()?)?;
-            let holes = polygon.rings[1..].iter().filter_map(|ring| within(ring));
-            let mut out = Polygon {
-                rings: std::iter::once(outer).chain(holes).collect(),
-                corners: vec![],
-                roof: vec![],
-            };
-            for t in &polygon.roof {
-                let Some(piece) = within(&t.map(|n| polygon.corners[n as usize])) else {
-                    continue;
-                };
-                let numbers: Vec<u32> = piece.iter().map(|p| out.corner(*p)).collect();
-                for pair in numbers[1..].windows(2) {
-                    let t = [numbers[0], pair[0], pair[1]];
-                    let [a, b, c] = t.map(|n| out.corners[n as usize]);
-                    if outline::twice_area(&[a, b, c, a]) > 0. {
-                        out.roof.push(t);
-                    }
-                }
-            }
-            Some(out)
-        };
-        whole.iter().filter_map(cut).collect::<Vec<_>>()
-    });
-    Some(steps.filter(|step| !step.is_empty()).collect())
+    let rings = whole.iter().flat_map(|polygon| &polygon.rings);
+    let rings: Vec<Vec<P>> = rings
+        .map(|ring| ring.iter().map(|p| units(*p).map(round)).collect())
+        .collect();
+    let lines: Vec<f64> = (1..count as usize)
+        .map(|k| low + (high - low) * k as f64 / count)
+        .collect();
+    let sections = sections::cut(&rings, way, &lines, rule::NARROW_M / city.unit)?;
+    let steps = sections
+        .into_iter()
+        .map(|rings| polygons_of(rings, city.unit).ok());
+    steps.collect()
 }
 
-/// What of a ring lies `least` or farther along a way.
-fn beyond(ring: &[P], way: P, least: f64) -> Vec<P> {
-    let far = |p: P| p[0] * way[0] + p[1] * way[1] - least;
-    let mut out = vec![];
-    for (n, &p) in ring.iter().enumerate() {
-        let q = ring[(n + 1) % ring.len()];
-        let [a, b] = [far(p), far(q)];
-        if a >= 0. {
-            out.push(p);
-        }
-        if (a >= 0.) != (b >= 0.) {
-            out.push([0, 1].map(|k| p[k] + a / (a - b) * (q[k] - p[k])));
+/// The outlines of a step, each outer ring with the holes behind it, and their roofs.
+fn polygons_of(rings: Vec<Ring>, unit: f64) -> Result<Vec<Polygon>, Failed> {
+    let mut out: Vec<Polygon> = vec![];
+    for Ring {
+        points,
+        beside,
+        hole,
+    } in rings
+    {
+        let ring = points.iter().map(|p| p.map(|v| v * unit)).collect();
+        match out.last_mut() {
+            Some(last) if hole => {
+                last.rings.push(ring);
+                last.beside.push(beside);
+            }
+            _ => out.push(Polygon {
+                rings: vec![ring],
+                beside: vec![beside],
+                roof: vec![],
+            }),
         }
     }
-    out
+    for polygon in &mut out {
+        polygon.roof = outline::triangulate(&polygon.rings)?;
+    }
+    Ok(out)
 }
 
 #[derive(Default)]
@@ -348,8 +316,8 @@ impl Houses {
                 .collect();
             let roof = outline::triangulate(&rings)?;
             polygons.push(Polygon {
-                corners: rings.concat(),
                 rings,
+                beside: vec![],
                 roof,
             });
         }
@@ -358,32 +326,38 @@ impl Houses {
             && 2. * f64::from(row.height) <= stands.rise
             && let Some(steps) = steps(city, &polygons, under.0, stands.rise)
         {
-            for step in steps {
-                let stands = Stands::new(row, &step, under, city.unit);
-                self.solid(row, stands, step);
+            let stands: Vec<Stands> = steps
+                .iter()
+                .map(|step| Stands::new(row, step, under, city.unit))
+                .collect();
+            let roofs: Vec<f64> = stands.iter().map(|s| s.span(row)[1]).collect();
+            for (step, stands) in steps.into_iter().zip(&stands) {
+                self.solid(row, stands, step, &roofs);
             }
             return Ok(());
         }
-        self.solid(row, stands, polygons);
+        self.solid(row, &stands, polygons, &[]);
         Ok(())
     }
 
-    /// Walls and roofs of a house, or of a step of one, from its foot to its roof.
-    fn solid(&mut self, row: &Row, stands: Stands, polygons: Vec<Polygon>) {
-        let [foot, top] = heights(row);
-        let [foot, top] = [
-            stands.base + foot,
-            stands.base + top + stands.lift / DECIMETRES,
-        ];
+    /// Walls and roofs of a house, or of a step of one, from its foot to its roof. `steps`: the roofs of
+    /// all steps of the house: where two meet the higher one alone has a wall.
+    fn solid(&mut self, row: &Row, stands: &Stands, polygons: Vec<Polygon>, steps: &[f64]) {
+        let [foot, top] = stands.span(row);
         let [walls, roofs] = rules::house(row.height);
         for polygon in polygons {
             if top > foot {
                 for (k, ring) in polygon.rings.iter().enumerate() {
-                    self.walls(ring, k == 0, [foot, top], walls);
+                    let beside = polygon.beside.get(k);
+                    let inner = |edge: usize| {
+                        let step = beside.and_then(|beside| beside[edge]);
+                        step.is_some_and(|step| steps[step] >= top)
+                    };
+                    self.walls(ring, k == 0, [foot, top], walls, inner);
                 }
             }
             let first = self.places.len() as u32;
-            for &[east, north] in &polygon.corners {
+            for &[east, north] in polygon.rings.iter().flatten() {
                 self.places.push([east, top, -north]);
                 self.shades.push(roofs);
             }
@@ -392,9 +366,16 @@ impl Houses {
         }
     }
 
-    /// A wall over every edge of a ring, two corners for each of its points. The solid lies to the
-    /// left of the way around: the outer ring runs counter-clockwise, a hole clockwise.
-    fn walls(&mut self, ring: &[[f64; 2]], outer: bool, [foot, top]: [f64; 2], colour: [u8; 3]) {
+    /// A wall over every edge of a ring that is not `inner`, two corners for each of its points. The solid
+    /// lies to the left of the way around: the outer ring runs counter-clockwise, a hole clockwise.
+    fn walls(
+        &mut self,
+        ring: &[P],
+        outer: bool,
+        [foot, top]: [f64; 2],
+        colour: [u8; 3],
+        inner: impl Fn(usize) -> bool,
+    ) {
         let first = self.places.len() as u32;
         let n = ring.len() as u32;
         for &[east, north] in ring {
@@ -405,7 +386,7 @@ impl Houses {
         let turned = (outline::twice_area(ring) > 0.) != outer;
         for k in 0..n {
             let next = (k + 1) % n;
-            if ring[k as usize] == ring[next as usize] {
+            if ring[k as usize] == ring[next as usize] || inner(k as usize) {
                 continue;
             }
             let (from, to) = if turned { (next, k) } else { (k, next) };

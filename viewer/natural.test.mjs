@@ -322,6 +322,33 @@ test('without shadows every shader that knows them still declares each value it 
   }
 })
 
+test('on a slope the rows of windows hang from the roof over a base, on level ground they stand on the ground', () => {
+  const { vertexShader } = Object.create(NaturalLook.prototype).building({ uniforms: {}, high: false, grid: null })
+  // the two lines of the shader, reckoned with here
+  const of = left => new RegExp(`${left} = (.+);`).exec(vertexShader)?.[1].replaceAll('whole.y', 'high').replaceAll('size.y', 'storey').replaceAll('blockLift', 'lift')
+  const rule = new Function('high', 'storey', 'lift', `
+    const { max, floor } = Math
+    const clamp = (v, a, b) => Math.min(Math.max(v, a), b)
+    const floors = ${of('float floors')}
+    return [floors, ${of('vBase = base')}]`)
+  const near = ([rows, base], [wantedRows, wanted]) => { assert.equal(rows, wantedRows); assert.ok(Math.abs(base - wanted) < 1e-9, `the base is ${base} m high`) }
+  near(rule(6, 2.8, 0), [1, 0])
+  // 6 m on ground that adds 1.3 or 2.2 m: two rows over just that; 5.5 m have room for a storey more
+  near(rule(7.3, 2.8, 1.3), [2, 1.3])
+  near(rule(8.2, 2.8, 2.2), [2, 2.2])
+  near(rule(11.5, 2.8, 5.5), [3, 11.25 - 3 * 2.8])
+  for (const storey of [2.8, 3.3, 3.6, 5]) {
+    for (let lift = 0; lift < 12; lift += 0.1) {
+      for (const height of [3, 6, 15]) {
+        const [rows, base] = rule(height + lift, storey, lift)
+        assert.ok(base <= lift && base <= storey + 0.25, 'no more than was added, and less than a storey')
+        assert.ok(rows === 1 || base + rows * storey <= height + lift, 'the rows have room above it')
+        assert.equal(rows, rule(height + lift, storey, 0)[0], 'and none is lost')
+      }
+    }
+  }
+})
+
 test('a light shown again takes the shadow settings back and draws only what waits', () => {
   const shadowMap = { enabled: false, type: null, autoUpdate: true, needsUpdate: true }
   const light = Object.create(NaturalLighting.prototype)

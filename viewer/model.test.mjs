@@ -6,7 +6,7 @@ import * as THREE from './vendor/three/three.module.js'
 import { Bits, Raster, Squares, blur, shoreAt, shoreField, softCover, tidy, SHORE_LAND, SHORE_STEPS, SHORE_WATER } from './raster.js'
 import { linear, modelHouses, paintTable, repaint, PARK, LAND, ROADS } from './model-paint.js'
 import { CELL_M, CONIFER, LEADER, TreeField, crownCells, crownShapes, forestCrowns, forestShare, mappedCrowns, swell } from './model-trees.js'
-import { SUN, ModelLighting, haze, hazeAll, modelRange, rockPixels, terrainPixels } from './model.js'
+import { SUN, ModelLighting, ModelLook, haze, hazeAll, modelRange, rockPixels, terrainPixels } from './model.js'
 import { crownPart, isMountain, joinCrowns, kerbEdges, modelLand, modelRoadWidth, plinthData, shoreEdges, waterFor } from './model-fields.js'
 import { CUTS, modelRoofs } from './model-buildings.js'
 import { parseParams, toolDefault, ParamError } from './params.js'
@@ -559,6 +559,20 @@ test('the haze goes into the materials of the look alone, once', () => {
   assert.equal(compiled(c).fragmentShader, lines)
   assert.equal(new Set([a, b, c].map(m => m.customProgramCacheKey())).size, 3)
   assert.equal(THREE.ShaderChunk.fog_fragment, chunk)
+})
+
+test('in the model look the storeys of a house on a slope stand on a base', () => {
+  const material = new ModelLook({ unit: 0.1, origin: [0, 0], extent: [0, 0, 1000, 1000], fields: {} }).solid(true)
+  const shader = { uniforms: {}, vertexShader: 'void main() {\n#include <begin_vertex>\n}', fragmentShader: '' }
+  material.onBeforeCompile(shader)
+  // the line of the shader, reckoned with here
+  const line = /float base = (.+);/.exec(shader.vertexShader)[1].replaceAll('size.y', 'storey')
+  const rule = new Function('storey', 'lift', `const mod = (a, b) => a - b * Math.floor(a / b); return ${line}`)
+  assert.equal(rule(2.9, 0), 0)
+  assert.equal(rule(2.9, 2.2), 2.2)
+  assert.ok(Math.abs(rule(2.9, 5.5) - 2.6) < 1e-9)
+  // the towers have some storeys to an opening, their base is no higher than that of others
+  for (const { storey } of CUTS) for (let lift = 0; lift < 12; lift += 0.1) assert.ok(rule(storey, lift) <= Math.min(lift, 5))
 })
 
 test('a look shown again takes the renderer back', () => {

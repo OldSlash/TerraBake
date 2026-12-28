@@ -64,10 +64,10 @@ that what is drawn later shows through them; in the export they hide what is beh
 
 On terrain everything stands on the ground the viewer shapes for streets, houses and water
 ([viewer-drawing.md](viewer-drawing.md#the-shaped-ground)): `shape.rs`, `shape/humps.rs` and `shape/water.rs` do what
-`shape.js` does, with the same squares cut finer, and `buildings.rs` gives a house the foot, the roof and the steps of `houses.js`, for which a bridge
-over it is no hill. The heights are
-the viewer's to the millimetre. A change of the rules in the viewer has to be made here too;
-the crate's tests hold both to one another.
+`shape.js` does, with the same squares cut finer, and `buildings.rs` gives a house the foot, the roof and the steps of
+`houses.js`, for which a bridge over it is no hill; `sections.rs` cuts the steps. The base of a house on a slope is only a
+wall without windows, and no wall has any in the plain look. The heights are the viewer's to the millimetre. A change of
+the rules in the viewer has to be made here too; the crate's tests hold both to one another.
 
 What it holds:
 

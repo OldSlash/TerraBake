@@ -2,7 +2,7 @@
 //
 //   node houses.mjs <viewer folder> <city file> <terrain file>
 //
-// The first line is JSON: the origin of the places in metres. Then 64-bit floats, four for every corner of
+// The first line is JSON: the origin of the places in metres and how many walls there are. Then 64-bit floats, four for every corner of
 // a house, or of a step of one that climbs a slope: its place, east and north, and the heights of the foot
 // and of the roof there.
 import { readFileSync, writeSync } from 'node:fs'
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 
 const [viewer, cityFile, terrainFile] = process.argv.slice(2)
 const load = name => import(pathToFileURL(join(resolve(viewer), name)))
-const [{ readCity }, { readTerrain }, { shapedGround, streetsOf }, { fileOrigin, mergeLayers }, { buildingStands, inSteps }, params, { ribbonClearance, ribbonNumbers }] = await Promise.all(['reader.js', 'terrain.js', 'shape.js', 'tiles.js', 'houses.js', 'params.js', 'segments.js'].map(load))
+const [{ readCity }, { readTerrain }, { shapedGround, streetsOf }, { fileOrigin, mergeLayers }, { buildingStands, inSteps }, params, { ribbonClearance, ribbonNumbers }, { buildingGeometry }] = await Promise.all(['reader.js', 'terrain.js', 'shape.js', 'tiles.js', 'houses.js', 'params.js', 'segments.js', 'mesh.js'].map(load))
 const bytes = path => {
   const data = readFileSync(path)
   return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
@@ -26,7 +26,9 @@ const [buildings, streets, water, lines] = [1, 2, 3, 4].map(code => layers.find(
 const ground = shapedGround(await readTerrain(bytes(terrainFile)), params.DEFAULT_TERRAIN_STEP_M, from, unit, { water, lines, streets: streets && streetsOf(streets, unit) })
 
 const out = []
+let walls = 0
 const put = (layer, features, stands) => {
+  walls += buildingGeometry(layer, features, unit, stands).walls.length
   const { height_dm: height, min_height_dm: min } = layer.columns
   for (const f of features) {
     const own = height?.[f] ?? 0
@@ -46,5 +48,5 @@ if (buildings) {
   if (steps) put(steps, every(steps), buildingStands(steps, unit, ground, beneath))
 }
 const write = data => { for (let at = 0; at < data.length;) at += writeSync(1, data, at) }
-write(Buffer.from(JSON.stringify({ origin: from }) + '\n'))
+write(Buffer.from(JSON.stringify({ origin: from, walls }) + '\n'))
 write(Buffer.from(Float64Array.from(out).buffer))

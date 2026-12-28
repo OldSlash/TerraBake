@@ -90,7 +90,7 @@ test('the small houses are apart and none is lost, and every wall is there once'
   await held.want(['surface'])
   const surface = Ground.of(held.get('surface'))
   const { features, steps } = inSteps(layer, unit, surface, Array.from({ length: layer.featureCount }, (_, f) => f), buildingStands(layer, unit, surface))
-  const count = (layer, features) => buildingGeometry(layer, features, unit).triangles
+  const count = (layer, features) => buildingGeometry(layer, features, unit, buildingStands(layer, unit, surface)).triangles
   assert.ok(steps.featureCount > 1 && features.length === layer.featureCount - new Set(steps.whole).size)
   assert.equal(names.reduce((n, name) => n + held.get(name).triangles, 0), count(layer, features) + count(steps, steps.whole.map((_, f) => f)))
 })

@@ -210,7 +210,7 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   same bytes with one and with eight threads; a result that would be too large.
 - `tests/program.rs`: the program, what it takes, what it writes beside the GLB, how it ends.
 - `tests/buildings.rs`: every corner of a building within 1 mm of the city file, walls that face
-  outward, the foot, the roof and the steps of a house on a slope.
+  outward, the foot, the roof and the steps of a house on a slope, whose yard no wall crosses.
 - `tests/decks.rs` and `tests/standing.rs`: ribbons, decks, piers, trenches and portals; walls,
   lines, towers and trees, each body seen from outside; the golden files' meshes against those the
   viewer's modules build.
