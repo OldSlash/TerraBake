@@ -46,7 +46,7 @@ const byte = (h, shift) => (h >>> shift) & 255
  * stand and how large one grows there (0 to 1); trees of a kind and an age stand together.
  * `high`: a map of mountains, whose tree line lies `climb` metres higher than the rule's.
  * `offset` is the scene origin in metres, so that the grid stays with the ground when the
- * origin moves.
+ * origin moves. `mapped`: x, y and the seed of each mapped tree there (trunks.js).
  */
 export function squareTrees (i, j, { stands, heightAt, step = 20, high = false, climb = 0, spacing = SPACING_M, offset = [0, 0], mapped = [] }) {
   const out = [{ places: [], kinds: [] }, { places: [], kinds: [] }]
@@ -94,7 +94,7 @@ export function squareTrees (i, j, { stands, heightAt, step = 20, high = false, 
       }
     }
   }
-  for (const [x, y] of mapped) add(x, y, mix32((Math.imul(Math.round((x + offset[0]) * 10), 73856093) ^ Math.imul(Math.round((y + offset[1]) * 10), 19349663)) >>> 0), 0.08, 8.6, true)
+  for (const [x, y, seed] of mapped) add(x, y, seed, 0.08, 8.6, true)
   return out.map(({ places, kinds }) => ({ places: new Float32Array(places), kinds: new Uint8Array(kinds) }))
 }
 
@@ -570,6 +570,7 @@ void main() {
 // a picture: its four corners, and its middle, which bulges
 const CARD = { position: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0, 0, 0, 1], normal: new Array(5).fill([0, 0, 1]).flat(), leaf: new Array(15).fill(0), index: [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4] }
 
+const NONE = { places: [], seeds: [] }
 let shaped = null // the two models and how much of their pictures they fill, the same for every map
 
 /** The trees around the camera, as four instanced meshes in `group`. */
@@ -585,12 +586,14 @@ export class NaturalTrees {
     this.cells = new Array(this.grid.w * this.grid.h).fill(null)
     this.mapped = new Map()
     this.isMapped = new Uint8Array(this.cells.length)
-    for (const [x, y] of trees.mapped || []) {
+    const { places, seeds } = trees.mapped ?? NONE
+    for (let n = 0; n < seeds.length; n++) {
+      const [x, y] = [places[2 * n], places[2 * n + 1]]
       const [i, j] = [Math.floor(x / CELL_M) - this.grid.i, Math.floor(y / CELL_M) - this.grid.j]
       if (i < 0 || j < 0 || i >= this.grid.w || j >= this.grid.h) continue
       const k = j * this.grid.w + i
       if (!this.mapped.has(k)) this.mapped.set(k, [])
-      this.mapped.get(k).push([x, y])
+      this.mapped.get(k).push([x, y, seeds[n]])
       this.isMapped[k] = 1
     }
     this.chosen = [] // used again by every frame

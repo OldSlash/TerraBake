@@ -109,7 +109,11 @@ fn raw_file<'a>(
                 .into(),
             );
             let tags = D::Map(Arc::new(Field::new("key_value", pair, false)), false);
-            vec![("height", D::Float64), ("source_tags", tags)]
+            vec![
+                ("height", D::Float64),
+                ("level", D::Int32),
+                ("source_tags", tags),
+            ]
         }
         "land" => vec![("elevation", D::Int32)],
         "land_cover" => vec![(

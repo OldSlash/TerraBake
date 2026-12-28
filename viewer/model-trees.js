@@ -76,23 +76,11 @@ export function forestShare (rock, high) {
   return Math.max(Math.min((0.016 - rock) / 0.026, (2330 - high) / 260), rock < 0.06 && high < 2250 ? 0.12 : rock < 0.1 ? 0.03 : 0)
 }
 
-/** The trees of the `trees` layer, each where the data has it, except where `taken`. */
-export function mappedCrowns (layer, unit, origin, taken, heightAt) {
-  const free = Array.from({ length: layer.featureCount }, (_, f) => f).filter(f => {
-    const v = layer.vertexOffsets[layer.partOffsets[f]]
-    return !taken(layer.x[v] * unit, layer.y[v] * unit)
-  })
-  return crownsOf(layer, free, unit, origin, heightAt)
-}
-
-/** The crowns of the given trees of the `trees` layer. */
-export function crownsOf (layer, features, unit, origin, heightAt) {
+/** The crowns of the given ones of the mapped trees (trunks.js `standingTrees`). */
+export function crownsOf ({ places, seeds }, which, heightAt) {
   const out = new Grow(Float32Array)
-  for (const f of features) {
-    const v = layer.vertexOffsets[layer.partOffsets[f]]
-    const x = layer.x[v] * unit
-    const y = layer.y[v] * unit
-    const h = mix32((Math.imul(layer.x[v] + origin[0], 73856093) ^ Math.imul(layer.y[v] + origin[1], 19349663)) >>> 0)
+  for (const n of which) {
+    const [x, y, h] = [places[2 * n], places[2 * n + 1], seeds[n]]
     out.push2(x, heightAt(x, y))
     out.push2(-y, packed(0.62 + 0.5 * (h & 255) / 255, ((h >>> 8) & 1023) / 1024, (h >>> 18) % 12 === 0, true))
   }

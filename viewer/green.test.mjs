@@ -194,4 +194,7 @@ test('trees that stand in squares are struck out as the clearances would leave t
   assert.ok(new Standing(trees).beside(houses, 5))
   assert.ok(!new Standing(trees).beside(forests([[[20000, 0], [21000, 0], [21000, 900]]]), 0, 600))
   assert.deepEqual(new Standing([]).left(), [])
+  const some = new Standing([{ x: 1, y: 2 }, { x: 5, y: 2 }])
+  some.clear((x, y) => x < 3 && y === 2)
+  assert.deepEqual(some.left(), [{ x: 5, y: 2 }])
 })

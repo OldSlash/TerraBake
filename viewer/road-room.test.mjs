@@ -53,6 +53,57 @@ test('a carriageway that states the width of its whole bridge ends at the rails 
   assert.equal(jointOf(fit, 2) & JOINED.left, JOINED.left)
 })
 
+// trees in a row along x: every `step` metres from `from` to `to`, at `y`
+const rowOf = (...rows) => {
+  const at = rows.flatMap(({ y, from = 0, to = 200, step = 10 }) => Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, k) => [from + k * step, y]))
+  return { featureCount: at.length, partOffsets: at.map((_, f) => f).concat(at.length), vertexOffsets: at.map((_, f) => f).concat(at.length), x: at.map(p => Math.round(p[0] * 10)), y: at.map(p => Math.round(p[1] * 10)) }
+}
+
+test('a stated width ends at a row of trees: at a planted median, and of a walk at the trees along the kerb', () => {
+  // two carriageways that each state the width of the whole street, with trees between them
+  const given = layerOf([{ y: -8, width: 30, high: 0, bridge: false }, { y: 8, width: 30, high: 0, bridge: false }])
+  const bands = trees => [0, 1].map(f => bandOf(fitRoads(given, UNIT, trees), f))
+  const [[, bare]] = bands(null)
+  assert.ok(bare > -1, `they meet in the middle without trees: ${bare}`)
+  const [[, low], [high]] = bands(rowOf({ y: -1.5 }, { y: 1.5 }))
+  assert.ok(low <= -2 && low > -3.5 && high >= 2 && high < 3.5, `the trees stand between ${low} and ${high}`)
+  const walk = layerOf([{ y: 0, code: FOOTWAY, width: 7.6, high: 0, bridge: false, oneway: false }])
+  assert.deepEqual(bandOf(fitRoads(walk, UNIT, null), 0), [-3.8, 3.8])
+  assert.deepEqual(bandOf(fitRoads(walk, UNIT, rowOf({ y: 2.7 })), 0).map(v => Math.round(10 * v) / 10), [-2.1, 2.1])
+})
+
+test('a carriageway with trees on one side goes over to the other: halfway to what lies there, a lane at most, and not into a median', () => {
+  const walkAt = y => ({ y, code: FOOTWAY, high: 0, bridge: false, oneway: false })
+  const bandsOf = (lines, trees) => { const fit = fitRoads(layerOf(lines), UNIT, trees); return lines.map((_, f) => bandOf(fit, f).map(v => Math.round(10 * v) / 10)) }
+  const road = { y: 0, width: 30, high: 0, bridge: false }
+  const walk = segmentStyle(1, FOOTWAY).width / 2
+  // the row ends it 5.4 m to the north, the walk leaves it 9 m to the south
+  const [[south, north]] = bandsOf([road, walkAt(-9 - walk)], rowOf({ y: 6 }))
+  assert.ok(Math.abs(north - 5.4) < 0.11 && Math.abs(south + 7.2) < 0.11, `it lies from ${south} to ${north}`)
+  // no more than a lane farther out where nothing lies near
+  const [[free]] = bandsOf([road], rowOf({ y: 6 }))
+  assert.ok(Math.abs(free + 8.9) < 0.11, `it reaches to ${free}`)
+  // a road of both directions has its line in the middle
+  assert.deepEqual(bandsOf([{ ...road, oneway: false }], rowOf({ y: 12 })), [[-11.4, 11.4]])
+  // and towards another carriageway a median begins where the trees say
+  const [, [low]] = bandsOf([{ ...road, y: -16, width: 0 }, road], rowOf({ y: 6 }))
+  assert.equal(low, -5.4)
+})
+
+test('no other trees make a road narrower: one alone, some at its end, those beside it, and none a road as wide as its class or a bridge', () => {
+  const widthOf = (line, trees) => bandOf(fitRoads(layerOf([line]), UNIT, trees), 0).map(v => Math.round(10 * v) / 10)
+  const wide = { y: 0, width: 30, high: 0, bridge: false }
+  assert.deepEqual(widthOf(wide, rowOf({ y: 8 })), [-10.9, 7.4])
+  for (const trees of [rowOf({ y: 8, from: 100, to: 100 }), rowOf({ y: 8, to: 40 }), rowOf({ y: 17 }), rowOf({ y: 1 })]) assert.deepEqual(widthOf(wide, trees), [-15, 15])
+  const plain = { ...wide, width: 0 }
+  assert.deepEqual(widthOf(plain, rowOf({ y: 2 })), widthOf(plain, null))
+  assert.deepEqual(widthOf({ y: 0, width: 30 }, rowOf({ y: 8 })), [-15, 15])
+  // and never narrower than most of its class
+  const least = segmentStyle(1, TRUNK).width / 4
+  const [low, high] = widthOf(wide, rowOf({ y: 0.85 * least }, { y: -0.85 * least }))
+  assert.ok(high - low >= 1.6 * least - 0.1 && high - low < 1.7 * least)
+})
+
 test('two carriageways with water between them stay two decks', () => {
   const fit = fitRoads(layerOf([{ y: -10, width: 8 }, { y: 10, width: 8 }]), UNIT)
   assert.deepEqual([bandOf(fit, 0), bandOf(fit, 1)], [[-14, -6], [6, 14]])

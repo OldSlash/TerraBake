@@ -120,6 +120,16 @@ export class Raster {
   }
 }
 
+/** Every edge of the rings of feature f: visit(x1, y1, x2, y2), in metres. */
+export function eachEdge ({ x, y, partOffsets, vertexOffsets }, f, unit, visit) {
+  for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
+    const to = vertexOffsets[p + 1]
+    for (let v = vertexOffsets[p], w = to - 1; v < to; w = v++) visit(x[w] * unit, y[w] * unit, x[v] * unit, y[v] * unit)
+  }
+}
+/** So far from an edge a cell of a grid lies that may hold a trunk on the edge (m): half its diagonal and half a trunk. */
+export const edgeReach = cell => cell * Math.SQRT1_2 + 0.4
+
 /** Yes or no for each of `n` cells, eight to a byte. */
 export class Bits {
   constructor (n) { this.words = new Uint32Array((n + 31) >>> 5) }

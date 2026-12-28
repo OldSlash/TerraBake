@@ -51,6 +51,16 @@ const LEAST: f64 = 0.8;
 const STEP_M: f64 = 0.4;
 /// A bed of rails is drawn a little wider than its class.
 const RAIL_BED: f64 = 1.15;
+/// A row of trees along a stretch: so many of them at least, of which each stands for so many metres to
+/// either side, along this share of the stretch; and the carriageway ends so far before the middle of the
+/// trunks of all but this share of them.
+const ROW_LEAST: usize = 3;
+const ROW_REACH_M: f64 = 12.;
+const ROW_ALONG: f64 = 0.5;
+const ROW_CLEAR_M: f64 = 0.6;
+const ROW_BEFORE: f64 = 0.25;
+/// So much farther out at most lies the side of such a road that has no trees.
+const LANE_M: f64 = 3.5;
 
 /// The bits of `State::joined` for the left and the right side, and the same with a walk or rails
 /// there.
@@ -200,6 +210,8 @@ fn built_of(line: &Line, state: &State) -> i32 {
 
 /// The edges of a net by the squares of a grid they lie in.
 struct Beside {
+    /// The mapped trees by the same squares.
+    trees: HashMap<[i64; 2], Vec<P>>,
     edges: Vec<Edge>,
     /// How far each line runs on bridges of a known kind.
     runs: Vec<f64>,
@@ -213,8 +225,14 @@ fn own_half(line: &Line) -> f64 {
 }
 
 impl Beside {
-    fn new(net: &Net) -> Beside {
+    fn new(net: &Net, trees: &[P]) -> Beside {
+        let mut planted: HashMap<_, Vec<P>> = HashMap::new();
+        for &at in trees {
+            let square = at.map(|v| (v / CELL_M).floor() as i64);
+            planted.entry(square).or_default().push(at);
+        }
         let mut out = Beside {
+            trees: planted,
             edges: Vec::with_capacity(net.units.len()),
             runs: vec![0.; net.lines.len()],
             squares: HashMap::new(),
@@ -272,6 +290,58 @@ impl Beside {
             }
         }
         out
+    }
+
+    /// The way to a row of mapped trees on either side of a run of edges, of the trees that stand between
+    /// `least` and `most` from the middle; infinity where there is none.
+    fn rows(&self, net: &Net, run: std::ops::Range<usize>, [least, most]: [f64; 2]) -> [f64; 2] {
+        // of each tree how far along it stands and how far aside
+        let mut sides: [Vec<P>; 2] = [vec![], vec![]];
+        let mut long = 0.;
+        for v in run {
+            let (a, b) = (net.places[v], net.places[v + 1]);
+            let way = [b[0] - a[0], b[1] - a[1]];
+            let length = hypot(way[0], way[1]);
+            if length < 0.2 {
+                continue;
+            }
+            let squares = [0, 1].map(|k| {
+                let of = |at: f64| (at / CELL_M).floor() as i64;
+                of(a[k].min(b[k]) - most)..=of(a[k].max(b[k]) + most)
+            });
+            for x in squares[0].clone() {
+                for tree in squares[1]
+                    .clone()
+                    .filter_map(|y| self.trees.get(&[x, y]))
+                    .flatten()
+                {
+                    let from = [tree[0] - a[0], tree[1] - a[1]];
+                    let along = (from[0] * way[0] + from[1] * way[1]) / length;
+                    let across = (from[1] * way[0] - from[0] * way[1]) / length;
+                    if (0. ..length).contains(&along) && (least..=most).contains(&across.abs()) {
+                        sides[usize::from(across <= 0.)].push([long + along, across.abs()]);
+                    }
+                }
+            }
+            long += length;
+        }
+        sides.map(|mut row| {
+            if row.len() < ROW_LEAST {
+                return f64::INFINITY;
+            }
+            row.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let (mut covered, mut end) = (0., 0f64);
+            for [at, _] in &row {
+                let next = long.min(at + ROW_REACH_M);
+                covered += f64::max(0., next - end.max(at - ROW_REACH_M));
+                end = end.max(next);
+            }
+            if covered < ROW_ALONG * long {
+                return f64::INFINITY;
+            }
+            row.sort_by(|a, b| a[1].total_cmp(&b[1]));
+            row[(ROW_BEFORE * row.len() as f64) as usize][1] - ROW_CLEAR_M
+        })
     }
 
     /// The free way from a place to the left and to the right of a direction, up to `reach`. On a bridge
@@ -430,6 +500,27 @@ fn middle(room: &[Room], way: impl Fn(&Free) -> f64) -> f64 {
     found.or(sorted.last()).map_or(f64::INFINITY, |r| r.0)
 }
 
+/// Whether along most of a run what comes next on a side, up to `reach` metres, is another road.
+fn carriageway(room: &[Room], side: usize, reach: f64) -> bool {
+    let next = |r: &&Room| r.free.far[side] < reach && r.free.by[side] == Kind::Road;
+    let long = room.iter().fold(0., |sum, r| sum + r.long);
+    2. * room.iter().filter(next).fold(0., |sum, r| sum + r.long) > long
+}
+
+/// How far a road reaches on the side without trees when a row ends it at `half` on the other. The line of one
+/// of two carriageways is often not in its middle, and trees on one side say little of the other: there the kerb
+/// lies about halfway between as far as on the side of the trees and as far as its width (`most`) and any line
+/// beside it let it, for a verge lies between them, but no more than a lane farther out.
+fn without_trees(room: &[Room], side: usize, half: f64, most: f64, walk: bool) -> f64 {
+    let beside = room.iter().map(|r| r.free.far[side]);
+    let most = if walk {
+        most
+    } else {
+        beside.fold(most, f64::min)
+    };
+    ((half + most) / 2.).min(half + LANE_M)
+}
+
 /// What a line gets: of every edge its new width in metres (0: as it was) and the sides on which the
 /// deck goes on, and new places in units of some vertices.
 struct Fitted {
@@ -477,7 +568,8 @@ impl Row<'_> {
 /// The room of a road along its edges; none where nothing of it changes.
 fn fit(net: &Net, beside: &Beside, number: usize) -> Option<Fitted> {
     let line = &net.lines[number];
-    if line.rail() || line.way.light {
+    let walk = line.way.light;
+    if line.rail() || (walk && beside.trees.is_empty()) {
         return None;
     }
     let own = own_half(line);
@@ -503,7 +595,11 @@ fn fit(net: &Net, beside: &Beside, number: usize) -> Option<Fitted> {
             let run = from..from + run.len();
             from = run.end;
             let stated = line.half(state);
-            if state.hidden() || (!state.bridge && stated <= own * 1.05) {
+            if state.hidden() {
+                continue;
+            }
+            // of a walk only a row of trees ends the width it states
+            if (state.bridge && walk) || (!state.bridge && stated <= own * 1.05) {
                 continue;
             }
             let room = measured(net, beside, number, run.clone(), stated);
@@ -512,11 +608,29 @@ fn fit(net: &Net, beside: &Beside, number: usize) -> Option<Fitted> {
             }
             let [left, right] = [0, 1].map(|side| middle(&room, |free| free.far[side]));
             if !state.bridge {
-                let half = (own * LEAST).max(stated.min(left).min(right));
+                let least = own * LEAST;
+                let narrowest = if walk { stated } else { left.min(right) };
+                let trees = beside.rows(net, run.clone(), [least, stated]);
+                let half = least.max(stated.min(narrowest).min(trees[0]).min(trees[1]));
                 if half > stated - 0.05 {
                     continue;
                 }
-                out.widths[run.start - first..run.end - first].fill(2. * half);
+                let [l, r] = [0, 1].map(|side| {
+                    let ends = trees[0].min(trees[1]) <= half && trees[side] > half;
+                    if ends && line.oneway && !carriageway(&room, side, reach(stated)) {
+                        half.max(without_trees(
+                            &room,
+                            side,
+                            half,
+                            stated.min(trees[side]),
+                            walk,
+                        ))
+                    } else {
+                        half
+                    }
+                });
+                out.widths[run.start - first..run.end - first].fill(l + r);
+                shift(net, run.start..=run.end, (l - r) / 2., &mut out.moved);
                 changed = true;
                 continue;
             }
@@ -553,6 +667,9 @@ fn fit(net: &Net, beside: &Beside, number: usize) -> Option<Fitted> {
             }
             changed = true;
         }
+    }
+    if walk {
+        return changed.then_some(out);
     }
     // the roads of a mountain pass, whose turns lie closer to one another than they are wide
     let lies: Vec<bool> = line
@@ -611,11 +728,16 @@ fn measured(
             out.push(Room {
                 edge: v,
                 long: long / parts,
-                free: beside.free(line, at, to, height, (stated + WALK_GAP_M + 3., own)),
+                free: beside.free(line, at, to, height, (reach(stated), own)),
             });
         }
     }
     out
+}
+
+/// How far out from its middle a road looks for what lies beside it, by half the width it states.
+fn reach(stated: f64) -> f64 {
+    stated + WALK_GAP_M + 3.
 }
 
 /// Edge by edge which sides of a deck go on, whether to what lies higher, and how far.
@@ -801,9 +923,15 @@ fn ramps(net: &mut Net) {
 
 /// The net, whose decks got their points, with every road as wide as it has room and the lines of
 /// bridge carriageways moved to the middle of their room; and what the vertices of walks ride on.
-pub fn fitted(mut net: Net, threads: usize, cancel: &Cancel) -> Result<(Net, Vec<Ride>)> {
+/// `trees`: the places of the mapped trees, whose rows end a stated width.
+pub fn fitted(
+    mut net: Net,
+    trees: &[P],
+    threads: usize,
+    cancel: &Cancel,
+) -> Result<(Net, Vec<Ride>)> {
     ramps(&mut net);
-    let beside = Beside::new(&net);
+    let beside = Beside::new(&net, trees);
     // without a stated width or a bridge a line is as wide as its class, but for a road in its turns
     let spanned: Vec<usize> = (0..net.lines.len())
         .filter(|&n| {

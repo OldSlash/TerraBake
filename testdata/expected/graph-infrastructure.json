@@ -1811,6 +1811,7 @@
             "line": 0,
             "outside the tiles": 0,
             "point": 0,
+            "underground": 0,
             "wrong geometry type": 0
           },
           "read": 1,

@@ -279,6 +279,12 @@ fn ours() -> Map<String, Value> {
     put("colour of a tower", json!(rules::TOWER_COLOUR));
 
     put("step of the template trees", json!(rules::TREE_STEP_M));
+    let trunks = [
+        rules::TRUNK_ROOM_M,
+        rules::TREE_BESIDE_M,
+        rules::TREE_UNDER_M,
+    ];
+    put("room of a trunk", json!(trunks));
     put("corners of a tree", corners_of_a_tree());
     out
 }

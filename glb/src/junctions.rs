@@ -615,6 +615,12 @@ fn beside(arm: &Arm, other: &Arm, middle: P) -> Option<(f64, f64, P)> {
     (on >= 0.2 && onto >= 0.2).then_some((s + on, t + onto, bend))
 }
 
+/// The outlines of what they pave, in metres.
+pub fn rings(roads: &Roads) -> Vec<Vec<P>> {
+    let areas = areas(roads, &Ground::level()).into_iter();
+    areas.flat_map(|area| area.rings).collect()
+}
+
 /// The surfaces of the junctions of a map as the plain look has them.
 pub fn areas(roads: &Roads, ground: &Ground) -> Vec<Area> {
     let points = &roads.table.points;

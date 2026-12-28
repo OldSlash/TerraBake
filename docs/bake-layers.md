@@ -347,7 +347,11 @@ one bridge one height, so that a reader can draw one deck. What is told apart, a
   the terrain point and wall layers and are neither taken nor counted here. Each polygon is
   repaired and rounded whole with its kind; each tile merges each kind on its own and
   simplifies it with `[tolerance_m] land_use` (2.0 m when left out); a pitch inside a school
-  is two features.
+  is two features. A car park with a `level` below 0 lies under the ground: it keeps only what lies beside the parks,
+  the grass and the woods of the tile (`Areas::sink`), or Hibiya park in Tokyo with its ponds and paths would lie under
+  asphalt; one that lies under them whole is dropped as "underground". It needs the green layer in the same
+  bake. Of other areas the level says nothing: it is an order of drawing, and squares, gardens and parks that lie on the ground
+  stand below 0 too.
 
 ## Points
 

@@ -691,6 +691,11 @@ pub const TOWER_COLOUR: Colour = [118, 118, 126];
 
 /// Metres between the lines of the template trees' grid.
 pub const TREE_STEP_M: f64 = 20.0;
+/// Half the breadth a trunk keeps free beside a way, how far a mapped tree is moved off one at most, and from
+/// which height on a deck leaves room for a tree beneath it, in metres.
+pub const TRUNK_ROOM_M: f64 = 0.4;
+pub const TREE_BESIDE_M: f64 = 6.0;
+pub const TREE_UNDER_M: f64 = 8.0;
 pub const TREE_COLOUR: Colour = [70, 120, 62];
 pub const TRUNK_COLOUR: Colour = [110, 84, 60];
 /// A tree of size 1: a cone of seven sides over a trunk of five, 8 m high in all.

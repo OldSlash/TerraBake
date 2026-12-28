@@ -6,8 +6,15 @@ use std::{
     path::{Path, PathBuf},
 };
 use terrabake_glb::{
-    Cancel, City, Layer, city::Terrain, drape::Ground, ground::Area, mesh::Mesh, roads::Roads,
-    rules, structures, trees, walls,
+    Cancel, City, Layer,
+    city::Terrain,
+    drape::Ground,
+    ground::Area,
+    mesh::Mesh,
+    roads::Roads,
+    rules, structures,
+    trees::{self, Paved, Tree},
+    walls,
 };
 use terrabake_reader::{Part, Q, Road, Row};
 
@@ -68,6 +75,20 @@ fn slope() -> Terrain {
         heights: (0..points[0] * points[1]).map(height).collect(),
         anchors: BTreeMap::new(),
     }
+}
+
+fn mapped_trees(city: &City, ground: &Ground, cancel: &Cancel) -> anyhow::Result<Layer> {
+    let roads = Roads::new(city, ground, cancel)?;
+    trees::mapped(city, &roads, &Paved::new(&roads), ground, cancel)
+}
+fn template_trees(city: &City, ground: &Ground, cancel: &Cancel) -> anyhow::Result<Layer> {
+    let roads = Roads::new(city, ground, cancel)?;
+    trees::template(city, &Paved::new(&roads), ground, cancel)
+}
+fn placed(city: &City) -> Vec<Tree> {
+    let cancel = Cancel::new();
+    let roads = Roads::new(city, &Ground::new(city), &cancel).expect("roads");
+    trees::place(city, &Paved::new(&roads), &cancel).expect("trees")
 }
 
 /// The walls, of which none is the parapet of a bridge.
@@ -328,7 +349,7 @@ fn mapped_trees_stand_on_the_ground() {
         row(TREES, 0, 0, &[(0, &[[100, 200]])]),
         row(TREES, 0, 0, &[(0, &[[-50, 0]])]),
     ];
-    let layer = on(&map(rows, Some(slope())), trees::mapped);
+    let layer = on(&map(rows, Some(slope())), mapped_trees);
     assert_eq!(
         (layer.name, layer.drawn, layer.copies.len()),
         ("trees", 2, 1)
@@ -341,7 +362,34 @@ fn mapped_trees_stand_on_the_ground() {
             .iter()
             .all(|(_, turn, size)| (*turn, *size) == (0., 1.))
     );
-    assert!(on(&map(vec![], None), trees::mapped).copies.is_empty());
+    assert!(on(&map(vec![], None), mapped_trees).copies.is_empty());
+}
+
+#[test]
+fn a_mapped_tree_stands_beside_the_road_and_in_no_house() {
+    let tree = |at: Q| row(TREES, 0, 0, &[(0, &[at])]);
+    let square: &[Q] = &[[2000, 80], [2400, 80], [2400, 900], [2000, 900]];
+    let city = map(
+        vec![
+            row(BUILDINGS, 0, 100, &[(0, square)]),
+            row(SEGMENTS, 1, 0, &[(0, &[[-5000, 0], [5000, 0]])]), // a motorway, 20 m wide
+            tree([100, 90]),
+            tree([-100, -60]),
+            tree([500, 104]),
+            tree([2200, 95]), // with a house in place of its nearer edge
+            tree([2200, 400]),
+        ],
+        None,
+    );
+    let layer = on(&city, mapped_trees);
+    let places = &layer.copies[0].places;
+    let at = |k: usize| [places[k].0[0], -places[k].0[2]].map(|v| (v * 10.).round() as i32);
+    assert_eq!(
+        [at(0), at(1), at(2)],
+        [[100, 105], [-100, -105], [500, 104]]
+    );
+    assert_eq!((layer.drawn, places.len()), (3, 3));
+    assert_eq!(layer.left_out.values().sum::<usize>(), 2);
 }
 
 #[test]
@@ -355,7 +403,7 @@ fn template_trees_keep_off_what_the_viewer_keeps_them_off() {
             &[(0, &square(-5000, -5000, 10000))],
         )
     };
-    let bare = trees::place(&map(vec![forest()], None), &Cancel::new()).expect("trees");
+    let bare = placed(&map(vec![forest()], None));
     // one in every cell of 20 x 20 m that lies in the forest whole
     assert_eq!(bare.len(), 50 * 50);
     assert_eq!(
@@ -391,16 +439,16 @@ fn template_trees_keep_off_what_the_viewer_keeps_them_off() {
     };
     let kept = |[x, y]: Q| {
         !(within([x, y], [100, 100, 1000])
-            || (y - 3000).abs() <= 100 // a motorway, 20 m wide
+            || (y - 3000).abs() <= 104 // a motorway, 20 m wide, and a trunk
             || (within([x, y], [-3000, -3000, 1000]) && !within([x, y], [-2800, -2800, 500]))
             || (x + 4000).abs() <= 60 // a river, 12 m wide
             || within([x, y], [2000, -3000, 1000]))
     };
-    let left: Vec<_> = trees::place(&city, &Cancel::new()).expect("trees");
+    let left = placed(&city);
     let want: Vec<_> = bare.iter().copied().filter(|t| kept(t.at)).collect();
     assert!(want.len() < bare.len() - 100);
     assert_eq!(left, want);
-    let layer = on(&city, trees::template);
+    let layer = on(&city, template_trees);
     assert_eq!((layer.name, layer.drawn), ("template_trees", want.len()));
 }
 
@@ -486,7 +534,7 @@ fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Option<String> {
     }
 
     let viewers = theirs.trees(3);
-    let own = on(&city, trees::template);
+    let own = on(&city, template_trees);
     let own = own.copies.first().map_or(&[][..], |copies| &copies.places);
     assert_eq!(own.len(), viewers.len(), "{}: trees", file.display());
     let mut farthest = 0f64;

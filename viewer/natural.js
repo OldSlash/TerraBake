@@ -8,7 +8,7 @@ import { mix32 } from './green.js'
 import { landKind, paintsOf } from './paints.js'
 import { FACTS } from './blocks.js'
 import { alongLongestEdge } from './mesh.js'
-import { Squares } from './raster.js'
+import { Squares, eachEdge, edgeReach } from './raster.js'
 
 // ------------------------------------------------------------------ colours
 
@@ -439,6 +439,11 @@ export function siteWoods (extent, unit, { green, surfaces, water, buildings, ri
   for (let f = 0; green && f < green.featureCount; f++) if (isForest(f)) forests.add(boxOf(green, f))
   const beside = metres => (layer, f) => forests.besideFeature(layer, f, unit, metres)
   const free = cover(raster, surfaces?.layer, unit, wood.slice(), surfaces?.keep, 0)
+  // nor does a trunk stand in a cell that a paved area begins in
+  const rim = edgeReach(raster.cell)
+  for (let f = 0; surfaces && f < surfaces.layer.featureCount; f++) {
+    if (surfaces.keep(f) && beside(rim)(surfaces.layer, f)) eachEdge(surfaces.layer, f, unit, (x1, y1, x2, y2) => raster.stroke(free, x1, y1, x2, y2, rim))
+  }
   const narrow = half => half * unit <= 1.6
   // five numbers a line
   const near60 = ribbons(beside(60))

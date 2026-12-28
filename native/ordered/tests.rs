@@ -119,7 +119,11 @@ fn release(ty: &str) -> String {
                 .into(),
         ),
         "land_use" => columns.push(tags.into()),
-        "infrastructure" => columns.extend([height.to_owned(), tags.into()]),
+        "infrastructure" => columns.extend([
+            height.to_owned(),
+            "CASE WHEN i % 5 > 0 THEN (i % 5 - 3)::INTEGER END AS level".into(),
+            tags.into(),
+        ]),
         _ => (),
     }
     columns.join(", ")

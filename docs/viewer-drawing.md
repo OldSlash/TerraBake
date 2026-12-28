@@ -16,7 +16,15 @@ tables are starting values, judged from pictures.
   motorway segments are one-way). In every look a road is as wide as it has room (`road-room.js`): on the ground two
   lines beside one another share it, on a bridge the file's width holds, and a road that turns back beside itself is as
   narrow as its turns leave it room (`roomInTurns` of `segments.js`). A one-way line of an expressway whose lanes the
-  file knows on its bridges alone keeps that width down to the junction where its class is wider (`withRamps`). Joins
+  file knows on its bridges alone keeps that width down to the junction where its class is wider (`withRamps`). A width
+  that the file states and that is wider than the class ends where a row of mapped trees stands within it, of a walk
+  too: three trees and more, each for 12 m to either side of it, along half of the stretch; the road ends 0.6 m before
+  the middle of the trunks of all but a quarter of them, and is never narrower than 0.8 of its class (`rowsBeside`,
+  `ROW`). So a planted median and the strip between kerb and walk show. Trees on one side of a one-way carriageway say
+  little of its other side, for its line is often not in its middle: there it reaches halfway from as far as on the
+  side of the trees to as far as its stated width and the nearest line beside it let it, 3.5 m farther out at most
+  (`LANE`), and its line goes over to the middle (`shift`). Where another carriageway comes next on that side the median
+  begins there, and both sides are as wide as that of the trees; so are those of a road of both directions. Joins
   are mitred (`miters`, the mitre limited to 2.5 half widths). Where the outer corner of a turn on the ground would so
   stand out by more than 0.5 m (`ROUND_M`), the strip goes round it in a circle: the line has its point there three
   times (`withRounds`), and the inner corner stays (`roundEnd` of `roads.js`). How lines are cut where they meet is
@@ -248,12 +256,28 @@ that it looks joined; everywhere else they stay as they are.
     rule over its rings (edges bucketed by grid row, `placeTrees`), with a size of 0.8 +
     0.4·(mix32(h) mod 1024) / 1024.
   - The viewer also leaves out a tree on a drawn road, rail or trail ribbon (its half
-    width), on a water line ribbon, on water or in a building (grids of edges and polygons:
-    `ribbonClearance`, `polygonClearance`).
+    width and 0.4 m for the trunk), on the surface of a junction, on a water line ribbon, on water or in a building
+    (grids of edges and polygons: `ribbonClearance`, `inRings`, `polygonClearance`).
   - Trees are one `InstancedMesh` of an indexed cone and trunk, 8 m tall at size 1. The rule has
     no second copy; the viewer's tests pin the candidates of a few cells as fixed numbers.
-  The mapped trees of the `trees` layer are read but not drawn, and so are the points of
+  The plain look does not draw the mapped trees of the `trees` layer, and no look the points of
   the `terrain_points` layer.
+- `trunks.js` (the step `trees` of `prepare.js`, once for all looks): where the mapped trees stand. A mapped tree is a real
+  one, but the ways beside it are drawn as wide as their class, and one trunk in six stood in a roadway, on a walk or on
+  rails. Its crown may hang over a road, its trunk stands on none:
+  - What is asked: the ways on the ground, ramps, trenches and decks lower than 8 m (`waysOf`), each as wide as the widest
+    look draws it and 0.4 m for the trunk; the surfaces of the junctions with their needles, asked for only near a tree
+    (`pavedRings`); houses, water and water lines. Plazas, pitches and parking lots are not asked, for the trees mapped on
+    them stand there in photographs too; the file has no beds.
+  - A tree that stands on any of these goes to the nearest place, 6 m away at most (`TRUNK`), that is free of all of them:
+    out over either edge of the ways near by, or, where none of these is free, on circles 0.5 m apart. Places are whole units of
+    the file, and of two as near the one farther west, then south, is taken, so that the order of the lines, and
+    whether they come from a joined file or from tiles, changes nothing.
+  - Where a kerb and a walk leave less room than a trunk needs it stands at the very edge of the walk, never at that of a
+    roadway. A tree without any such place is left out: 0.4 % of them in Boston, Tokyo and Osaka together, 1 % in Bangkok.
+  - Its shape and tone come from the place it is mapped at, so they stay when it is moved.
+- The forests of the natural and the model look stand on grids of 4 and 2.5 m (`siteWoods`, `crownPart`). A cell that a paved area
+  begins in holds no tree either (`edgeReach`), or trunks would stand some metres inside a pitch or a parking lot.
 
 ## Land use, walls and infrastructure
 

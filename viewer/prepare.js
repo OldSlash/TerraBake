@@ -29,8 +29,9 @@ import { Skyline } from './skyline.js'
 import { wideByte, withBesides } from './thin.js'
 import { joinBlocks, roofTable, selectBlocks } from './blocks.js'
 import { CONCRETE, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M, ghostStrips, joinPacked, joinRibbons, joinSegmentParts, ribbonClearance, ribbonNumbers, segmentClasses, segmentGeometry, segmentPart } from './segments.js'
-import { Standing, TREE_COLOUR, TREE_HEIGHT_M, TRUNK_COLOUR, greenGeometry, treesOf } from './green.js'
-import { WATER_LINE_WIDTH, waterAreaGeometry, waterLineGeometry, waterTest, waterTriangles } from './water.js'
+import { inRings, pavedRings, standingTrees, waysOf, TRUNK } from './trunks.js'
+import { polygonClearance, Standing, TREE_COLOUR, TREE_HEIGHT_M, TRUNK_COLOUR, greenGeometry, treesOf } from './green.js'
+import { SQUARE_M, WATER_LINE_WIDTH, waterAreaGeometry, waterLineGeometry, waterTest, waterTriangles } from './water.js'
 import { cliffGeometry, parapetWalls, wallGeometry } from './walls.js'
 import { infrastructureGeometry } from './infrastructure.js'
 import { isSurface, landUseGeometry, surfacesOf } from './landuse.js'
@@ -44,6 +45,7 @@ import { openingsOf, undersidesOf, withFeet } from './openings.js'
 import { Grow, kept } from './grow.js'
 import { inUse } from './lean.js'
 import { halved, withLevels } from './levels.js'
+import { Squares } from './raster.js'
 import { SMALL_M, blockCounts, blockGrid, cellAt } from './detail.js'
 
 // Above this height a terrain is drawn as high ground by the natural look (as the plain
@@ -674,12 +676,15 @@ export function planSteps (task) {
       size = 0
     })
   })
+  // the mapped trees, whose rows end a road (road-room.js)
+  const besideRoads = pieces.has(Number(Object.keys(LAYER_NAMES).find(code => LAYER_NAMES[code] === 'trees'))) && 'layer:trees'
+  const rowsOf = get => (besideRoads ? unpackLayer(get(besideRoads)) : null)
   // of what each layer is drawn from, the whole; null: no file holds it
   for (const [code, name] of Object.entries(LAYER_NAMES)) {
     const from = pieces.get(Number(code))
     if (!from && name !== 'segments') continue
     const checked = name === 'segments'
-    const after = [...(from || []).flat(), ...(checked ? task.files.map((file, k) => (file.header ? null : `city:${k}`)) : []), ...(checked && terrain ? task.files.map((_, k) => `terrain:${k}`) : [])]
+    const after = [...(from || []).flat(), ...(checked && besideRoads ? [besideRoads] : []), ...(checked ? task.files.map((file, k) => (file.header ? null : `city:${k}`)) : []), ...(checked && terrain ? task.files.map((_, k) => `terrain:${k}`) : [])]
     const make = (get, context) => {
       const cities = []
       const headerOf = k => task.files[k].header ?? context.city(k).header
@@ -718,7 +723,7 @@ export function planSteps (task) {
         if (!terrain) freeBut(segments, pieces)
         const table = meetingPoints(given, unit)
         const meets = { table, who: whoGoesOn(given, unit, table) }
-        const layer = (await lookCode.roads()).fitRoads(given, unit)
+        const layer = (await lookCode.roads()).fitRoads(given, unit, rowsOf(get))
         const fitted = packLayer(layer)
         const out = { 'layer:segments': segments, fitted, meets }
         freeBut(out, layer.x, layer.y, layer.vertexOffsets)
@@ -735,6 +740,9 @@ export function planSteps (task) {
   }
   const has = name => giver.has(`layer:${name}`)
   const needs = (...names) => names.filter(has).map(name => `layer:${name}`)
+  // which points are junctions of streets, for the step that sets the trees
+  const planted = has('trees') || has('green_areas')
+  const streets = planted ? ['fitted/streets'] : []
 
   // --- the ground
 
@@ -858,7 +866,9 @@ export function planSteps (task) {
     // what each way does at a point is that of the fitted roads, which every look draws
     const out = { joints: { ...meets, roles: table.roles, square: table.square, joined: table.joined, raised: null, carried } }
     const bounds = Array.from({ length: lanes + 1 }, (_, part) => Math.floor(all.length * part / lanes)) // as `slice`
-    const tables = tablesOfParts(withStreets(layer, table, unit), layer, bounds)
+    const whole = withStreets(layer, table, unit)
+    if (planted) out['fitted/streets'] = { streets: whole.streets, ahead: whole.ahead }
+    const tables = tablesOfParts(whole, layer, bounds)
     cuts.forEach((name, k) => {
       const [from, to] = [bounds[k], bounds[k + 1]]
       const { list, ...own } = tables[k]
@@ -871,9 +881,9 @@ export function planSteps (task) {
   if (has('segments')) {
     if (task.fitted) {
       // they are there from the map before this one, whose ground was another: only the cuts are of the ground
-      add('fitted', ['layer:segments'], async get => {
+      add('fitted', ['layer:segments', besideRoads], async get => {
         const given = unpackLayer(get('layer:segments'))
-        return given ? packLayer((await lookCode.roads()).fitRoads(given, unit)) : null
+        return given ? packLayer((await lookCode.roads()).fitRoads(given, unit, rowsOf(get))) : null
       }, { cost: 220 })
       add('meets', ['layer:segments'], get => {
         const layer = unpackLayer(get('layer:segments'))
@@ -883,7 +893,7 @@ export function planSteps (task) {
     }
     add('fitted/cuts', ['layer:segments', 'fitted', 'meets', ground.surface, ground.heights], get => {
       const packed = get('fitted')
-      if (!packed) return nothing(['joints', ...cuts])
+      if (!packed) return nothing(['joints', ...cuts, ...streets])
       const given = unpackLayer(get('layer:segments'))
       const { table, who } = get('meets')
       const layer = unpackLayer(packed)
@@ -895,7 +905,7 @@ export function planSteps (task) {
       return cutRoads(get, layer, packed, meets, surface, carried)
       // These two steps leave the most behind in their thread, whose heap would go on growing with the next and lie
       // there long after its end: drawn light another thread takes over.
-    }, { cost: 190, gives: ['joints', ...cuts], once: /^fitted/, follows: 'layer:segments', last: light && !task.fitted })
+    }, { cost: 190, gives: ['joints', ...cuts, ...streets], once: /^fitted/, follows: 'layer:segments', last: light && !task.fitted })
   }
   // the ground under every line by itself, as joints.js takes it
   const groundUnder = (layer, surface) => {
@@ -1279,10 +1289,38 @@ export function planSteps (task) {
     const { modelRoofs } = await lookCode.model()
     return onSlope(get, onFeet(get, layer), features, null, (layer, features, stands) => modelRoofs(layer, features, unit, stands))
   }, parts => roofTable(inTurn(parts), true), true)
+  const drawnLayer = (get, name) => (has(name) && layerDrawn(params.layers, name) ? unpackLayer(get(`layer:${name}`)) : null)
+  // Where the trees of the data stand, for all looks and beside what each of them paves; and the surfaces of the junctions
+  // near trees and forests.
+  if (planted) {
+    add('trees', [...(has('segments') ? ['fitted', 'joints', ...streets] : []), ...needs('trees', 'green_areas', 'buildings', 'water_areas', 'water_lines'), ground.surface], async get => {
+      const [mapped, green] = [drawnLayer(get, 'trees'), drawnLayer(get, 'green_areas')]
+      const given = layerDrawn(params.layers, 'segments') && has('segments') ? get('fitted') : null
+      const there = new Squares(extent, 20)
+      const mark = (layer, f) => there.add(Squares.box(layer, layer.vertexOffsets[layer.partOffsets[f]], layer.vertexOffsets[layer.partOffsets[f + 1]], unit))
+      if (mapped) for (let f = 0; f < mapped.featureCount; f++) mark(mapped, f)
+      const beside = new Squares(extent, 20)
+      beside.there.set(there.there)
+      if (green) for (let f = 0; f < green.featureCount; f++) if (green.kind[f] === 3) mark(green, f)
+      let [ways, rings] = [new Float64Array(0), { ends: new Uint32Array(0), points: new Float64Array(0) }]
+      if (given && there.there.includes(1)) {
+        const layer = unpackLayer(given)
+        rings = pavedRings(layer, unit, { ...withAdded(get('joints'), layer), ...get('fitted/streets') }, (x, y, reach) => there.beside([x, y, x, y], reach))
+        if (mapped) ways = waysOf(layer, unit, { trees: beside, looks: await fittedLooks(layer, surfaceOf(get)) })
+      }
+      if (!mapped) return { trees: null, 'trees/rings': rings }
+      // in whole units: the houses near a tree, which are small, and the waters, of which one may have a hundred thousand edges
+      const [houses, water, lines] = ['buildings', 'water_areas', 'water_lines'].map(name => drawnLayer(get, name))
+      const inHouse = houses && polygonClearance(houses, every(houses).filter(f => beside.besideFeature(houses, f, unit, TRUNK.beside)), HOUSES_M / unit)
+      const wet = water && waterTest(water, 1, SQUARE_M / unit)
+      const inStream = lines && ribbonClearance(Float64Array.from(waterLinePieces(lines, unit).flat()))
+      return { trees: standingTrees(mapped, unit, origin, { ways, rings, taken: (u, v) => Boolean(inHouse?.(u, v) || wet?.(u, v) || inStream?.(u, v)) }), 'trees/rings': rings }
+    }, { cost: 200, gives: ['trees', 'trees/rings'] })
+  }
   if (has('green_areas')) {
     // the template trees of the plain look: their grid is the viewer's (?treestep=), counted
     // from the system's origin whatever the scene origin
-    add('plain/trees', [...needs('green_areas', 'segments', 'water_areas', 'buildings', 'land_use', 'water_lines'), ground.surface], get => {
+    add('plain/trees', [...needs('green_areas', 'segments', 'water_areas', 'buildings', 'land_use', 'water_lines'), 'trees/rings', ground.surface], get => {
       const green = unpackLayer(get('layer:green_areas'))
       if (!green) return { count: 0 }
       // one layer after another strikes out the trees on it, and what was unpacked of it goes before the next
@@ -1294,7 +1332,12 @@ export function planSteps (task) {
         repacked(get(`layer:${name}`))
       }
       const shown = name => layerDrawn(params.layers, name)
-      if (shown('segments')) strike('segments', () => standing.clearRibbons(ribbons(get, 'layer:segments', [], (layer, f) => standing.beside(layer, f, ROOM_M / unit))))
+      if (shown('segments')) {
+        // as wide as they are drawn and a trunk beside
+        strike('segments', () => standing.clearRibbons(ribbons(get, 'layer:segments', [], (layer, f) => standing.beside(layer, f, ROOM_M / unit)).map((v, k) => (k % 5 === 4 ? v + TRUNK.half / unit : v))))
+        const paved = inRings(get('trees/rings'))
+        standing.clear((x, y) => paved(x * unit, y * unit))
+      }
       for (const name of ['water_areas', 'buildings']) if (shown(name)) strike(name, layer => standing.clearPolygons(layer, every(layer)))
       // no tree on a pitch, playground, plaza or parking lot, drawn or not
       strike('land_use', layer => standing.clearPolygons(layer, surfacesOf(layer)))
@@ -1322,7 +1365,6 @@ export function planSteps (task) {
 
   // --- the fields of the natural look
 
-  const drawnLayer = (get, name) => (has(name) && layerDrawn(params.layers, name) ? unpackLayer(get(`layer:${name}`)) : null)
   // the lines and outlines of which the card draws its pictures (card-pictures.js `sitePictures`)
   add('natural/lines', [has('segments') && 'fitted', ...needs('water_areas', 'water_lines')], async get => {
     const { PAVED, Raster } = await lookCode.natural()
@@ -1336,12 +1378,10 @@ export function planSteps (task) {
       ways: metres(layerDrawn(params.layers, 'segments') ? ribbons(get, 'fitted', ['rail', ...Object.values(ROAD_CLASSES).filter(name => !PAVED.has(name))]) : [])
     }
   }, { cost: 80 })
-  add('natural/site', [has('segments') && 'fitted', ...needs('green_areas', 'land_use', 'water_areas', 'water_lines', 'buildings', 'trees'), terrain && 'high'], async get => {
+  add('natural/site', [has('segments') && 'fitted', ...needs('green_areas', 'land_use', 'water_areas', 'water_lines', 'buildings'), terrain && 'high'], async get => {
     const { siteWoods, Raster, CELL_M } = await lookCode.natural()
-    const trees = drawnLayer(get, 'trees')
-    const mapped = trees && Array.from(every(trees), f => [trees.x[f] * unit, trees.y[f] * unit])
     const green = drawnLayer(get, 'green_areas')
-    if (!green || !every(green).some(f => green.kind[f] === 3)) return { forest: null, squares: new Set(), inside: null, mapped }
+    if (!green || !every(green).some(f => green.kind[f] === 3)) return { forest: null, squares: new Set(), inside: null }
     const surfaces = has('land_use') ? unpackLayer(get('layer:land_use')) : null
     const { wood, forest } = siteWoods(extent, unit, {
       green,
@@ -1372,7 +1412,7 @@ export function planSteps (task) {
     // the soft edge of the woods, only where the forest climbs to a tree line
     const inside = terrain && get('high').climb ? cells.blur(wood, 26) : null
     free(wood)
-    return { forest, squares, inside, mapped }
+    return { forest, squares, inside }
   }, { cost: 400 })
   if (terrain) add('natural/edge', ['surface'], async get => dressed((await lookCode.natural()).naturalEdge(surfaceOf(get))), { cost: 5 })
   // what is the same for every map
@@ -1414,11 +1454,11 @@ export function planSteps (task) {
   model('shore', needs('water_areas', 'water_lines'), (get, m) => m.shoreEdges({ areas: whole(get, 'water_areas'), lines: whole(get, 'water_lines'), unit }), 40)
   // each part of the crowns holds pictures of its band of the map alone, which are 76 MB for a whole city
   const bands = wide
-  const crowns = Array.from({ length: bands }, (_, k) => add(`model/crowns:${k}`, [terrain && 'model/rock', has('segments') && 'fitted', ...needs('green_areas', 'trees', 'buildings', 'land_use', 'water_areas', 'water_lines'), ground.surface], async get => {
+  const crowns = Array.from({ length: bands }, (_, k) => add(`model/crowns:${k}`, [terrain && 'model/rock', has('segments') && 'fitted', planted && 'trees', ...needs('green_areas', 'buildings', 'land_use', 'water_areas', 'water_lines'), ground.surface], async get => {
     const surface = surfaceOf(get)
     return (await lookCode.model()).crownPart({
       green: drawnLayer(get, 'green_areas'),
-      mapped: drawnLayer(get, 'trees'),
+      mapped: planted ? get('trees') : null,
       buildings: whole(get, 'buildings'),
       landUse: whole(get, 'land_use'),
       cover: matters => [ribbons(get, 'fitted', [], matters), Float64Array.from(waterLinePieces(whole(get, 'water_lines'), unit).flat())],
@@ -1468,7 +1508,7 @@ export function lookNeeds (plan, { style = null, flow = 0, markings = false, tun
     ...drawn('walls', 'city/cliffs', 'city/walls'),
     ...drawn('infrastructure', 'city/works', 'city/structures')
   ]
-  if (style === 'natural' && !part) list.push('natural/lines', 'natural/site', 'natural/edge', 'natural/noise', 'natural/canopy', 'natural/leaves', 'natural/material')
+  if (style === 'natural' && !part) list.push('trees', 'natural/lines', 'natural/site', 'natural/edge', 'natural/noise', 'natural/canopy', 'natural/leaves', 'natural/material')
   if (style === 'model' && !part) list.push('model/terrain', 'model/rock', 'model/kerb', 'model/covers', 'model/shore', trees && 'model/crowns')
   if (style && flow && !part) list.push(`flow:${flow}`, 'flow/pattern')
   if (!part) list.push('city/skyline')
