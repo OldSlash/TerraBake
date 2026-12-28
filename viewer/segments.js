@@ -648,7 +648,8 @@ const pointAt = (x, y, h, ox, oy, b = 0, s = 0) => ({ lx: x + ox, lz: -(y + oy),
 /** The ribbons `name` of parts in one drawing order, by the runs of equal order
  * each part lists. */
 export function joinRibbons (parts, name, pulled = name === 'level', spent = false) {
-  if (parts.length === 1) return parts[0][name]
+  // (of one part they may lie in order already)
+  if (parts.length === 1 && !parts[0].runs?.some(({ key }, i, runs) => i && key < runs[i - 1].key)) return parts[0][name]
   const runs = parts.flatMap(part => part.runs.map(run => ({ ...run, part }))).sort((a, b) => a.key - b.key)
   return joinPacked(runs.map(({ part, vertices: [v0, v1], triangles: [t0, t1] }) => {
     const p = part[name]
@@ -749,7 +750,8 @@ export function joinPacked (parts, pulled = parts.some(p => p.pulls), spent = fa
  * them (`joinSegmentParts`). `options.classes`: the classes of the whole layer; `options.only`:
  * 'standing', all but the ribbons on the ground, or 'lying', these alone and for all the looks
  * (roads.js), with `widths` (`widthsOf`), `kind` (style -> a kind of paints.js), `faceKind` and `lined` (style ->
- * whether a look paints lane lines on it). */
+ * whether a look paints lane lines on it). `options.piers`: false where those of another look are taken, so that nothing is told
+ * for them. */
 export function segmentPart (layer, features, unit, options = {}) {
   const lying = options.only === 'lying'
   const showIndoor = Boolean(options.showIndoor)
@@ -763,6 +765,7 @@ export function segmentPart (layer, features, unit, options = {}) {
   // are not all held at once
   const [keys, places] = lying ? [new Grow(Float64Array), new Grow(Uint32Array)] : []
   const edgesOnGround = options.only === 'standing' ? new Grow(Float64Array) : null
+  const forPiers = options.piers !== false
   const bodies = newBuffer()
   bodies.lift = true
   const openings = newBuffer()
@@ -979,7 +982,7 @@ export function segmentPart (layer, features, unit, options = {}) {
           })
         }
         if (joints && points && !s.enclosed && (md === 'sunken' || s.bridge)) {
-          mouths ??= { ...joints.mouths(f, a, b - 1), within: style.group === 'rail' ? inner : joints.within(f, a, b - 1) }
+          mouths ??= joints.openOf(p, () => ({ ...joints.mouths(f, a, b - 1), within: style.group === 'rail' ? inner : joints.within(f, a, b - 1) }))
           const at = length(a, e)
           const [from, to] = [at, at + length(e, last + 1)]
           for (const side of ['left', 'right']) {
@@ -990,6 +993,7 @@ export function segmentPart (layer, features, unit, options = {}) {
         // The stretch as piers.js takes it: a deck that has piers every `step` metres, or with 0 a ramp or a trench, which has none
         // and keeps those of others off.
         const deckOf = (step, tone) => {
+          if (!forPiers) return
           const deck = { points: heights.slice(e, last + 2).map((h, k) => ({ y: h - sunk, b: bases ? bases[e + k] : 0 })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing: step, rail: style.group === 'rail', structure: s.structure ?? 0, tone, bare: cuts.map(cut => (cut?.keep ? Math.max(0, (cut.looks[0].sl + cut.looks[0].sr) / 2) : 0)), lanes: Math.min(half, halfWidth(style, NO_SPAN, oneway)) }
           if (options.only === 'standing') packDeck(candidates, deck)
           else candidates.push(deck)
@@ -1008,7 +1012,7 @@ export function segmentPart (layer, features, unit, options = {}) {
             places.push2(f, p)
             places.push2(from, to)
           } else if (edgesOnGround) {
-            for (let i = e - a; i < last + 1 - a; i++) {
+            for (let i = e - a; forPiers && i < last + 1 - a; i++) {
               edgesOnGround.push2(xs[i] / unit, ys[i] / unit)
               edgesOnGround.push3(xs[i + 1] / unit, ys[i + 1] / unit, half / unit)
             }
@@ -1069,7 +1073,9 @@ export function segmentPart (layer, features, unit, options = {}) {
   }
   for (const f of features) {
     const plain = !lengthOf(layer.columns.zs, f) && !lengthOf(layer.columns.spans, f)
-    if (plain && options.only === 'standing') edgesOf(f)
+    if (plain && options.only === 'standing') {
+      if (forPiers) edgesOf(f)
+    }
     else if (plain && lying && !layer.joined?.has(f)) ribbonOf(f)
     else linesOf(f)
   }
@@ -1084,7 +1090,9 @@ export function segmentPart (layer, features, unit, options = {}) {
     }
     const look = joints.looks.length > 1 ? options.look ?? 0 : 0
     const own = new Set(features)
-    for (const surface of junctionsOf(layer, unit, { ...joints.table, mine: null }, joints.looks, {}, true)) {
+    // (the same for every look)
+    joints.ramps ??= junctionsOf(layer, unit, { ...joints.table, mine: null }, joints.looks, {}, true)
+    for (const surface of joints.ramps) {
       for (const { f, style, corners } of rampStarts(surface, look, pointOf, heightOf)) {
         if (!own.has(f)) continue
         const from = bodies.next
@@ -1101,12 +1109,14 @@ export function segmentPart (layer, features, unit, options = {}) {
   // ground ribbons in drawing order: lower levels first, then minor classes first; with
   // terrain (`level`) they are level across and go into their own buffer with pulls
   groundStretches.sort((p, q) => p.key - q.key)
-  // the surfaces of the junctions, each when the ribbons beneath it lie
-  const surfaces = lying && options.joints?.table.streets ? junctionPlan(layer, unit, options.joints.table, options.joints.looks, counts) : null
+  // the surfaces of the junctions
+  const lanes = lying && options.lined && options.joints?.table.streets ? new Lanes(layer, unit, options.joints.table, options.joints.looks) : null
+  const surfaces = lying && options.joints?.table.streets ? junctionPlan(layer, unit, options.joints.table, options.joints.looks, counts, lanes?.endOf) : null
   // with about the room they take, where these features are the first of the layer (`leads`): two vertices a point, and on
   // terrain the points and faces between
   // (`room`: how many of each a point of a line comes to there)
-  const [corners, triangles] = options.level ? options.room ?? [4.5, 4.5] : [2, 2]
+  // measured in five cities: 2.6 to 5.5 and 2.1 to 4.7; with too little a buffer is laid out anew twice as large
+  const [corners, triangles] = options.level ? options.room ?? [5.6, 4.8] : [2, 2]
   // and those of a surface, which has 3.3 arms
   const [added, fans] = [42, 20].map(n => n * (surfaces?.list.length ?? 0))
   const [room, faces] = [[corners, added], [triangles, fans]].map(([n, more]) => (lying && (options.leads || features.length === layer.featureCount) ? more + Math.round(n * layer.vertexOffsets[layer.partOffsets[features.length]]) : 0))
@@ -1116,7 +1126,7 @@ export function segmentPart (layer, features, unit, options = {}) {
   if (options.level?.cellAt) level.cells = new Grow(Uint32Array, faces || 64)
   if (lying) (options.level ? level : ground).asides = new Grow(Int16Array, 4 * room || 64)
   const runs = []
-  const sorted = lying ? new Uint32Array(keys.length).map((_, k) => k).sort((p, q) => keys.list[p] - keys.list[q] || p - q) : groundStretches
+  const sorted = lying ? inOrder(keys) : groundStretches
   let here = null // the feature laid out last
   const laidOut = k => {
     const { list } = places
@@ -1125,16 +1135,15 @@ export function segmentPart (layer, features, unit, options = {}) {
     const from = list[4 * k + 2]
     const to = list[4 * k + 3]
     if (here?.f !== f) {
-      here = options.joints && layer.kind[f] !== 2 ? { f, ...options.joints.facts(f) } : {
-        f,
+      const { style, oneway, edges, v0 } = options.joints && layer.kind[f] !== 2 ? options.joints.facts(f) : {
         style: styleOf(f),
         oneway: Boolean(layer.columns.oneway && layer.columns.oneway[f]),
         edges: edgeStates(layer, f),
-        heights: vertexHeights(layer, f),
         v0: layer.vertexOffsets[layer.partOffsets[f]]
       }
+      here = { f, style, oneway, edges, v0 }
     }
-    const { style, v0 } = here
+    const { style, oneway, edges, v0 } = here
     const first = layer.vertexOffsets[p] - v0
     const end = layer.vertexOffsets[p + 1] - v0
     const xs = new Array(to - from + 1)
@@ -1143,7 +1152,7 @@ export function segmentPart (layer, features, unit, options = {}) {
       xs[v - from] = layer.x[v0 + v] * unit
       ys[v - from] = layer.y[v0 + v] * unit
     }
-    return { key: keys.list[k], cls: classId.get(style.name), kind: options.kind(style), looks: options.widths({ ...here, first, from, to, end }), cuts: groundCuts(p, first, from, to, end, xs, ys), xs, ys, start: 0, end: to - from, narrow: style.rank < STREET_RANK, f, from, lanes: lanes && options.lined?.(style) ? { f, from, to } : null }
+    return { key: keys.list[k], cls: classId.get(style.name), kind: options.kind(style), looks: options.widths({ style, oneway, edges, first, v0, from, to, end }), cuts: groundCuts(p, first, from, to, end, xs, ys), xs, ys, start: 0, end: to - from, narrow: style.rank < STREET_RANK, f, from, lanes: lanes && options.lined?.(style) ? { f, from, to } : null }
   }
   // Where other streets come in beside a stretch on terrain, which has no wall there: as `sharedRibbon` asks for it, null where it has no
   // junction.
@@ -1152,25 +1161,40 @@ export function segmentPart (layer, features, unit, options = {}) {
     let [at, gaps, mouths] = [null, null, null]
     return (side, i, tall) => {
       if (!at) {
-        const along = lanes.along(f)
-        gaps = lanes.gaps(f, along).filter(gap => gap[2] || gap[3])
+        const { along, gaps: all } = laneFacts(f)
+        gaps = all.filter(gap => gap[2] || gap[3])
         mouths = lanes.mouths(f, along, half)
-        at = [along[from] + (start?.looks ? start.from ?? 0 : 0)]
-        for (let i = 1; i < xs.length; i++) at.push(at[i - 1] + Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]))
+        at = placesAlong(along[from] + (start?.looks ? start.from ?? 0 : 0), xs, ys)
       }
       const middle = (at[i - 1] + at[i]) / 2
-      return gaps.some(([a, b, left, right, point]) => middle > a && middle < b && ((side ? right : left) & (middle < point ? 1 : 2)) > 0) || mouths.some(([a, b, left, right, most]) => (side ? right : left) && middle > a && middle < b && tall < most)
+      for (const gap of gaps) if (middle > gap[0] && middle < gap[1] && ((side ? gap[3] : gap[2]) & (middle < gap[4] ? 1 : 2)) > 0) return true
+      for (const mouth of mouths) if ((side ? mouth[3] : mouth[2]) && middle > mouth[0] && middle < mouth[1] && tall < mouth[4]) return true
+      return false
     }
+  }
+  // Of the line at hand the way along it and its openings, which two ask for.
+  let told = { f: -1, along: null, gaps: null }
+  const laneFacts = f => {
+    if (told.f !== f) {
+      const along = lanes.along(f)
+      told = { f, along, gaps: lanes.gaps(f, along) }
+    }
+    return told
+  }
+  // How far the points of a line lie along it, the first `s` metres.
+  const placesAlong = (s, xs, ys) => {
+    const out = [s]
+    for (let i = 1; i < xs.length; i++) out.push(s += Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]))
+    return out
   }
   // Where the lane lines of a stretch run (lanes.js): its line, and for each of its points how far it is from one dash to the next.
   // What is the same all over a triangle the graphics card takes from its first or from its last corner (main.js), so both
   // ends of a piece must tell the same: where the dashes are counted anew the line has its point twice.
-  const lanes = lying && options.lined && options.joints?.table.streets ? new Lanes(layer, unit, options.joints.table, options.joints.looks) : null
   let drawn = null // the runs of the feature at hand
   const withLanes = (line, { lanes: { f, from, to }, cuts: [start, end] }) => {
     if (drawn?.f !== f) {
-      const along = lanes.along(f)
-      const gaps = lanes.gaps(f, along)
+      const { along, gaps: all } = laneFacts(f)
+      const gaps = all.map(([a, b]) => [a, b])
       const long = along[along.length - 1]
       // a street that is cut at another begins where that ends
       const [first, last] = [gaps[0]?.[0] <= 0.05 ? gaps[0] : null, gaps.at(-1)?.[1] >= long - 0.05 ? gaps.at(-1) : null]
@@ -1184,39 +1208,62 @@ export function segmentPart (layer, features, unit, options = {}) {
     if (!list.length) return { line, codes: null }
     const { xs, ys } = line
     // the places of its points along the road, and more points where one run goes on to the next inside an edge
-    const at = [along[from] + (start?.looks ? start.from ?? 0 : 0)]
-    for (let i = 1; i < xs.length; i++) at.push(at[i - 1] + Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]))
-    const points = []
+    const at = placesAlong(along[from] + (start?.looks ? start.from ?? 0 : 0), xs, ys)
+    // of every point the one of the line it is or lies behind, its share of the way to the next, and its place
+    const [ks, ts, places] = [[], [], []]
+    const put = (k, t, place) => { ks.push(k); ts.push(t); places.push(place) }
     let n = 0
     for (let i = 0; i < at.length; i++) {
       while (n < bounds.length && i && bounds[n] < at[i] - 0.3) {
         // the piece beside an end that begins wider is one, as on terrain (drape.js `levelLine`)
         const whole = (i === 1 && start?.guard) || (i === at.length - 1 && end?.guard)
-        if (bounds[n] > at[i - 1] + 0.3 && !whole) points.push([i - 1, (bounds[n] - at[i - 1]) / (at[i] - at[i - 1]), bounds[n]])
+        if (bounds[n] > at[i - 1] + 0.3 && !whole) put(i - 1, (bounds[n] - at[i - 1]) / (at[i] - at[i - 1]), bounds[n])
         n++
       }
-      points.push([i, 0, at[i]])
+      put(i, 0, at[i])
     }
     // the run of every piece, none of one that lies in an opening
-    const pieces = points.slice(1).map(([,, b], i) => {
-      const a = points[i][2]
-      const run = list[bounds.filter(at => at < (a + b) / 2).length]
-      return run.middle === null || Math.min(b, run.to) - Math.max(a, run.from) < 0.3 ? null : run
-    })
+    const pieces = []
+    let more = false // whether one goes on to another at a point, which the line has twice then
+    for (let i = 0; i + 1 < ks.length; i++) {
+      const [a, b] = [places[i], places[i + 1]]
+      let k = 0
+      for (const at of bounds) if (at < (a + b) / 2) k++
+      const run = list[k]
+      pieces.push(run.middle === null || Math.min(b, run.to) - Math.max(a, run.from) < 0.3 ? null : run)
+      if (i && pieces[i] !== pieces[i - 1]) more = true
+    }
+    const codeAt = (place, run) => (run ? Math.round(laneAt(place, run.middle) * NO_LANE) % NO_LANE : NO_LANE)
+    if (!more && ks.length === xs.length) return { line, codes: places.map((place, i) => codeAt(place, pieces[Math.max(0, i - 1)])) }
     const codes = []
-    const made = { ...line, turns: null, vertexAt: [], doubled: true }
-    const keys = ['xs', 'ys', 'hs', 'pulls', 'left', 'right'].filter(key => line[key])
-    for (const key of keys) made[key] = []
+    const keys = LINE_LISTS.filter(key => line[key])
     const own = new Set(line.vertexAt)
-    points.forEach(([k, t, place], i) => {
-      if (!t && own.has(k)) made.vertexAt.push(codes.length)
-      const runs = i && i < pieces.length && pieces[i - 1] !== pieces[i] ? [pieces[i - 1], pieces[i]] : [pieces[Math.max(0, i - 1)]]
-      for (const run of runs) {
-        for (const key of keys) made[key].push(t ? key === 'pulls' ? Math.max(line[key][k], line[key][k + 1]) : line[key][k] + t * (line[key][k + 1] - line[key][k]) : line[key][k])
-        codes.push(run ? Math.round(laneAt(place, run.middle) * NO_LANE) % NO_LANE : NO_LANE)
+    const those = [] // of every point of the new line which of these it is
+    const vertexAt = []
+    for (let i = 0; i < ks.length; i++) {
+      if (!ts[i] && own.has(ks[i])) vertexAt.push(codes.length)
+      if (i && i < pieces.length && pieces[i - 1] !== pieces[i]) {
+        codes.push(codeAt(places[i], pieces[i - 1]), codeAt(places[i], pieces[i]))
+        those.push(i, i)
+      } else {
+        codes.push(codeAt(places[i], pieces[Math.max(0, i - 1)]))
+        those.push(i)
       }
-    })
-    return { line: codes.length === xs.length ? line : made, codes }
+    }
+    const made = laidLine(line, line.rounds)
+    made.turns = null
+    made.vertexAt = vertexAt
+    made.doubled = true
+    for (const key of keys) {
+      const of = line[key]
+      const list = made[key] = []
+      for (const i of those) {
+        const k = ks[i]
+        const t = ts[i]
+        list.push(t ? key === 'pulls' ? Math.max(of[k], of[k + 1]) : of[k] + t * (of[k + 1] - of[k]) : of[k])
+      }
+    }
+    return { line: made, codes }
   }
   const plain = lying && options.joints?.table.roles && options.joints.looks.length === 3 ? new GroundCuts(options.joints, Boolean(options.level)) : options.joints
   // how such a stretch is cut at its two ends (as `cutsOf`)
@@ -1235,13 +1282,13 @@ export function segmentPart (layer, features, unit, options = {}) {
       to < end - 1 ? inner(to, -1, to) : layer.cutEnd?.[p] ? null : plain.cut(v0 + to, -1)
     ]
   }
-  let laid = 0
-  const layBefore = key => {
+  // The surfaces come first, for the ribbons ask how far they reach; which lies over which the runs say (`joinRibbons`).
+  const laySurfaces = () => {
     const buffer = options.level ? level : ground
-    for (; laid < surfaces?.list.length && surfaces.keyOf(surfaces.list[laid]) < key; laid++) {
-      const surface = surfaces.surfaceOf(surfaces.list[laid])
+    for (const k of surfaces.list) {
+      const surface = surfaces.surfaceOf(k)
       if (!surface) continue
-      const own = surfaces.keyOf(surfaces.list[laid])
+      const own = surfaces.keyOf(k)
       let run = runs.at(-1)
       if (run?.key !== own) runs.push(run = { key: own, vertices: [buffer.next, 0], triangles: [buffer.cls.length, 0] })
       laySurface(buffer, surface, options.kind(surface.style), classId.get(surface.style.name), asideStep, options.level)
@@ -1249,8 +1296,8 @@ export function segmentPart (layer, features, unit, options = {}) {
       run.triangles[1] = buffer.cls.length
     }
   }
+  if (surfaces) laySurfaces()
   for (const stretch of options.only === 'standing' ? [] : sorted) {
-    if (lying) layBefore(keys.list[stretch])
     const g = lying ? laidOut(stretch) : stretch
     const buffer = options.level ? level : ground
     let run = runs.at(-1)
@@ -1258,11 +1305,13 @@ export function segmentPart (layer, features, unit, options = {}) {
     if (options.level || lying) {
       const whole = g.start === 0 && g.end === g.xs.length - 1
       const given = whole ? [g.xs, g.ys] : [g.xs.slice(g.start, g.end + 1), g.ys.slice(g.start, g.end + 1)]
-      const { looks, rests, ...cut } = cutLine(...given, lying ? g.looks : [{ half: g.half }], g.cuts, lying ? 0 : look)
-      const { xs, ys, rounds } = withRounds(cut, looks.at(-1).half)
+      const cut = cutLine(...given, lying ? g.looks : [{ half: g.half }], g.cuts, lying ? 0 : look)
+      const { looks, rests } = cut
+      const { xs, ys, rounds } = withRounds(cut, looks[looks.length - 1].half)
       if (lying) {
-        const laid = options.level ? options.level.line(xs, ys, Math.max(...looks.map(look => look.half)), rests) : { xs, ys, vertexAt: xs.map((_, i) => i) }
-        laid.rounds = rounds
+        let wide = 0
+        for (const { half } of looks) wide = Math.max(wide, half)
+        const laid = laidLine(options.level ? options.level.line(xs, ys, wide, rests) : { xs, ys, vertexAt: xs.map((_, i) => i) }, rounds)
         const { line, codes } = g.lanes ? withLanes(laid, g) : { line: laid, codes: null }
         counts.faces = (counts.faces || 0) + sharedRibbon(buffer, line, looks, g.kind, options.faceKind, g.cls, options.level, g.narrow, codes, opensOf(g, line))
         run.vertices[1] = buffer.next
@@ -1276,7 +1325,12 @@ export function segmentPart (layer, features, unit, options = {}) {
     run.vertices[1] = buffer.next
     run.triangles[1] = buffer.cls.length
   }
-  if (lying) layBefore(Infinity)
+  if (lying) {
+    // some megabytes, which would lie here until the collector comes
+    free(keys.list, places.list)
+    lanes?.letGo()
+    if (plain instanceof GroundCuts) plain.letGo()
+  }
   let pieces = null
   return {
     classes,
@@ -1302,20 +1356,45 @@ function piecesOf (parts) {
   return out
 }
 
-// What drape.js is told of the ground beside an end.
+// A line as roads.js `sharedRibbon` takes it, always with the same fields in the same order: the engine makes one code for it then.
+const laidLine = ({ xs, ys, hs, pulls, vertexAt, turns = null, left, right }, rounds) => ({ xs, ys, hs, pulls, vertexAt, turns, left, right, rounds, doubled: false })
+const LINE_LISTS = ['xs', 'ys', 'hs', 'pulls', 'left', 'right'] // what a line has of every point
+
+// The numbers 0, 1, 2 ... of the values of a list in their order, those of one value as they come: it has few of them.
+function inOrder ({ list, length }) {
+  const places = new Map()
+  for (let k = 0; k < length; k++) places.set(list[k], (places.get(list[k]) ?? 0) + 1)
+  let at = 0
+  for (const value of [...places.keys()].sort((a, b) => a - b)) {
+    const count = places.get(value)
+    places.set(value, at)
+    at += count
+  }
+  const out = new Uint32Array(length)
+  for (let k = 0; k < length; k++) {
+    const n = places.get(list[k])
+    out[n] = k
+    places.set(list[k], n + 1)
+  }
+  return out
+}
+
+// What drape.js is told of the places the corners of an end lie by, its left one first as one looks along the line (`last`: of the
+// other end, whose own left is there on the right).
+const leanOf = ({ rest, rests, guard, hold }, last) => ({ at: rest, whole: guard, sides: [rests[last], rests[1 - last]], hold: hold ?? 0 })
+// What it is told of the ground beside an end.
 const besideOf = ({ guard, round, looks: [{ l, r }] }) => ({ whole: guard, corners: round ? [l, r] : null })
 
 // A line on the ground with its ends cut (joints.js): { xs, ys, looks, rests }, the looks of roads.js with
 // the corners of their ends, and the places whose ground these take.
 function cutLine (xs, ys, looks, [start, end], first) {
   // an end that is not cut may lean all the same
-  const leans = (cut, order) => cut?.rests && { at: cut.rest, whole: cut.guard, sides: order.map(k => cut.rests[k]), hold: cut.hold ?? 0 }
-  const lean = [leans(start, [0, 1]), leans(end, [1, 0])]
+  const [on, off] = [start?.rests ? leanOf(start, 0) : null, end?.rests ? leanOf(end, 1) : null]
   start = start?.looks ? start : null
   end = end?.looks ? end : null
-  if (!start && !end) return { xs, ys, looks, rests: lean[0] || lean[1] ? lean : null }
+  if (!start && !end) return { xs, ys, looks, rests: on || off ? [on, off] : null }
   const n = xs.length - 1
-  const rests = lean[0] || lean[1] || start?.guard || end?.guard ? [lean[0] ?? (start && besideOf(start)), lean[1] ?? (end && besideOf(end))] : null
+  const rests = on || off || start?.guard || end?.guard ? [on ?? (start && besideOf(start)), off ?? (end && besideOf(end))] : null
   const far = Math.hypot(xs[1] - xs[0], ys[1] - ys[0])
   const near = Math.hypot(xs[n] - xs[n - 1], ys[n] - ys[n - 1])
   let shifts = shift => shift
@@ -1364,7 +1443,7 @@ function cutLine (xs, ys, looks, [start, end], first) {
     }
     const { half, shift, before, after } = looks[k]
     // the end as one looks along the line
-    out.push({ half, shift: shift && shifts(shift), before, after, start: s, end: e && { l: e.r, r: e.l, slant: end.slant, nl: e.nr, nr: e.nl, ol: e.or, or: e.ol } })
+    out.push({ half, shift: shift && shifts(shift), before, after, start: s && { l: s.l, r: s.r, slant: start.slant, nl: s.nl, nr: s.nr, ol: s.ol, or: s.or }, end: e && { l: e.r, r: e.l, slant: end.slant, nl: e.nr, nr: e.nl, ol: e.or, or: e.ol } })
   }
   return { xs, ys, looks: out, rests }
 }
@@ -1467,7 +1546,11 @@ export function ribbonClearance (pieces, cell = 500, more = 0) {
   if (more) for (let k = 4; k < all.length; k += 5) all[k] += more
   const grid = new Buckets(take => {
     for (let k = 0; k < all.length; k += 5) {
-      const [x1, y1, x2, y2, half] = [all[k], all[k + 1], all[k + 2], all[k + 3], all[k + 4]]
+      const x1 = all[k]
+      const y1 = all[k + 1]
+      const x2 = all[k + 2]
+      const y2 = all[k + 3]
+      const half = all[k + 4]
       const gx1 = Math.floor((Math.max(x1, x2) + half) / cell)
       const gy0 = Math.floor((Math.min(y1, y2) - half) / cell)
       const gy1 = Math.floor((Math.max(y1, y2) + half) / cell)

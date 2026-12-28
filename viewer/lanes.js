@@ -6,6 +6,7 @@
 // whichever leaves the last dash whole; over a way so short that it is a part of the crossing there is no line at all.
 
 import { LEVEL } from './drape.js'
+import { free } from './free.js'
 import { openingsOf } from './junctions.js'
 import { segmentStyle } from './segments.js'
 
@@ -72,6 +73,12 @@ export class Lanes {
     this.members = new Uint32Array(first[layer.featureCount])
     this.points = new Uint32Array(this.members.length)
     each((m, f, k) => { this.members[at[f]] = m; this.points[at[f]++] = k })
+  }
+
+  /** Gives back what it knows of the whole layer; it must not be used again. */
+  letGo () {
+    free(this.first, this.members, this.points)
+    this.endOf.letGo()
   }
 
   /** How far every vertex of a line lies from its first, its parts one after another. */

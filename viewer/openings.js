@@ -152,7 +152,10 @@ export function openingsOf (houses, roads, unit, thickness = [ROAD_DECK, LIGHT_D
   let turn = 0
   const beside = (ax, ay, bx, by, found) => {
     turn++
-    const [gx0, gx1, gy0, gy1] = [Math.min(ax, bx), Math.max(ax, bx), Math.min(ay, by), Math.max(ay, by)].map(v => Math.floor(v / cell))
+    const gx0 = Math.floor(Math.min(ax, bx) / cell)
+    const gx1 = Math.floor(Math.max(ax, bx) / cell)
+    const gy0 = Math.floor(Math.min(ay, by) / cell)
+    const gy1 = Math.floor(Math.max(ay, by) / cell)
     for (let gx = gx0; gx <= gx1; gx++) {
       for (let gy = gy0; gy <= gy1; gy++) {
         if (!grid.at(key(gx, gy))) continue

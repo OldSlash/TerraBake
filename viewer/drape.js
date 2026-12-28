@@ -187,13 +187,7 @@ export class Ground {
 
   /** The height of the terrain file's surface at a point: bilinear in its grid, clamped
    * at its edges. Level roads take this height, not the drawn ground's. */
-  surfaceAt (x, y) { return this.gridAt(x, y, null) }
-
-  /** The same for a deck that ends above the ground: with the humps and pits the streets do not have (shape.js `evenHumps`), so
-   * that it stands where it did. */
-  anchorAt (x, y) { return this.gridAt(x, y, this.before?.points.length ? this.before : null) }
-
-  gridAt (x, y, before) {
+  surfaceAt (x, y) {
     // `low`: what is left out of every height, so that they fit into half the room (prepare.js `packInts`)
     // `squares`: of a grid cut to where it is read (`cutGrid`) where its squares begin
     const { heights, low = 0, pointsX, pointsY, squares = null, wide = 0 } = this.grid
@@ -207,15 +201,6 @@ export class Ground {
     const fy = gy - j0
     const { unit } = this
     let [sw, se, nw, ne] = [j0 * pointsX + i0, j0 * pointsX + i1, j1 * pointsX + i0, j1 * pointsX + i1]
-    if (before) {
-      const [a, b, c, d] = [sw, se, nw, ne].map(k => { const n = found(before.points, k); return n < 0 ? null : before.heights[n] * unit })
-      if (a !== null || b !== null || c !== null || d !== null) {
-        const own = (i, j) => (heights[squares ? placeIn(squares, wide, i, j) : j * pointsX + i] + low) * unit
-        const south = (a ?? own(i0, j0)) * (1 - fx) + (b ?? own(i1, j0)) * fx
-        const north = (c ?? own(i0, j1)) * (1 - fx) + (d ?? own(i1, j1)) * fx
-        return south * (1 - fy) + north * fy
-      }
-    }
     if (squares) {
       sw = placeIn(squares, wide, i0, j0)
       se = placeIn(squares, wide, i1, j0)
@@ -224,6 +209,25 @@ export class Ground {
     }
     const south = (heights[sw] + low) * unit * (1 - fx) + (heights[se] + low) * unit * fx
     const north = (heights[nw] + low) * unit * (1 - fx) + (heights[ne] + low) * unit * fx
+    return south * (1 - fy) + north * fy
+  }
+
+  /** The same for a deck that ends above the ground: with the humps and pits the streets do not have (shape.js `evenHumps`), so
+   * that it stands where it did. */
+  anchorAt (x, y) {
+    const { before, unit } = this
+    if (!before?.points.length) return this.surfaceAt(x, y)
+    const { heights, low = 0, pointsX, pointsY, squares = null, wide = 0 } = this.grid
+    const gx = Math.max(0, Math.min((x - this.x0) / this.cell, pointsX - 1))
+    const gy = Math.max(0, Math.min((y - this.y0) / this.cell, pointsY - 1))
+    const [i0, j0] = [Math.max(0, Math.min(Math.floor(gx), pointsX - 2)), Math.max(0, Math.min(Math.floor(gy), pointsY - 2))]
+    const [i1, j1] = [Math.min(i0 + 1, pointsX - 1), Math.min(j0 + 1, pointsY - 1)]
+    const [a, b, c, d] = [[i0, j0], [i1, j0], [i0, j1], [i1, j1]].map(([i, j]) => found(before.points, j * pointsX + i))
+    if (a < 0 && b < 0 && c < 0 && d < 0) return this.surfaceAt(x, y)
+    const at = (n, i, j) => (n < 0 ? heights[squares ? placeIn(squares, wide, i, j) : j * pointsX + i] + low : before.heights[n]) * unit
+    const [fx, fy] = [gx - i0, gy - j0]
+    const south = at(a, i0, j0) * (1 - fx) + at(b, i1, j0) * fx
+    const north = at(c, i0, j1) * (1 - fx) + at(d, i1, j1) * fx
     return south * (1 - fy) + north * fy
   }
 
@@ -645,10 +649,10 @@ export function levelLine (xs, ys, ground, half, rests = null) {
   const rise = new Array(count)
   for (let i = 0; i < count; i++) rise[i] = over(px[i], py[i], gs[i], hs[i], turns.x[i] * half, turns.y[i] * half)
   // the corners of an end that goes round a turn lie farther out
-  for (const end of [0, 1]) for (const [x, y] of rests?.[end]?.corners ?? []) rise[end * (count - 1)] = Math.max(rise[end * (count - 1)], ground.heightAt(x, y) - hs[end * (count - 1)])
+  if (rests) for (const end of [0, 1]) for (const [x, y] of rests[end]?.corners ?? []) rise[end * (count - 1)] = Math.max(rise[end * (count - 1)], ground.heightAt(x, y) - hs[end * (count - 1)])
   // of a piece: the most at its ends and between them
   const places = PLACES.list
-  const pulls = new Array(count)
+  const pulls = []
   let before = 0
   for (let i = 0, k = 0; i < count; i++) {
     let along = 0
@@ -659,39 +663,50 @@ export function levelLine (xs, ys, ground, half, rests = null) {
       along = Math.max(rise[i], rise[i + 1])
       for (; k < ends[i]; k += 4) along = Math.max(along, over(places[k], places[k + 1], places[k + 3], hs[i] + places[k + 2] * (hs[i + 1] - hs[i]), ox, oy))
     }
-    pulls[i] = Math.max(rise[i], before, along) + LEVEL.margin
+    pulls.push(Math.max(rise[i], before, along) + LEVEL.margin)
     before = along
   }
-  const line = { xs: px, ys: py, hs, pulls, vertexAt, turns }
-  if (rests) for (const end of [0, 1]) if (rests[end]?.sides) leanTo(line, end, rests[end].sides.map(at => ground.surfaceAt(...at)), rests[end].hold)
+  const line = { xs: px, ys: py, hs, pulls, vertexAt, turns, left: undefined, right: undefined }
+  if (rests) {
+    for (let end = 0; end < 2; end++) {
+      const sides = rests[end]?.sides
+      if (sides) leanTo(line, end, ground.surfaceAt(sides[0][0], sides[0][1]), ground.surfaceAt(sides[1][0], sides[1][1]), rests[end].hold ?? 0)
+    }
+  }
   return line
 }
 
-// The two corners of an end lie as high as what it meets, `sides`, and so does the way that lies under that, `hold` metres, which has a
+// The two corners of an end lie as high as what it meets, `onLeft` and `onRight`, and so does the way that lies under that, `hold` metres, which has a
 // cross-section where it comes out; from there on it goes over to its own height, level across. Where that would be steep only
 // the end itself leans, or nothing.
-function leanTo (line, end, sides, hold = 0) {
+function leanTo (line, end, onLeft, onRight, hold) {
   const { xs, ys, hs, pulls } = line
   const n = xs.length
   const step = end ? -1 : 1
   const at = end ? n - 1 : 0
-  const edge = i => Math.hypot(xs[i + step] - xs[i], ys[i + step] - ys[i])
+  // most lie there already
+  if (!(hold > 0) && Math.max(Math.abs(onLeft - hs[at]), Math.abs(onRight - hs[at])) < LEVEL.lean) return
   let long = 0
-  for (let i = at; i + step >= 0 && i + step < n; i += step) long += edge(i)
-  const under = hold > 0 ? () => leanTo(line, end, sides) : () => {}
-  if (hold > 0.45 * long) return under()
+  for (let i = at; i + step >= 0 && i + step < n; i += step) long += Math.hypot(xs[i + step] - xs[i], ys[i + step] - ys[i])
+  if (hold > 0.45 * long) return leanTo(line, end, onLeft, onRight, 0)
   // its own height where it comes out
-  let [i, s] = [at, 0]
-  while (hold > 0 && s + edge(i) < hold) {
-    s += edge(i)
+  let i = at
+  let s = 0
+  let edge = Math.hypot(xs[i + step] - xs[i], ys[i + step] - ys[i])
+  while (hold > 0 && s + edge < hold) {
+    s += edge
     i += step
+    edge = Math.hypot(xs[i + step] - xs[i], ys[i + step] - ys[i])
   }
-  const t = hold > 0 ? (hold - s) / (edge(i) || 1) : 0
+  const t = hold > 0 ? (hold - s) / (edge || 1) : 0
   const own = hs[i] + (t ? t * (hs[i + step] - hs[i]) : 0)
-  const most = Math.max(...sides.map(h => Math.abs(h - own)))
+  const most = Math.max(Math.abs(onLeft - own), Math.abs(onRight - own))
   if (most < LEVEL.lean) return
-  if (LEVEL.steep * most > 0.45 * long - hold) return under()
-  if (hold - s > 0.5 && s + edge(i) - hold > 0.5) {
+  if (LEVEL.steep * most > 0.45 * long - hold) {
+    if (hold > 0) leanTo(line, end, onLeft, onRight, 0)
+    return
+  }
+  if (hold - s > 0.5 && s + edge - hold > 0.5) {
     const k = end ? i : i + 1 // the number of the new point
     const [x, y, pull] = [xs[i] + t * (xs[i + step] - xs[i]), ys[i] + t * (ys[i + step] - ys[i]), Math.max(pulls[i], pulls[i + step])]
     for (const [list, value] of [[xs, x], [ys, y], [hs, own], [pulls, pull], ...(line.left ? [[line.left, own], [line.right, own]] : [])]) list.splice(k, 0, value)
@@ -703,10 +718,10 @@ function leanTo (line, end, sides, hold = 0) {
   const reach = Math.min(LEVEL.leanFor * most, 0.45 * long - hold)
   for (let i = end ? xs.length - 1 : 0, s = 0; i >= 0 && i < xs.length && s < hold + reach; i += step) {
     const share = Math.min(1, (hold + reach - s) / reach)
-    line.left[i] += share * (sides[0] - hs[i])
-    line.right[i] += share * (sides[1] - hs[i])
-    pulls[i] += share * Math.max(...sides.map(h => Math.abs(h - hs[i])))
-    if (xs[i + step] !== undefined) s += edge(i)
+    line.left[i] += share * (onLeft - hs[i])
+    line.right[i] += share * (onRight - hs[i])
+    pulls[i] += share * Math.max(Math.abs(onLeft - hs[i]), Math.abs(onRight - hs[i]))
+    if (xs[i + step] !== undefined) s += Math.hypot(xs[i + step] - xs[i], ys[i + step] - ys[i])
   }
 }
 const TURNS = newMiters()
