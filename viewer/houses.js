@@ -4,7 +4,7 @@
 
 /** Starting values. */
 export const HOUSE = {
-  storey: 25, // dm, how much of a house shows above the highest ground along its outline at least
+  storey: 25, // dm, how much of a house shows above the highest ground along its outline, and what is open there under a roof
   level: 20, // dm, ground that rises by less under a house is level
   step: 10, // m, at most between the places of an outline where the ground is looked at
   steep: 120, // dm, some four storeys: where the ground rises by more, a house less than half as high climbs in steps
@@ -52,7 +52,9 @@ function holds ({ x, y, partOffsets, vertexOffsets }, f, px, py) {
  * highest is. A house lower than the slope beneath it would sink into the hill: `lifts` (dm) is what its roof stands higher
  * than the file says, so that a storey of it shows above the highest ground along the outline and inside it too, or all of
  * it where it is lower than that. A height that the file only assumes counts from the middle between the lowest and the
- * highest ground, one that is known from the lowest. On level ground none is lifted. `beneath` (x, y in units): whether a
+ * highest ground, one that is known from the lowest. On level ground none is lifted. One that stands over a street
+ * (`layer.over` of openings.js) has no wall down to the ground: a roof moves up with what is highest beneath it as a whole, so
+ * that a man can walk there still, and a station stays beneath its tracks. `beneath` (x, y in units): whether a
  * bridge lies there; an elevation model may have kept it as a ridge, which is no hill of the house.
  */
 export function buildingStands (layer, unit, ground, beneath = null, features = Array.from({ length: layer.featureCount }, (_, f) => f)) {
@@ -81,6 +83,10 @@ export function buildingStands (layer, unit, ground, beneath = null, features = 
     bases[f] = low
     const rise = rises[f] = Math.ceil(10 * (high - low) - NEAR)
     const top = heights ? heights[f] : 100
+    if (layer.over?.has(f)) {
+      if (!layer.over.get(f)) bases[f] = Math.max(low, high - (layer.columns.min_height_dm[f] - HOUSE.storey) / 10)
+      continue
+    }
     // a hill of its own that would come near its roof: the ground is highest at a point of its mesh or along the outline
     const roof = Math.max(high, low + (top - Math.min(HOUSE.storey, top)) / 10)
     ground.points(box[0] * unit, box[1] * unit, box[2] * unit, box[3] * unit, (x, y, h) => {
@@ -102,7 +108,7 @@ export function buildingStands (layer, unit, ground, beneath = null, features = 
  */
 export function inSteps (layer, unit, ground, features, { rises }) {
   const heights = layer.columns.height_dm
-  const isSteep = f => rises[f] > HOUSE.steep && 2 * (heights ? heights[f] : 100) <= rises[f]
+  const isSteep = f => !layer.over?.has(f) && rises[f] > HOUSE.steep && 2 * (heights ? heights[f] : 100) <= rises[f]
   if (!features.some(isSteep)) return { features, steps: null }
   const left = []
   const out = { features: [], roles: [], partOffsets: [0], vertexOffsets: [0], x: [], y: [], beside: [] }

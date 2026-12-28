@@ -56,7 +56,7 @@ export function waterLineGeometry (layer, features, unit, colourOf = () => WATER
   return pack(buffer)
 }
 
-/** A test for places in metres: whether one lies in the water. */
+/** A test for places in metres: whether one lies in the water, or in another area of such a layer but for those of the Set `but`. */
 export function waterTest (areas, unit) {
   let known = tests.get(areas)
   if (!known) {
@@ -71,13 +71,13 @@ export function waterTest (areas, unit) {
     tests.set(areas, known = { list, squares, size })
   }
   const { list, squares, size } = known
-  return (x, y) => {
+  return (x, y, but = null) => {
     const u = x / unit
     const v = y / unit
     if (!squares.at(Math.floor(u / size) * 1000003 + Math.floor(v / size))) return false
     for (let i = squares.from; i < squares.to; i++) {
       const area = list[squares.values[i]]
-      if (u >= area.x1 && u <= area.x2 && v >= area.y1 && v <= area.y2 && area.holds(u, v)) return true
+      if (u >= area.x1 && u <= area.x2 && v >= area.y1 && v <= area.y2 && !but?.has(area.f) && area.holds(u, v)) return true
     }
     return false
   }

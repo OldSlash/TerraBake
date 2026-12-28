@@ -1,15 +1,18 @@
 //! Roads and rail over, on and under the ground: made-up lines and the golden files.
 use anyhow::Result;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 use terrabake_glb::{
-    Cancel, City, Layer,
+    Cancel, City, Layer, buildings,
     city::Terrain,
     decks::layers,
     drape::Ground,
     ground::{Area, Openings},
     lines::{self, outline},
-    mesh::Paint,
+    mesh::{Mesh, Paint},
     roads::Roads,
     rules,
 };
@@ -586,6 +589,26 @@ fn golden_file() -> Result<()> {
     Ok(())
 }
 
+/// The faces that close the houses over a street from beneath: the library has them with the houses, the viewer among its bodies.
+fn undersides(city: &City) -> Vec<viewer::Triangle> {
+    let (ground, cancel) = (Ground::new(city), Cancel::new());
+    let roads = roads(city);
+    let houses =
+        buildings::layer(city, &roads.decks, &roads.openings, &ground, &cancel).expect("houses");
+    let of = |mesh: &Mesh| {
+        let shades = mesh.shades.clone().unwrap_or_default();
+        let own = mesh.triangles.iter();
+        let own = own.filter(|t| shades[t[0] as usize] == rules::CONCRETE);
+        let corners = |t: &[u32; 3]| t.map(|k| mesh.places[k as usize]);
+        own.map(|t| viewer::Triangle {
+            corners: corners(t),
+            colour: rules::CONCRETE,
+        })
+        .collect::<Vec<_>>()
+    };
+    houses.patches.iter().flat_map(|p| of(&p.mesh)).collect()
+}
+
 /// Whether everything the viewer's own steps make of the decks, ramps, trenches and portals of a map is where
 /// the library has it: how many triangles there are; none where Node is missing.
 fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Result<Option<usize>> {
@@ -616,7 +639,29 @@ fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Result<Option<usize
     // viewer leaves the end of a trench open where nothing goes on
     let mut only = large(found.only_ours, 1e-2);
     only.retain(|t| t.colour != rules::TRENCH);
-    let missing = large(found.only_theirs, 1e-2);
+    // the undersides are cut into other triangles, over the same corners
+    let below = undersides(&city);
+    let corner = |p: &[f64; 3]| p.map(|v| (v * 100.).round() as i64);
+    let known: HashSet<[i64; 3]> = below.iter().flat_map(|t| &t.corners).map(corner).collect();
+    // a centimetre more or less, for the last bits
+    let there = |p: &[f64; 3]| {
+        (0..27).any(|k| {
+            let step = [k / 9, k / 3 % 3, k % 3];
+            let at = corner(p);
+            known.contains(&[0, 1, 2].map(|c| at[c] + step[c] - 1))
+        })
+    };
+    let (faces, missing): (Vec<_>, Vec<_>) = found
+        .only_theirs
+        .into_iter()
+        .partition(|t| t.colour == rules::CONCRETE && t.corners.iter().all(there));
+    let sum = |list: &[viewer::Triangle]| list.iter().map(area).sum::<f64>();
+    let (own_faces, their_faces) = (sum(&below), sum(&faces));
+    assert!(
+        (own_faces - their_faces).abs() <= 1e-3 * own_faces,
+        "undersides: {own_faces} m2 here, {their_faces} m2 in the viewer"
+    );
+    let missing = large(missing, 1e-2);
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     assert!(
         only.is_empty() && missing.is_empty(),
@@ -641,7 +686,7 @@ fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Result<Option<usize
         stood.only_theirs.first()
     );
     println!(
-        "{name}, terrain {}: {} triangles, at most {:.6} m off, {} piers",
+        "{name}, terrain {}: {} triangles, at most {:.6} m off, {} piers, {own_faces:.0} m2 under houses",
         terrain.is_some(),
         found.same,
         found.farthest,

@@ -9,6 +9,7 @@ use crate::{
     lines::Clearance,
     mesh::{Mesh, Paint, Patch, Square, square_of},
     net::{P, round},
+    openings::Openings,
     outline::{self, Failed},
     rules::{self, house as rule},
     sections::{self, Ring},
@@ -26,30 +27,45 @@ const DECIMETRES: f64 = 10.;
 
 /// Every house of the map, by the squares that hold the middles of their boxes. A house with an
 /// outline that cannot be filled is left out whole. `decks`: where bridges lie, in units (`Roads`); an
-/// elevation model may have kept one as a ridge, which is no hill of a house.
-pub fn layer(city: &City, decks: &Clearance, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
-    let mut squares: BTreeMap<[i32; 2], Vec<&Row>> = BTreeMap::new();
+/// elevation model may have kept one as a ridge, which is no hill of a house. `open`: those that stand over a street or end
+/// under a deck.
+pub fn layer(
+    city: &City,
+    decks: &Clearance,
+    open: &Openings,
+    ground: &Ground,
+    cancel: &Cancel,
+) -> Result<Layer> {
+    let mut squares: BTreeMap<[i32; 2], Vec<House>> = BTreeMap::new();
     let mut out = Layer {
         name: "buildings",
         ..Layer::default()
     };
-    for row in city.layer("buildings") {
+    for (number, row) in city.layer("buildings").enumerate() {
+        let other = open.houses.get(&number);
+        let over = other
+            .filter(|row| row.min > 0)
+            .map(|_| match open.halls.contains(&number) {
+                true => Over::Hall,
+                false => Over::Roof,
+            });
+        let row = other.unwrap_or(row);
         let Some([east, north]) = middle(city, row) else {
             *out.left_out.entry("without an outline").or_default() += 1;
             continue;
         };
         let [i, j] = square_of([east, north]);
-        squares.entry([j, i]).or_default().push(row);
+        squares.entry([j, i]).or_default().push((row, over));
     }
-    let squares: Vec<(Square, Vec<&Row>)> = squares
+    let squares: Vec<(Square, Vec<House>)> = squares
         .into_iter()
         .map(|([j, i], rows)| ([i, j], rows))
         .collect();
     let parts = in_order(&squares, city.threads, cancel, |(square, rows)| {
         let mut houses = Houses::default();
         let mut left_out: Vec<Failed> = vec![];
-        for row in rows {
-            left_out.extend(houses.add(city, (ground, decks), row).err());
+        for house in rows {
+            left_out.extend(houses.add(city, (ground, decks), *house).err());
         }
         let patch = Patch {
             square: *square,
@@ -98,6 +114,9 @@ struct Polygon {
     roof: Vec<[u32; 3]>,
 }
 
+/// A house, and what it is where it stands over a street.
+type House<'a> = (&'a Row, Option<Over>);
+
 /// The ground under houses and where bridges lie over it.
 type Under<'a> = (&'a Ground, &'a Clearance);
 
@@ -142,8 +161,23 @@ fn holds<'a>(rings: impl Iterator<Item = &'a Vec<P>>, p: P) -> bool {
     crossed.count() % 2 == 1
 }
 
+/// Of a house that stands over a street (`Openings`): what it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Over {
+    /// A roof, which moves up with what is highest beneath it as a whole, so that a man can walk there still.
+    Roof,
+    /// A station, which stays beneath its tracks.
+    Hall,
+}
+
 impl Stands {
-    fn new(row: &Row, polygons: &[Polygon], (ground, decks): Under, unit: f64) -> Stands {
+    fn new(
+        row: &Row,
+        polygons: &[Polygon],
+        (ground, decks): Under,
+        over: Option<Over>,
+        unit: f64,
+    ) -> Stands {
         let rings = || polygons.iter().flat_map(|polygon| &polygon.rings);
         let level = Stands {
             base: 0.,
@@ -168,6 +202,18 @@ impl Stands {
         // the last bits of a height hang on the order the streets were laid in
         let up = |m: f64| (DECIMETRES * m - 1e-3).ceil();
         let rise = up(high - low);
+        if let Some(over) = over {
+            let open = (f64::from(row.min) - rule::STOREY_DM) / DECIMETRES;
+            let base = match over {
+                Over::Roof => low.max(high - open),
+                Over::Hall => low,
+            };
+            return Stands {
+                base,
+                rise: 0.,
+                lift: 0.,
+            };
+        }
         let top = f64::from(row.height);
         let storey = top.min(rule::STOREY_DM);
         // a hill of its own that would come near its roof
@@ -307,7 +353,7 @@ impl Houses {
     }
 
     /// The walls and the roof of a house, or nothing when one of its outlines cannot be filled.
-    fn add(&mut self, city: &City, under: Under, row: &Row) -> Result<(), Failed> {
+    fn add(&mut self, city: &City, under: Under, (row, over): House) -> Result<(), Failed> {
         let mut polygons = vec![];
         for parts in outline::polygons(&row.parts) {
             let rings: Vec<Vec<P>> = row.parts[parts]
@@ -321,14 +367,14 @@ impl Houses {
                 roof,
             });
         }
-        let stands = Stands::new(row, &polygons, under, city.unit);
+        let stands = Stands::new(row, &polygons, under, over, city.unit);
         if stands.rise > rule::STEEP_DM
             && 2. * f64::from(row.height) <= stands.rise
             && let Some(steps) = steps(city, &polygons, under.0, stands.rise)
         {
             let stands: Vec<Stands> = steps
                 .iter()
-                .map(|step| Stands::new(row, step, under, city.unit))
+                .map(|step| Stands::new(row, step, under, None, city.unit))
                 .collect();
             let roofs: Vec<f64> = stands.iter().map(|s| s.span(row)[1]).collect();
             for (step, stands) in steps.into_iter().zip(&stands) {
@@ -336,8 +382,24 @@ impl Houses {
             }
             return Ok(());
         }
+        if over.is_some() {
+            self.underside(stands.span(row)[0], &polygons);
+        }
         self.solid(row, &stands, polygons, &[]);
         Ok(())
+    }
+
+    /// What closes a house over a street from beneath, of concrete.
+    fn underside(&mut self, foot: f64, polygons: &[Polygon]) {
+        for polygon in polygons {
+            let first = self.places.len() as u32;
+            for &[east, north] in polygon.rings.iter().flatten() {
+                self.places.push([east, foot, -north]);
+                self.shades.push(rules::CONCRETE);
+            }
+            let turned = polygon.roof.iter().map(|[a, b, c]| [*a, *c, *b]);
+            self.triangles.extend(turned.map(|t| t.map(|k| k + first)));
+        }
     }
 
     /// Walls and roofs of a house, or of a step of one, from its foot to its roof. `steps`: the roofs of

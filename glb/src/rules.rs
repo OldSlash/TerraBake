@@ -95,6 +95,60 @@ pub mod house {
     pub const ASSUMED: u8 = 3;
 }
 
+/// Of a building over a street, heights in decimetres.
+pub mod over {
+    /// The kind of a roof, a shelter, a garage.
+    pub const OUTBUILDING: i16 = 8;
+    /// The share of a roof that streets beneath it cover at least, and of a station on a viaduct.
+    pub const ROOF: f64 = 0.1;
+    pub const HALL: f64 = 0.3;
+    /// Metres of a railway that run through a station high up, and how high at least.
+    pub const RAILS_M: f64 = 10.0;
+    pub const HIGH: f64 = 25.0;
+    /// What is open over a street and over a walk.
+    pub const ROOM: f64 = 50.0;
+    pub const WALK: f64 = 25.0;
+    /// The least a roof is thick, and the most where its height is known.
+    pub const SLAB: f64 = 8.0;
+    pub const THICK: f64 = 30.0;
+    /// Of the grids.
+    pub const CELL_M: f64 = 40.0;
+}
+
+/// Of a building under a deck, heights in decimetres.
+pub mod under {
+    /// Of its outline that lies beneath decks at least.
+    pub const SHARE: f64 = 0.4;
+    /// How high they are over the ground at least, and between the roof and them.
+    pub const LOW: f64 = 25.0;
+    pub const GAP: f64 = 2.0;
+    /// The share of them that may lie lower than what is taken for their height.
+    pub const RAMP: f64 = 0.1;
+    /// So many railways that end in a building make it the hall of a terminus, over its tracks.
+    pub const ENDS: usize = 2;
+}
+
+/// Of the mouth of a passage through a building, heights in decimetres.
+pub mod mouth {
+    /// How high it is of a street, of a walk and of rails.
+    pub const ROAD: f64 = 45.0;
+    pub const WALK: f64 = 30.0;
+    pub const RAIL: f64 = 55.0;
+    /// Of wall over it at least; a lower one than `LEAST` is none, nor a narrower one than `WIDE_M`.
+    pub const ABOVE: f64 = 5.0;
+    pub const LEAST: f64 = 20.0;
+    pub const WIDE_M: f64 = 1.2;
+    /// The sine between way and wall: less, and it runs along the wall.
+    pub const SKIMS: f64 = 0.35;
+    /// How far inside a house the mark of a passage may begin, and how far from the end of a tunnel its mouth lies.
+    pub const REACH_M: f64 = 6.0;
+    pub const END_M: f64 = 10.0;
+    /// Before the wall.
+    pub const OFF_M: f64 = 0.1;
+    /// The cosine of the turn at which a wall ends.
+    pub const BEND: f64 = 0.7;
+}
+
 /// What the plain look multiplies the colours of a flat layer with, as linear light.
 pub const PALETTE_GROUND: [f64; 3] = [0.7529422167708612, 0.775822218312646, 0.7379104087672317];
 pub const PALETTE_WATER: [f64; 3] = [0.08437621153575764, 0.4178850708380236, 0.5271151256969157];

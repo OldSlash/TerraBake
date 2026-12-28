@@ -419,6 +419,15 @@ impl Placer<'_> {
         })
     }
 
+    /// Whether what reaches so far along the deck to both sides of a place touches no wall of a house, with a corner either.
+    fn clear_of_houses(&self, p: P, along: P) -> bool {
+        self.houses.is_none_or(|houses| {
+            [1., -1.]
+                .iter()
+                .all(|side| !houses.holds([0, 1].map(|k| p[k] + side * along[k])))
+        })
+    }
+
     /// Whether nothing lies at a place between the ground and the underside of a deck.
     pub fn free(&self, p: P, bottom: f64, under: f64) -> bool {
         !self.ways.covers(p)
@@ -659,9 +668,11 @@ impl Placer<'_> {
                     let bottom = self.ground.height_at(place(c));
                     let stands = low - bottom >= rules::PIER_MIN_M
                         && !water.is_some_and(|water| water.holds(place(c)))
-                        && [-half, 0., half]
-                            .iter()
-                            .all(|more| self.free(place(c + more), bottom, under));
+                        && [-half, 0., half].iter().all(|more| {
+                            let p = place(c + more);
+                            self.free(p, bottom, under)
+                                && self.clear_of_houses(p, way.map(|v| v * half))
+                        });
                     stands.then_some((c, bottom))
                 })
         };
@@ -743,8 +754,17 @@ impl Placer<'_> {
         let place = |c: f64| [at[0] - way[1] * c, at[1] + way[0] * c];
         let count = ((width - 0.6) / 0.5 + 0.5).floor().max(2.) as usize;
         let across = |i: usize| right + 0.3 + (width - 0.6) * i as f64 / count as f64;
+        let along = if own.rail {
+            rules::PIER_ALONG_RAIL_M
+        } else {
+            rules::PIER_ALONG_ROAD_M
+        };
         let open: Vec<bool> = (0..=count)
-            .map(|i| self.free(place(across(i)), bottom, under))
+            .map(|i| {
+                let p = place(across(i));
+                self.free(p, bottom, under)
+                    && self.clear_of_houses(p, way.map(|v| v * (along / 2.)))
+            })
             .collect();
         let part = if wet { ACROSS_WET } else { ACROSS };
         let want = width.min(LEAST_M.max(part * width));
@@ -784,11 +804,6 @@ impl Placer<'_> {
         if self.asks {
             return true;
         }
-        let along = if own.rail {
-            rules::PIER_ALONG_RAIL_M
-        } else {
-            rules::PIER_ALONG_ROAD_M
-        };
         self.out.extend(stand.into_iter().map(|(c, across)| Pier {
             at: place(c),
             along: way,

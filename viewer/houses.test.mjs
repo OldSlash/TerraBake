@@ -45,6 +45,18 @@ test('House lower than the slope beneath it: a storey shows on the high side and
   }
 })
 
+test('A roof over a street that climbs moves up as a whole, a station stays beneath its tracks', () => {
+  const slope = on(x => 0.1 * x) // 5 m over the length of the roof
+  const layer = houses([box(0, 0, 50, 10), box(0, 20, 50, 10)], [8, 18], [ASSUMED, ASSUMED])
+  layer.columns.min_height_dm = [50, 50]
+  layer.over = new Map([[0, false], [1, true]])
+  const stands = buildingStands(layer, 0.1, slope)
+  // 2.5 m are open at the upper end
+  assert.ok(Math.abs(stands.bases[0] + 5 - (5 + HOUSE.storey / 10)) < 1e-9, `${stands.bases[0]}`)
+  assert.equal(stands.bases[1], 0)
+  assert.deepEqual([...stands.lifts], [0, 0])
+})
+
 test('Row along a steep street: each house has its own level foot and roof, and the row climbs in steps', () => {
   const layer = houses([0, 8, 16, 24].map(x => box(x, 0, 8, 12)), [6, 6, 6, 6])
   const stands = buildingStands(layer, 0.1, on(x => 0.2 * x))

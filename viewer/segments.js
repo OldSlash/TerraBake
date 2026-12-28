@@ -14,7 +14,7 @@
 // - Openings: the outline of every trench at the ground, where the ground is cut.
 // - Ghosts: tunnel stretches flat at the ground, drawn only on request.
 // - Piers: one row for all the lines of a deck, where its underside is high enough (piers.js).
-// Indoor and covered stretches are left out unless asked for. Every triangle carries the
+// Indoor stretches, and covered ones in the ground or in a building, are left out unless asked for. Every triangle carries the
 // number of its class, so that classes can be switched off by rebuilding the index.
 
 import { listOf, lengthOf } from './lists.js'
@@ -100,9 +100,16 @@ function spansOf (layer, f) {
   return out
 }
 
+// Whether what covers an edge (from vertex e to e + 1 of a feature) hides it: in the ground, and up in a building, where it is no
+// bridge. A street on the ground under a roof, a building or a deck is one like any other, open at both ends, and so is a bridge.
+const shuts = (layer, f) => {
+  const zs = layer.columns.zs && lengthOf(layer.columns.zs, f) ? listOf(layer.columns.zs, f) : null
+  return (e, bridge) => zs !== null && (zs[e] < 0 || zs[e + 1] < 0 || (!bridge && (zs[e] > 0 || zs[e + 1] > 0)))
+}
+
 /**
  * Per edge of a feature (edge e runs from vertex e to e + 1, counted over the feature's
- * vertices): tunnel, bridge, enclosed (indoor or covered), order (signed, the one farthest
+ * vertices): tunnel, bridge, enclosed (indoor, or covered and in the ground or a building), order (signed, the one farthest
  * from 0), width in metres (0 when the class width applies) and what a bridge is built as (STRUCTURES of reader.js, 0 unknown); in a layer of road-room.js
  * also `joined`, the bits of the sides where the deck goes on: 1 and 2 left and right, 4 and
  * 8 the same where what lies there is raised itself. `list`, `joined`: other spans and bits in place of the layer's.
@@ -114,17 +121,20 @@ export function edgeStates (layer, f, list = layer.columns.spans ? listOf(layer.
   if (!list.length && !joined) return edges
   if (STATE.length < 4 * edges.length) STATE = new Float64Array(8 * edges.length)
   STATE.fill(0, 0, 4 * edges.length)
+  let covered = null
   for (let i = 0; i + SPAN_FIELDS <= list.length; i += SPAN_FIELDS) {
     const kind = list[i]
     const value = list[i + 1]
+    if (kind === COVERED) covered ??= shuts(layer, f)
     for (let e = list[i + 2]; e < list[i + 3] && e < edges.length; e++) {
       const k = 4 * e
       // 8: an edge with a span, whatever it says
-      STATE[k] |= kind === TUNNEL ? 9 : kind === BRIDGE ? 10 : kind === INDOOR || kind === COVERED ? 12 : 8
+      STATE[k] |= kind === TUNNEL ? 9 : kind === BRIDGE ? 10 : kind === INDOOR ? 12 : kind === COVERED ? 24 : 8
       if (kind === ORDER) { if (Math.abs(value) > Math.abs(STATE[k + 1])) STATE[k + 1] = value } else if (kind === WIDTH) STATE[k + 2] = value / 10
       else if (kind === STRUCTURE) STATE[k + 3] = value
     }
   }
+  if (covered) for (let e = 0; e < edges.length; e++) if (STATE[4 * e] & 16 && covered(e, (STATE[4 * e] & 2) > 0)) STATE[4 * e] |= 4
   for (let e = 0; e < edges.length; e++) if (joined || STATE[4 * e]) edges[e] = stateOf(STATE[4 * e], STATE[4 * e + 1], STATE[4 * e + 2], joined?.[e], STATE[4 * e + 3])
   return edges
 }
@@ -138,15 +148,20 @@ function stateOf (flags, order, width, joined, structure = 0) {
   const k = 8 * (17 * structure + (joined === undefined ? 0 : joined + 1)) + (flags & 7)
   return (own[k] ??= { tunnel: (flags & 1) > 0, bridge: (flags & 2) > 0, enclosed: (flags & 4) > 0, order, width, ...(structure > 0 && { structure }), ...(joined !== undefined && { joined }) })
 }
-/** Which edges of a feature lie in a tunnel or are enclosed (`edgeStates`), a 1 for each, in `out` or a longer list. */
+/** Which edges of a feature are not drawn, for they lie in a tunnel or are enclosed (`edgeStates`), a 1 for each, in `out` or a longer list. */
 export function hiddenEdges (layer, f, out) {
   const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - layer.vertexOffsets[layer.partOffsets[f]]
   if (out.length < n) out = new Uint8Array(2 * n)
   out.fill(0, 0, n)
   const list = listOf(layer.columns.spans, f)
+  let covered = null
   for (let i = 0; i + SPAN_FIELDS <= list.length; i += SPAN_FIELDS) {
-    if (list[i] === TUNNEL || list[i] === INDOOR || list[i] === COVERED) for (let e = list[i + 2]; e < list[i + 3] && e < n - 1; e++) out[e] = 1
+    // 2: a bridge, 4: covered
+    const bit = list[i] === TUNNEL || list[i] === INDOOR ? 1 : list[i] === BRIDGE ? 2 : list[i] === COVERED ? 4 : 0
+    if (bit === 4) covered ??= shuts(layer, f)
+    if (bit) for (let e = list[i + 2]; e < list[i + 3] && e < n - 1; e++) out[e] |= bit
   }
+  for (let e = 0; e < n - 1; e++) out[e] = out[e] & 1 || (out[e] & 4 && covered(e, (out[e] & 2) > 0)) ? 1 : 0
   return out
 }
 const NO_SPAN = { tunnel: false, bridge: false, enclosed: false, order: 0, width: 0 }
@@ -471,6 +486,34 @@ function portal (buffer, p, cls, colour = PORTAL) {
   buffer.cls.push2(cls, cls)
 }
 
+/** The mouths of passages through buildings (openings.js), each a dark face before the wall. */
+function mouthsInto (buffer, mouths, classes, groundAt, colour = PORTAL) {
+  const ids = new Map(classes.map(c => [c.name, c.id]))
+  for (const { xs, ys, z, high, name } of mouths) {
+    // from the lowest ground on, so that nothing shows beneath it
+    const foot = z + (groundAt ? Math.min(...xs.map((x, k) => groundAt(x, ys[k]))) : 0)
+    const base = buffer.next
+    xs.forEach((x, k) => {
+      vertex(buffer, x, foot, -ys[k], colour)
+      vertex(buffer, x, foot + high, -ys[k], colour)
+    })
+    faces(buffer, base, xs.length, ids.get(name) ?? 0)
+  }
+}
+
+/** The undersides of the houses over a street (openings.js), of concrete. They belong to no class of roads. */
+function undersidesInto (buffer, undersides, colour = CONCRETE) {
+  for (const { xs, ys, index, high } of undersides) {
+    const base = buffer.next
+    xs.forEach((x, k) => vertex(buffer, x, high, -ys[k], colour))
+    for (let i = 0; i < index.length; i += 3) {
+      buffer.index.push3(base + index[i], base + index[i + 2], base + index[i + 1])
+      buffer.cls.push(NO_CLASS)
+    }
+  }
+}
+const NO_CLASS = 0xffff
+
 /**
  * A ribbon level across along a level line (drape.js `levelLine`), as wide as a look of roads.js: both
  * edges at the line's height at every point, every vertex with its pull; and where an edge lies more
@@ -543,7 +586,7 @@ export function modeOf (h0, h1) {
 }
 
 /**
- * The geometry of the given features. Options: `showIndoor` (draw indoor and covered
+ * The geometry of the given features. Options: `showIndoor` (draw enclosed
  * stretches), `thickness` and `lightThickness` (deck thickness in metres, from the file's
  * height settings), `portal` (the colour of a tunnel's mouth), `deck` (style -> the colour of the way
  * over a bridge), `colour` (a segment's style -> its colour, in place of the table's; the
@@ -628,7 +671,8 @@ export function joinRibbons (parts, name, pulled = name === 'level', spent = fal
  * part. The ribbons on the ground are put in one drawing order again, by the runs of equal
  * order each part lists. `isWet` (x, y in metres): whether water lies there, for the piers; `given`: those of
  * another look, whose decks are the same but for the beds of the rails; `known`: what the data say of the bridges
- * (`supports` and `inHouse` of piers.js `placeAll`), whose arches then stand among the bodies.
+ * (`supports` and `inHouse` of piers.js `placeAll`), whose arches then stand among the bodies, and the `mouths` of passages
+ * and `undersides` of houses (openings.js) in the colours `portal` and `slab`.
  */
 export function joinSegmentParts (parts, unit, groundAt = null, spent = false, isWet = null, given = null, known = null) {
   const ribbons = name => joinRibbons(parts, name)
@@ -639,6 +683,8 @@ export function joinSegmentParts (parts, unit, groundAt = null, spent = false, i
   const lists = spent && !given ? new PierLists() : null
   const buffer = known && !given ? newBuffer() : null
   const stood = given ?? standPiers(decks(), () => piecesOf(parts.map(p => p.pieces)), unit, groundAt, lists, isWet, { ...known, buffer })
+  if (buffer && known.mouths) mouthsInto(buffer, known.mouths, parts[0].classes, groundAt, known.portal)
+  if (buffer && known.undersides) undersidesInto(buffer, known.undersides, known.slab)
   const arches = buffer?.next ? [pack(buffer)] : []
   // the same in every look
   if (parts[0].bodies.asides) for (const a of arches) a.asides = new Int16Array(a.positions.length / 3 * 4)
@@ -1498,7 +1544,7 @@ export function hiddenIds (classes, names) {
 
 /**
  * The centre lines of the drawn ribbons, edge by edge, as [x1, y1, x2, y2, halfWidth] in
- * file units: tunnel edges, hidden indoor and covered edges and hidden classes left out.
+ * file units: tunnel edges, hidden enclosed edges and hidden classes left out.
  * Used to keep trees off roads. `matters` (layer, feature): whether one is wanted at all.
  */
 export function ribbonPieces (layer, features, unit, hidden = new Set(), showIndoor = false, matters = null) {

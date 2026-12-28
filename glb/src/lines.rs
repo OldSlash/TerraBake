@@ -90,10 +90,10 @@ pub fn lines(city: &City) -> Vec<Line<'_>> {
     for (number, row) in city.layer("segments").enumerate() {
         let count = row.points().count();
         let spans = row.road.as_ref().map_or(&[][..], |road| &road.spans);
-        let states = states(spans, count);
         // heights of another number than the points mean the ground
         let flat = row.zs.len() != count;
         let z = |v: usize| if flat { 0 } else { row.z(v) };
+        let states = states(spans, count, |v| f64::from(z(v)));
         let mut beyond = |cut: u8, v: usize| {
             let aloft = cut != 0 && !flat && z(v) != 0;
             End {

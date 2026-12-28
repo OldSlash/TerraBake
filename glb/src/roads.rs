@@ -2,12 +2,14 @@
 //! it.
 use crate::{
     Cancel, City, breaks,
+    decks::Thickness,
     drape::Ground,
     goes_on::goes_on,
     joints::{Look, Table},
     lines::Clearance,
     meets,
     net::Net,
+    openings::Openings,
     road_room, rules,
 };
 use anyhow::Result;
@@ -23,6 +25,8 @@ pub struct Roads {
     /// Where the bridges lie as the file has them, in units and wider by as much as the ridge of one falls
     /// over, which an elevation model may have kept in the ground.
     pub decks: Clearance,
+    /// What stays open under the buildings and through them.
+    pub openings: Openings,
 }
 
 impl Roads {
@@ -35,6 +39,9 @@ impl Roads {
         let on = (!ground.flat()).then_some(ground);
         let mut net = Net::new(city);
         let decks = decks(&net);
+        let Thickness { deck, light } = Thickness::new(city);
+        let openings = Openings::new(city, &net, [deck, light]);
+        cancel.check()?;
         let points = meets::points(&net);
         cancel.check()?;
         let goes = goes_on(&net, &points);
@@ -65,6 +72,7 @@ impl Roads {
             table,
             looks,
             decks,
+            openings,
         })
     }
 }

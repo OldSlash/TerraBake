@@ -12,6 +12,7 @@ use terrabake_glb::{
     lines,
     meets::{self, Does},
     net::Net,
+    openings::Openings,
     road_room,
     roads::Roads,
     rules::{self, span},
@@ -131,6 +132,16 @@ fn flag(yes: bool) -> f64 {
     f64::from(u8::from(yes))
 }
 
+/// Rows of numbers, the least first.
+fn in_order(rows: impl Iterator<Item = Vec<f64>>) -> Vec<f64> {
+    let mut rows: Vec<Vec<f64>> = rows.collect();
+    rows.sort_by(|a, b| a.partial_cmp(b).expect("numbers"));
+    rows.concat()
+}
+
+/// Of decks and of those of light ways, as the maps have it, in metres.
+const THICKNESS: [f64; 2] = [1.5, 0.6];
+
 fn ours(city: &City) -> Vec<Ours> {
     let ground = Ground::new(city);
     let on = (!ground.flat()).then_some(&ground);
@@ -167,6 +178,21 @@ fn ours(city: &City) -> Vec<Ours> {
         *why.entry(format!("{given:?}")).or_insert(0) += 1;
     }
     println!("given up: {why:?}");
+    let open = Openings::new(city, &net, THICKNESS);
+    let houses: Vec<&Row> = city.layer("buildings").collect();
+    let stands = open.houses.iter().map(|(number, row)| {
+        let first = houses[*number].points().next().expect("a corner");
+        let [x, y] = city.units(first);
+        let hall = open.halls.contains(number);
+        vec![x, y, row.min.into(), row.height.into(), flag(hall)]
+    });
+    let mouths = open.mouths.iter().map(|mouth| {
+        let [first, last] = [mouth.line[0], mouth.line[mouth.line.len() - 1]];
+        let mut row = vec![mouth.foot, mouth.high, number(mouth.line.len())];
+        row.extend([first, last].iter().flatten());
+        row
+    });
+    let (stands, mouths) = (in_order(stands), in_order(mouths));
     let (standing, bases) = joints::all_standing(&room, &drawn, on);
     let lying = joints::all_lying(&room, &drawn, &looks);
     let line = |line: &terrabake_glb::net::Line| {
@@ -243,6 +269,11 @@ fn ours(city: &City) -> Vec<Ours> {
         Ours {
             room: 1e-9,
             ..list("bases", 1, bases)
+        },
+        list("openings", 5, stands),
+        Ours {
+            room: 1e-6,
+            ..list("mouths", 7, mouths)
         },
         cut_rows("standing", &drawn, &standing, 1),
         cut_rows("lying", &drawn, &lying, 3),
@@ -567,9 +598,10 @@ fn town(seed: u64) -> Vec<Row> {
 }
 
 /// What a town has beside its ways: houses, a river across it, what its bridges are built as, and the places of
-/// some of their supports. Its ways stay as `town` gives them.
+/// some of their supports. Its ways stay as `town` gives them, but some go through a house or under a roof.
 fn bridges(seed: u64, ways: &mut [Row]) -> (Vec<Row>, Vec<Row>) {
     let mut chance = Chance(seed + 100);
+    let mut more = Chance(seed + 200);
     let area = |layer: i8, height: u16, [x, y, w, h]: [i32; 4]| Row {
         layer,
         height,
@@ -583,13 +615,27 @@ fn bridges(seed: u64, ways: &mut [Row]) -> (Vec<Row>, Vec<Row>) {
         .map(|_| {
             let [x, y, w, h] = [0.; 4].map(|_| chance.next());
             let at = [x, y].map(|v| (v * 4000.) as i32);
-            area(
-                1,
-                80,
-                [at[0], at[1], 60 + (w * 200.) as i32, 60 + (h * 200.) as i32],
-            )
+            let size = [60 + (w * 200.) as i32, 60 + (h * 200.) as i32];
+            Row {
+                kind: more.pick(&[0, 0, 6, 8, 8]),
+                source: more.pick(&[1, 2, 3, 4, 4]),
+                ..area(
+                    1,
+                    more.pick(&[30, 60, 80, 80, 120, 200]),
+                    [at[0], at[1], size[0], size[1]],
+                )
+            }
         })
         .collect();
+    for row in ways.iter_mut() {
+        let edges = row.parts[0].pts.len() as i32 - 1;
+        let road = row.road.as_mut().expect("a road");
+        if more.next() < 0.3 {
+            let from = more.below(edges as usize) as i32;
+            let kind = more.pick(&[span::TUNNEL, span::COVERED, span::COVERED]);
+            road.spans.extend([kind, 0, from, edges]);
+        }
+    }
     let mut after = vec![area(
         3,
         0,
@@ -677,6 +723,12 @@ fn made_up_towns_are_joined_as_the_viewer_joins_them() {
                             "spans": road.spans, "zs": row.zs, "points": row.parts[0].pts,
                         })
                     };
+                    let house = |row: &Row| {
+                        json!({
+                            "kind": row.kind, "source": row.source, "height": row.height,
+                            "ring": row.parts[0].pts,
+                        })
+                    };
                     let grid = |t: &Terrain| {
                         json!({
                             "header": {"cell_m": t.cell, "height_unit_m": t.unit, "first_point": t.first},
@@ -686,7 +738,7 @@ fn made_up_towns_are_joined_as_the_viewer_joins_them() {
                     let map = json!({
                         "unit": 0.1,
                         "lines": of(2).map(line).collect::<Vec<_>>(),
-                        "houses": rings(1),
+                        "houses": of(1).map(house).collect::<Vec<_>>(),
                         "water": rings(3),
                         "supports": of(9).map(|row| row.parts[0].pts[0]).collect::<Vec<_>>(),
                         "terrain": terrain.as_ref().map(grid),

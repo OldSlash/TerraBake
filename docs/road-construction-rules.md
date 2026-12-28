@@ -52,6 +52,12 @@ else the deck would end in a step.
 
 ### On the ground: in the drawing
 
+**Beside houses the width stays as it is.** Class widths reach into mapped outlines by more than 0.2 m along 33 % of the
+residential streets of Osaka, 30 % in Bangkok and 17 % in Tokyo, and stated widths along 3 % in Boston. Streets made as
+narrow as the houses leave them were compared with aerial images at 16 places: none looked more like its image, for the houses hide
+what is too much and such streets are paved from wall to wall, and two got worse, where one piece of a street became
+narrow.
+
 There are no lanes. A stated width counts as far as there is room up to the next line beside it, in every look:
 two carriageways that both state the width of the whole street share it. A road that turns back beside itself is as
 narrow as its turns leave it room ([hill-placement-rules.md](hill-placement-rules.md), H3).
@@ -110,6 +116,8 @@ or left out.
   street. A support then stands inside that width but beside the lanes the class of the ramp has, as the photographs of
   the McCarthy Overpass show it, or, where that has no room either, where it would stand without the ramp. No more of
   them are placed than it takes.
+- **Houses.** No support stands in one, and none touches a wall with a corner. In the street beneath a station that stands above it
+  (viewer-drawing.md) the supports of the tracks go on.
 - **Above a street or a railway on the ground** a support without room is left out. Frames and a longer search were tried
   there too and dropped: along streets with a railway above, as in Bangkok, the photographs show one column in the middle
   strip, which the data do not have.

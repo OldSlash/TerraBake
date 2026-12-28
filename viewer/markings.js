@@ -203,7 +203,7 @@ export function lineLengths (layer, f, unit) {
 
 /**
  * The marked stretches of a segment layer: pieces of one road with the same width and the
- * same place (on the ground, or raised or sunken), outside tunnels, indoor and covered
+ * same place (on the ground, or raised or sunken), outside tunnels, indoor and enclosed
  * stretches, of the marked classes. Each: { name, oneway, half, ground, colour, points }
  * with points { x, y, z } in metres, z the height above the ground (with `base`, plus the
  * base of every vertex). With `level` (as for the ribbons, segments.js), a stretch on the
