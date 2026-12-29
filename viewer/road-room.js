@@ -35,6 +35,10 @@ const STEP = 0.4 // m, a deck's room may change by without a new stretch
 const RAIL_BED = 1.15 // a bed is drawn a little wider than its class
 const RAMPS = new Set(['motorway', 'trunk'])
 const SIDES = ['left', 'right']
+const FORK_M = 60 // so far from a fork on a deck a carriageway comes back to its line,
+const FORK_LOOK_M = 15 // so far it is looked which way it goes,
+const FORK_ON = 30 * Math.PI / 180 // and at most by such an angle it turns off from the deck, or the two have a surface in common (junctions.js `NARROW`);
+const FORK_FILL = [0.8, 0.75] // of its width all of them take at least, and each at most
 // A row of trees along a stretch: so many of them at least, of which each stands for so many metres to either side, along this share of
 // the stretch; and the carriageway ends so far before the middle of the trunks of all but this share of them.
 const ROW = { least: 3, reach: 12, along: 0.5, clear: 0.6, before: 0.25 }
@@ -476,6 +480,7 @@ export function fitRoads (given, unit, trees = null, sides = new Float64Array(2 
     if (style.light && bits.some(Boolean)) joined.set(f, bits)
   }
   for (let f = 0; f < count; f++) if (spanned(f)) walk(f)
+  partAtForks({ ...layer, columns: { ...layer.columns, spans } }, unit, x, y)
   // the points as `withPoints` left them, and the lines by their squares
   letGo(layer.x, layer.y, all, to, grid.values, grid.ends)
   return { ...layer, x, y, columns: { ...layer.columns, spans }, joined, rides, counts }
@@ -585,6 +590,81 @@ function middle (room, side) {
   let sum = 0
   for (const r of sorted) if ((sum += r.length) >= half) return r[side]
   return sorted[sorted.length - 1][side]
+}
+
+/**
+ * Where a deck of both directions goes on in carriageways of one direction, the data have all of them begin at its middle, so that they would narrow
+ * to a neck before it: moves their beginnings, in `x` and `y`, over to the half of that deck each belongs to, and lets them come back to their own
+ * lines within `FORK_M`.
+ */
+function partAtForks (layer, unit, x, y) {
+  const { featureCount, kind, partOffsets, vertexOffsets, columns } = layer
+  if (!columns.zs || !columns.oneway) return
+  const places = new Map() // of the ends of raised roads, by where they lie: [feature, vertex, the way it goes from there, -1 or 1]
+  for (let f = 0; f < featureCount; f++) {
+    if (!lengthOf(columns.zs, f) || kind[f] === 2 || segmentStyle(kind[f], columns.class ? columns.class[f] : 0).light) continue
+    const zs = vertexHeights(layer, f)
+    const v0 = vertexOffsets[partOffsets[f]]
+    for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
+      const last = vertexOffsets[p + 1] - 1
+      if (last <= vertexOffsets[p]) continue
+      for (const [v, way] of [[vertexOffsets[p], 1], [last, -1]]) {
+        if (!(zs[v - v0] > 0)) continue
+        const place = layer.x[v] * 4194304 + layer.y[v]
+        if (!places.has(place)) places.set(place, [])
+        places.get(place).push({ f, v, way, to: way > 0 ? last : vertexOffsets[p] })
+      }
+    }
+  }
+  // which way an end goes, from its first metres
+  const directionOf = ({ v, way, to }) => {
+    let k = v + way
+    while (k !== to && Math.hypot(layer.x[k] - layer.x[v], layer.y[k] - layer.y[v]) * unit < FORK_LOOK_M) k += way
+    const length = Math.hypot(layer.x[k] - layer.x[v], layer.y[k] - layer.y[v]) || 1
+    return [(layer.x[k] - layer.x[v]) / length, (layer.y[k] - layer.y[v]) / length]
+  }
+  const widthOf = ({ f, v, way }) => {
+    const state = edgeStates(layer, f)[v - vertexOffsets[partOffsets[f]] - (way > 0 ? 0 : 1)]
+    return state.tunnel ? 0 : 2 * halfWidth(segmentStyle(kind[f], columns.class ? columns.class[f] : 0), state, Boolean(columns.oneway[f]))
+  }
+  for (const ends of places.values()) {
+    if (ends.length < 3 || ends.length > 5) continue
+    const whole = ends.filter(({ f }) => !columns.oneway[f])
+    if (whole.length !== 1) continue
+    const [deck] = whole
+    const [bx, by] = directionOf(deck)
+    const wide = widthOf(deck)
+    // the carriageways from left to right as seen from the deck, and whether each leaves it
+    const arms = ends.filter(end => end !== deck).map(end => {
+      const [dx, dy] = directionOf(end)
+      return { ...end, turn: Math.atan2(-bx * dy + by * dx, -(bx * dx + by * dy)), wide: widthOf(end), leaves: end.way > 0 }
+    }).sort((p, q) => q.turn - p.turn || p.f - q.f)
+    const first = arms.filter(arm => arm.leaves === arms[0].leaves).length
+    // those of one direction lie together, and there are some of either; and they are about as wide as the deck: else it is another that goes on
+    if (!wide || arms.reduce((sum, arm) => sum + arm.wide, 0) < FORK_FILL[0] * wide || arms.some(arm => arm.wide > FORK_FILL[1] * wide) || first === arms.length || arms.some((arm, k) => Math.abs(arm.turn) >= FORK_ON || (k > 0 && arms[k - 1].turn - arm.turn >= FORK_ON) || !arm.wide || arm.leaves !== (k < first ? arms[0].leaves : !arms[0].leaves))) continue
+    // metres to the right of its middle: on either half the outer ones along its edge
+    const own = (side, from, to) => side.forEach((arm, k) => {
+      const free = to - from - arm.wide
+      arm.at = free <= 0 || side.length === 1 ? (from + to) / 2 : from + arm.wide / 2 + free * k / (side.length - 1)
+    })
+    own(arms.slice(0, first), -wide / 2, 0)
+    own(arms.slice(first), 0, wide / 2)
+    const middle = [x[deck.v], y[deck.v]]
+    for (const { v, way, to, at } of arms) {
+      const ox = middle[0] - by * at / unit - x[v]
+      const oy = middle[1] + bx * at / unit - y[v]
+      let long = 0
+      for (let k = v; k !== to; k += way) long += Math.hypot(layer.x[k + way] - layer.x[k], layer.y[k + way] - layer.y[k]) * unit
+      const reach = Math.min(long, FORK_M)
+      for (let k = v, gone = 0; gone < reach; k += way) {
+        const share = 1 - gone / reach
+        x[k] += ox * share
+        y[k] += oy * share
+        if (k === to) break
+        gone += Math.hypot(layer.x[k + way] - layer.x[k], layer.y[k + way] - layer.y[k]) * unit
+      }
+    }
+  }
 }
 
 // The vertices from..to of one line moved `by` metres to its left.

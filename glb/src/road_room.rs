@@ -936,6 +936,7 @@ pub fn fitted(
         Ok(share.iter().map(one).collect::<Vec<_>>())
     })?;
     drop(beside);
+    let given = net.units.clone();
     let mut out = net;
     let mut rides = vec![];
     for (number, fitted, walk) in found.into_iter().flatten() {
@@ -970,7 +971,165 @@ pub fn fitted(
             out.edges[edge].joined = bits;
         }
     }
+    part_at_forks(&mut out, &given);
     Ok((out, rides))
+}
+
+/// So far from a fork on a deck a carriageway comes back to its line.
+const FORK_M: f64 = 60.;
+/// So far it is looked which way it goes.
+const FORK_LOOK_M: f64 = 15.;
+/// And at most by such an angle it turns off from the deck, or the two have a surface in common (`junctions`).
+const FORK_ON: f64 = 30. * std::f64::consts::PI / 180.;
+/// Of the deck's width all carriageways together take at least so much, and each at most.
+const FORK_FILL: [f64; 2] = [0.8, 0.75];
+
+/// The end of a raised road at a fork: its line, its vertex there, whether it begins there, and its other end.
+#[derive(Clone, Copy)]
+struct End {
+    line: usize,
+    v: usize,
+    leaves: bool,
+    to: usize,
+}
+impl End {
+    /// Its vertices from the fork on.
+    fn vertices(self) -> Vec<usize> {
+        if self.leaves {
+            (self.v..=self.to).collect()
+        } else {
+            (self.to..=self.v).rev().collect()
+        }
+    }
+}
+
+/// Where a deck of both directions goes on in carriageways of one direction, the data have all of them begin at its
+/// middle, so that they would narrow to a neck before it: moves their beginnings over to the half of that deck each belongs
+/// to, and lets them come back to their own lines. `given`: the places as the file has them.
+fn part_at_forks(net: &mut Net, given: &[P]) {
+    let mut places: Vec<Vec<End>> = vec![];
+    let mut known: HashMap<[u64; 2], usize> = HashMap::new();
+    for (number, line) in net.lines.iter().enumerate() {
+        if line.rail() || line.way.light || line.flat {
+            continue;
+        }
+        for part in &net.parts[line.parts.clone()] {
+            let (from, last) = (part.vertices.start, part.vertices.end.saturating_sub(1));
+            if last <= from {
+                continue;
+            }
+            for (v, leaves, to) in [(from, true, last), (last, false, from)] {
+                if net.heights[v] > 0. {
+                    let at = *known
+                        .entry(given[v].map(f64::to_bits))
+                        .or_insert(places.len());
+                    if at == places.len() {
+                        places.push(vec![]);
+                    }
+                    places[at].push(End {
+                        line: number,
+                        v,
+                        leaves,
+                        to,
+                    });
+                }
+            }
+        }
+    }
+    let away = |a: usize, b: usize| hypot(given[b][0] - given[a][0], given[b][1] - given[a][1]);
+    for ends in places.iter().filter(|ends| (3..=5).contains(&ends.len())) {
+        let mut whole = ends.iter().filter(|end| !net.lines[end.line].oneway);
+        let (Some(&deck), None) = (whole.next(), whole.next()) else {
+            continue;
+        };
+        // which way an end goes, from its first metres
+        let direction = |end: End| {
+            let own = end.vertices();
+            let far = |v: &&usize| away(end.v, **v) * net.unit >= FORK_LOOK_M;
+            let k = own[1..].iter().find(far).copied().unwrap_or(end.to);
+            let long = match away(end.v, k) {
+                0. => 1.,
+                long => long,
+            };
+            [0, 1].map(|i| (given[k][i] - given[end.v][i]) / long)
+        };
+        let width = |end: End| {
+            let state = &net.edges[if end.leaves { end.v } else { end.v - 1 }];
+            if state.tunnel {
+                0.
+            } else {
+                2. * net.lines[end.line].half(state)
+            }
+        };
+        let [bx, by] = direction(deck);
+        let wide = width(deck);
+        // the carriageways from left to right as seen from the deck, with the angle each turns off by
+        let mut arms: Vec<(End, f64, f64)> = (ends.iter())
+            .filter(|end| end.line != deck.line || end.v != deck.v)
+            .map(|&end| {
+                let [dx, dy] = direction(end);
+                let turn = (by * dx - bx * dy).atan2(-(bx * dx + by * dy));
+                (end, turn, width(end))
+            })
+            .collect();
+        arms.sort_by(|p, q| q.1.total_cmp(&p.1).then(p.0.line.cmp(&q.0.line)));
+        let side = arms[0].0.leaves;
+        let first = arms.iter().filter(|arm| arm.0.leaves == side).count();
+        // those of one direction lie together, and there are some of either; and they are about as wide as the deck: else it
+        // is another that goes on
+        let all: f64 = arms.iter().map(|arm| arm.2).sum();
+        let is_fork = wide > 0.
+            && all >= FORK_FILL[0] * wide
+            && first < arms.len()
+            && arms.windows(2).all(|two| two[0].1 - two[1].1 < FORK_ON)
+            && arms.iter().enumerate().all(|(k, (end, turn, own))| {
+                turn.abs() < FORK_ON
+                    && *own > 0.
+                    && *own <= FORK_FILL[1] * wide
+                    && (end.leaves == side) == (k < first)
+            });
+        if !is_fork {
+            continue;
+        }
+        let middle = net.units[deck.v];
+        let halves = [
+            (&arms[..first], -wide / 2., 0.),
+            (&arms[first..], 0., wide / 2.),
+        ];
+        let mut moved = vec![];
+        for (side, from, to) in halves {
+            for (k, &(end, _, own)) in side.iter().enumerate() {
+                // metres to the right of its middle: on either half the outer ones along its edge
+                let free = to - from - own;
+                let at = if free <= 0. || side.len() == 1 {
+                    (from + to) / 2.
+                } else {
+                    from + own / 2. + free * k as f64 / (side.len() - 1) as f64
+                };
+                let own = end.vertices();
+                let off = [
+                    middle[0] - by * at / net.unit - net.units[end.v][0],
+                    middle[1] + bx * at / net.unit - net.units[end.v][1],
+                ];
+                let long: f64 = own.windows(2).map(|e| away(e[0], e[1]) * net.unit).sum();
+                let reach = long.min(FORK_M);
+                let mut gone = 0.;
+                for (k, &v) in own.iter().enumerate() {
+                    if k > 0 {
+                        gone += away(own[k - 1], v) * net.unit;
+                    }
+                    if gone >= reach {
+                        break;
+                    }
+                    moved.push((v, off.map(|c| c * (1. - gone / reach))));
+                }
+            }
+        }
+        for (v, off) in moved {
+            net.units[v] = [net.units[v][0] + off[0], net.units[v][1] + off[1]];
+            net.places[v] = net.units[v].map(|c| c * net.unit);
+        }
+    }
 }
 
 /// The ground under the vertices of walks that lie on the deck of a road, and of the ways of a bridge that go

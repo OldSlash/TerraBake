@@ -3035,6 +3035,16 @@ SHALL be paved; the island of a roundabout SHALL stay.
 - **WHEN** two divided roads cross, with 20 m between their carriageways
 - **THEN** no piece of ground is left in the middle of the crossing
 
+### Requirement: Carriageways part at their own halves
+
+Where a deck of both directions goes on in carriageways of one direction that part at a narrow angle, each SHALL begin at the half of the deck it belongs
+to and come back to its own line within some tens of metres. The GLB export SHALL draw the same.
+
+#### Scenario: Divided bridge
+
+- **WHEN** a bridge 14 m wide goes on in two carriageways of 7 m whose lines begin at one point in its middle
+- **THEN** their outer edges go on from those of the bridge, without a neck or a step
+
 ### Requirement: Lanes of a one-way road
 
 In the natural look a road of one direction SHALL have dashes between its lanes and no line along its middle, with as many lanes of 3.25 m as its drawn width holds between two edges of half a metre.

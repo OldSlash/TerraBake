@@ -209,3 +209,31 @@ test('a ramp of an expressway is as wide down to the junction as on its bridge, 
   wide.columns.spans[0][5] = 300
   assert.deepEqual(widths(wide), [30, 0])
 })
+
+// a deck of both directions `wide` metres wide that comes from the east, and two carriageways of 7 m that go on to the west
+const forkOf = (wide, turn = 20) => {
+  const layer = layerOf([{ y: 0, width: wide, oneway: false }, { y: 0, width: 7 }, { y: 0, width: 7 }])
+  Object.assign(layer, { x: [2000, 0, 0, -1500, -1500, 0], y: [0, 0, 0, -10 * turn, 10 * turn, 0] })
+  return withPoints(layer, UNIT)
+}
+const lineOf = (layer, f) => {
+  const [from, to] = [0, 1].map(k => layer.vertexOffsets[layer.partOffsets[f + k]])
+  return Array.from({ length: to - from }, (_, k) => [layer.x[from + k] * UNIT, layer.y[from + k] * UNIT])
+}
+
+test('where a deck of both directions parts, each carriageway begins at its half and comes back to its own line', () => {
+  const given = forkOf(14)
+  const fit = fitRoads(given, UNIT)
+  const [out, back] = [lineOf(fit, 1), lineOf(fit, 2).reverse()]
+  for (const [line, side] of [[out, -1], [back, 1]]) {
+    assert.ok(Math.abs(line[0][0]) < 0.01 && Math.abs(line[0][1] - side * 3.5) < 0.01, `${line[0]}`)
+    assert.ok(Math.abs(line[1][1] - side * (3.5 / 2 + 4)) < 0.1, `${line[1]}`)
+    // from 60 m on as the file has it
+    const own = lineOf(given, side < 0 ? 1 : 2)
+    if (side > 0) own.reverse()
+    line.forEach((p, k) => { if (k > 1) assert.ok(Math.hypot(p[0] - own[k][0], p[1] - own[k][1]) < 0.01) })
+  }
+  assert.deepEqual(lineOf(fit, 0), lineOf(given, 0))
+  // not where they are far narrower than the deck or as wide, and not at a crossing, which has a surface of its own
+  for (const other of [forkOf(20), forkOf(8), forkOf(14, 120)]) assert.deepEqual(lineOf(fitRoads(other, UNIT), 1), lineOf(other, 1))
+})

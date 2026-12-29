@@ -159,6 +159,8 @@ narrower: 42 lines in Boston, 61 in Tokyo, 67 in Osaka, 15 in Bangkok.
 - **A crossing of many short pieces up on a bridge is one slab.** Photographs of Commonwealth Avenue in Boston show one paved
   surface, not the pieces of road the data have: the whole is drawn as one, its walks lie on it, tracks run through it, what it encloses is
   paved, lane lines begin on the arms, and the railing stands along the outer edge alone.
+- **Where a deck of both directions parts in carriageways** the data have all of them begin at one point in its middle, a neck before the full width. Each
+  begins at its own half of the deck and comes back to its line within 60 m, where they part by less than 30 degrees and together are about as wide as it.
 - **Beside the foot of a ramp the ground is no higher than the ramp,** as beside a street, and a deck does not dip into the ground
   right behind the street it leaves. Where the land lies over the straight way of a ramp all the same, an embankment, a wall or a tree in the elevation
   data, the ramp is lifted over it, one in ten steep, but for its first and last 4 m.

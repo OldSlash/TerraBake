@@ -29,6 +29,7 @@ struct Road {
     points: Vec<[f64; 3]>,
     class: u8,
     rail: bool,
+    oneway: bool,
     spans: Vec<i32>,
     cuts: [u8; 2],
 }
@@ -38,6 +39,7 @@ fn road(points: &[[f64; 3]]) -> Road {
         points: points.to_vec(),
         class: PRIMARY,
         rail: false,
+        oneway: false,
         spans: vec![],
         cuts: [0, 0],
     }
@@ -63,6 +65,10 @@ impl Road {
         let edges = self.edges();
         self.with(span::BRIDGE, 0, 0, edges)
     }
+    fn one_way(mut self) -> Road {
+        self.oneway = true;
+        self
+    }
     fn wide(self, metres: f64) -> Road {
         let edges = self.edges();
         self.with(span::WIDTH, (metres * 10.) as i32, 0, edges)
@@ -87,6 +93,7 @@ impl Road {
             }],
             road: Some(Box::new(terrabake_reader::Road {
                 class: self.class,
+                oneway: self.oneway,
                 spans: self.spans.clone(),
                 ..Default::default()
             })),
@@ -906,4 +913,29 @@ fn a_crossing_on_a_bridge_has_a_floor_and_walks_lie_beneath_its_lanes() {
     };
     assert!(!near_to(15., 11.) && !near_to(7., 11.) && !near_to(11., 15.));
     assert!(near_to(17., 11.) && near_to(11., 17.));
+}
+
+#[test]
+fn where_a_deck_of_both_directions_parts_each_carriageway_begins_at_its_half() {
+    let ends = |wide: f64, turn: f64| {
+        let roads = [
+            bridge(&[[200., 0.], [0., 0.]]).wide(wide),
+            bridge(&[[0., 0.], [-150., -turn]]).wide(7.).one_way(),
+            bridge(&[[-150., turn], [0., 0.]]).wide(7.).one_way(),
+        ];
+        let net = map(&roads).roads.net;
+        let own = |line: usize| net.places[net.lines[line].vertices.clone()].to_vec();
+        // (the lines lie in the order of their first places)
+        [own(1), own(0)]
+    };
+    let [out, back] = ends(14., 20.);
+    assert!(near(out[0][0], 0.) && near(out[0][1], -3.5), "{:?}", out[0]);
+    let last = back[back.len() - 1];
+    assert!(near(last[0], 0.) && near(last[1], 3.5), "{last:?}");
+    // from 60 m on as the file has it
+    assert!(near(out[2][1], out[2][0] * 20. / 150.), "{:?}", out[2]);
+    // not where they are far narrower than the deck or as wide, and not at a crossing, which has a surface of its own
+    for [out, _] in [ends(20., 20.), ends(8., 20.), ends(14., 120.)] {
+        assert!(near(out[0][1], 0.), "{:?}", out[0]);
+    }
 }
