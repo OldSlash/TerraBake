@@ -41,7 +41,10 @@ export function waysOf (layer, unit, { trees = null, looks = STATED } = {}) {
         if (s.tunnel || s.enclosed || Math.min(heights[v - v0], heights[v - v0 + 1]) >= TRUNK.under) continue
         let half = 0
         for (const look of looks) half = Math.max(half, look.half(style, s, oneway))
-        const [x1, y1, x2, y2] = [layer.x[v] * unit, layer.y[v] * unit, layer.x[v + 1] * unit, layer.y[v + 1] * unit]
+        const x1 = layer.x[v] * unit
+        const y1 = layer.y[v] * unit
+        const x2 = layer.x[v + 1] * unit
+        const y2 = layer.y[v + 1] * unit
         if (trees && !trees.besideLine(x1, y1, x2, y2, half + TRUNK.half + TRUNK.beside)) continue
         out.push2(x1, y1)
         out.push3(x2, y2, half + TRUNK.half)
@@ -58,7 +61,8 @@ export function waysOf (layer, unit, { trees = null, looks = STATED } = {}) {
  * `near(x, y, reach)`: whether a tree may stand within so many metres.
  */
 export function pavedRings (layer, unit, table, near) {
-  const [ends, points] = [new Grow(Uint32Array), new Grow(Float64Array)]
+  const ends = new Grow(Uint32Array)
+  const points = new Grow(Float64Array)
   const { list, surfaceOf } = junctionPlan(layer, unit, table, STATED)
   const { starts, vertices } = table
   for (const k of list) {
@@ -83,7 +87,10 @@ export function pavedRings (layer, unit, table, near) {
 export function inRings ({ ends, points }) {
   const squares = new Buckets(take => {
     for (let r = 0, from = 0; r < ends.length; from = ends[r++]) {
-      let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity]
+      let x1 = Infinity
+      let y1 = Infinity
+      let x2 = -Infinity
+      let y2 = -Infinity
       for (let i = from; i < ends[r]; i += 2) {
         x1 = Math.min(x1, points[i]); x2 = Math.max(x2, points[i])
         y1 = Math.min(y1, points[i + 1]); y2 = Math.max(y2, points[i + 1])
@@ -95,7 +102,8 @@ export function inRings ({ ends, points }) {
     if (!squares.at(squareAt(x, y))) return false
     for (let n = squares.from; n < squares.to; n++) {
       const r = squares.values[n]
-      const [from, to] = [r ? ends[r - 1] : 0, ends[r]]
+      const from = r ? ends[r - 1] : 0
+      const to = ends[r]
       let odd = false
       for (let i = from, j = to - 2; i < to; j = i, i += 2) {
         if ((points[i + 1] > y) !== (points[j + 1] > y) && x < (points[j] - points[i]) * (y - points[i + 1]) / (points[j + 1] - points[i + 1]) + points[i]) odd = !odd
@@ -123,14 +131,18 @@ export function standingTrees (layer, unit, origin, { ways, rings, taken = () =>
     }
   })
   const paved = inRings(rings)
-  let [from, to] = [0, 0] // the ways near the tree at hand
+  // the ways near the tree at hand
+  let from = 0
+  let to = 0
   let tight = 0 // 1 where a walk gives up the room of a trunk beside it
   // (as `footOn` has it, without a list: it is asked for every way near every tree)
   const onWay = (x, y) => {
     for (let n = from; n < to; n++) {
       const k = squares.values[n]
-      const [ax, ay] = [ways[k], ways[k + 1]]
-      const [ex, ey] = [ways[k + 2] - ax, ways[k + 3] - ay]
+      const ax = ways[k]
+      const ay = ways[k + 1]
+      const ex = ways[k + 2] - ax
+      const ey = ways[k + 3] - ay
       const long = Math.hypot(ex, ey)
       const t = long && Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (long * long)))
       const half = ways[k + 4] - tight * ways[k + 5]
@@ -143,10 +155,12 @@ export function standingTrees (layer, unit, origin, { ways, rings, taken = () =>
   // Of a tree at (u, v) in units the nearest free place, of two alike the one farther west, then south; null where there is none.
   const most = (TRUNK.beside / unit) ** 2
   const beside = (u, v) => {
-    const [x, y] = [u * unit, v * unit]
+    const x = u * unit
+    const y = v * unit
     let best = null
     const ask = (toX, toY) => {
-      const [a, b] = [Math.round(toX / unit), Math.round(toY / unit)]
+      const a = Math.round(toX / unit)
+      const b = Math.round(toY / unit)
       const d = (a - u) ** 2 + (b - v) ** 2
       if (d > most || (best && (d - best[2] || a - best[0] || b - best[1]) >= 0)) return
       if (stands(a, b)) best = [a, b, d]
@@ -162,10 +176,12 @@ export function standingTrees (layer, unit, origin, { ways, rings, taken = () =>
     for (let r = RINGS; !best && r <= TRUNK.beside; r += RINGS) for (let q = 0; q < WAYS_ROUND; q++) ask(x + r * Math.cos(q * 2 * Math.PI / WAYS_ROUND), y + r * Math.sin(q * 2 * Math.PI / WAYS_ROUND))
     return best
   }
-  const [places, seeds] = [new Grow(Float64Array), new Grow(Uint32Array)]
+  const places = new Grow(Float64Array)
+  const seeds = new Grow(Uint32Array)
   for (let f = 0; f < layer.featureCount; f++) {
     const v = layer.vertexOffsets[layer.partOffsets[f]]
-    const [x, y] = [layer.x[v], layer.y[v]]
+    const x = layer.x[v]
+    const y = layer.y[v]
     const seed = mix32((Math.imul(x + origin[0], 73856093) ^ Math.imul(y + origin[1], 19349663)) >>> 0)
     ;[from, to] = squares.at(squareAt(x * unit, y * unit)) ? [squares.from, squares.to] : [0, 0]
     // where a kerb and a walk leave no room for the whole trunk it stands at the edge of the walk
@@ -183,8 +199,10 @@ export function standingTrees (layer, unit, origin, { ways, rings, taken = () =>
 
 // The place on the middle of a way nearest to (x, y), and the way it goes there.
 function footOn (ways, k, x, y) {
-  const [ax, ay] = [ways[k], ways[k + 1]]
-  const [ex, ey] = [ways[k + 2] - ax, ways[k + 3] - ay]
+  const ax = ways[k]
+  const ay = ways[k + 1]
+  const ex = ways[k + 2] - ax
+  const ey = ways[k + 3] - ay
   const long = Math.hypot(ex, ey)
   if (!long) return [ax, ay, 1, 0]
   const t = Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / (long * long)))

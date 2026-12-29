@@ -30,7 +30,9 @@ const [WALK, ROAD] = [1, 2]
  */
 export function deckFloors (layer, unit, table, looks, baseOf = null) {
   const [parts, sides, spans] = [Uint32Array, Uint8Array, Float32Array].map(kind => new Grow(kind))
-  const [plates, drapes, hidden] = [[], [], new Map()]
+  const plates = []
+  const drapes = []
+  const hidden = new Map()
   const done = () => {
     const gone = [...hidden].sort((p, q) => p[0] - q[0]).flatMap(([p, list]) => list.map(span => [p, ...span]))
     return {
@@ -54,7 +56,8 @@ export function deckFloors (layer, unit, table, looks, baseOf = null) {
     if (!table.decks[k] || !surfaceOf(k)) continue
     const m = starts[k]
     const { v0, z } = factOf(features[m])
-    const [v, t] = [vertices[m], along[m]]
+    const v = vertices[m]
+    const t = along[m]
     const mid = list => (t ? list[v] + t * (list[v + 1] - list[v]) : list[v])
     middles.push({ k, x: mid(layer.x) * unit, y: mid(layer.y) * unit, h: t ? z[v - v0] + t * (z[v + 1 - v0] - z[v - v0]) : z[v - v0], f: features[m], group: middles.length })
   }
@@ -62,9 +65,11 @@ export function deckFloors (layer, unit, table, looks, baseOf = null) {
   const root = k => { while (middles[k].group !== k) k = middles[k].group; return k }
   for (let i = 0; i < middles.length; i++) {
     for (let j = i + 1; j < middles.length; j++) {
-      const [p, q] = [middles[i], middles[j]]
+      const p = middles[i]
+      const q = middles[j]
       if (Math.hypot(p.x - q.x, p.y - q.y) > NEAR_M || Math.abs(p.h - q.h) > LEVEL_M) continue
-      const [a, b] = [root(i), root(j)]
+      const a = root(i)
+      const b = root(j)
       middles[Math.max(a, b)].group = Math.min(a, b)
     }
   }
@@ -84,7 +89,10 @@ export function deckFloors (layer, unit, table, looks, baseOf = null) {
     }
   }
   const nearby = (px, py, qx, qy) => {
-    const [i0, i1, j0, j1] = [square(Math.min(px, qx)), square(Math.max(px, qx)), square(Math.min(py, qy)), square(Math.max(py, qy))]
+    const i0 = square(Math.min(px, qx))
+    const i1 = square(Math.max(px, qx))
+    const j0 = square(Math.min(py, qy))
+    const j1 = square(Math.max(py, qy))
     if (i0 === i1 && j0 === j1) return squares.get(i0 * 1000003 + j0)
     const out = new Set()
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) squares.get(i * 1000003 + j)?.forEach(grid => out.add(grid))
@@ -92,9 +100,13 @@ export function deckFloors (layer, unit, table, looks, baseOf = null) {
   }
   for (let f = 0; f < layer.featureCount; f++) {
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
-      const [a, b] = [layer.vertexOffsets[p], layer.vertexOffsets[p + 1] - 1]
+      const a = layer.vertexOffsets[p]
+      const b = layer.vertexOffsets[p + 1] - 1
       for (let v = a; v < b; v++) {
-        const [px, py, qx, qy] = [layer.x[v] * unit, layer.y[v] * unit, layer.x[v + 1] * unit, layer.y[v + 1] * unit]
+        const px = layer.x[v] * unit
+        const py = layer.y[v] * unit
+        const qx = layer.x[v + 1] * unit
+        const qy = layer.y[v + 1] * unit
         const some = nearby(px, py, qx, qy)
         if (!some?.size) continue
         for (const grid of grids) {
@@ -137,7 +149,8 @@ export function deckFloors (layer, unit, table, looks, baseOf = null) {
 export function openFor (floors, p) {
   const out = { left: [], right: [] }
   const { parts, sides, spans } = floors
-  let [a, b] = [0, parts.length]
+  let a = 0
+  let b = parts.length
   while (a < b) { const m = (a + b) >> 1; if (parts[m] < p) a = m + 1; else b = m }
   for (; parts[a] === p; a++) out[sides[a] ? 'right' : 'left'].push([spans[2 * a], spans[2 * a + 1]])
   return out
@@ -146,7 +159,8 @@ export function openFor (floors, p) {
 /** Which stretches [from, to] of a part are not drawn, a surface lying in their place. */
 export function hiddenOf ({ hidden: { parts, spans } }, p) {
   const out = []
-  let [a, b] = [0, parts.length]
+  let a = 0
+  let b = parts.length
   while (a < b) { const m = (a + b) >> 1; if (parts[m] < p) a = m + 1; else b = m }
   for (; parts[a] === p; a++) out.push([spans[2 * a], spans[2 * a + 1]])
   return out
@@ -154,7 +168,8 @@ export function hiddenOf ({ hidden: { parts, spans } }, p) {
 
 /** The floors of the features from..to of a layer, whose parts lie there `by` farther back. */
 export function floorsOf (floors, layer, from, to) {
-  const [first, last] = [layer.partOffsets[from], layer.partOffsets[to]]
+  const first = layer.partOffsets[from]
+  const last = layer.partOffsets[to]
   const mine = p => p >= first && p < last
   const gone = Array.from(floors.hidden.parts.keys()).filter(n => mine(floors.hidden.parts[n]))
   const more = {
@@ -190,7 +205,8 @@ class Lines {
     if (!this.held.has(p)) {
       const { layer, unit } = this
       const { v0, z, states, style, oneway } = this.factOf(f)
-      const [a, b] = [layer.vertexOffsets[p], layer.vertexOffsets[p + 1]]
+      const a = layer.vertexOffsets[p]
+      const b = layer.vertexOffsets[p + 1]
       const at = Array.from({ length: b - a }, (_, i) => [layer.x[a + i] * unit, layer.y[a + i] * unit])
       const way = [0]
       for (let i = 1; i < at.length; i++) way.push(way[i - 1] + Math.hypot(at[i][0] - at[i - 1][0], at[i][1] - at[i - 1][1]))
@@ -243,7 +259,8 @@ class Lines {
     const { at, way, half, z, more } = line
     const out = []
     for (let i = 0; i < half.length; i++) {
-      const [a, b] = [Math.max(from, way[i]), Math.min(to, way[i + 1])]
+      const a = Math.max(from, way[i])
+      const b = Math.min(to, way[i + 1])
       if (b - a < 1e-6) continue
       const mid = (s, p, q) => p + (s - way[i]) / (way[i + 1] - way[i]) * (q - p)
       const [[px, py], [qx, qy]] = [at[i], at[i + 1]]
@@ -257,7 +274,8 @@ class Lines {
     const [x, y] = this.place(line, s)
     const i = this.edge(line, s, 1)
     const long = line.way[i + 1] - line.way[i] || 1
-    const [nx, ny] = [-(line.at[i + 1][1] - line.at[i][1]) / long * line.half[i], (line.at[i + 1][0] - line.at[i][0]) / long * line.half[i]]
+    const nx = -(line.at[i + 1][1] - line.at[i][1]) / long * line.half[i]
+    const ny = (line.at[i + 1][0] - line.at[i][0]) / long * line.half[i]
     return [1, -1].some(to => pieces.some(piece => pieceAt(piece, x + to * nx, y + to * ny)[0] < 0))
   }
 }
@@ -289,7 +307,8 @@ class Grid {
 
   // Whether an edge lies near a junction at its height.
   level ({ px, py, qx, qy, ha, hb, half }) {
-    const [dx, dy] = [qx - px, qy - py]
+    const dx = qx - px
+    const dy = qy - py
     const long2 = dx * dx + dy * dy || 1
     return this.middles.some(m => {
       const t = Math.max(0, Math.min(1, ((m.x - px) * dx + (m.y - py) * dy) / long2))
@@ -392,7 +411,8 @@ class Grid {
           if (lines.deckEnd(line, s, dir) === null && met) continue
           piece[flat] = piece[exit] = true
           // nor does what is round at a bend before it go farther
-          const [ex, ey] = [(piece.bx - piece.ax) * dir, (piece.by - piece.ay) * dir]
+          const ex = (piece.bx - piece.ax) * dir
+          const ey = (piece.by - piece.ay) * dir
           const long = Math.hypot(ex, ey) || 1
           const [x, y] = dir > 0 ? [piece.bx, piece.by] : [piece.ax, piece.ay]
           for (const q of own) if (Math.min(Math.hypot(q.ax - x, q.ay - y), Math.hypot(q.bx - x, q.by - y)) < 2 * q.half) (q.cuts ??= []).push([x, y, ex / long, ey / long])
@@ -452,7 +472,8 @@ class Grid {
         const i = lines.edge(line, s, 1)
         const [x, y] = lines.place(line, s)
         const long = line.way[i + 1] - line.way[i] || 1
-        const [nx, ny] = [-(line.at[i + 1][1] - line.at[i][1]) / long * line.half[i], (line.at[i + 1][0] - line.at[i][0]) / long * line.half[i]]
+        const nx = -(line.at[i + 1][1] - line.at[i][1]) / long * line.half[i]
+        const ny = (line.at[i + 1][0] - line.at[i][0]) / long * line.half[i]
         const middle = plate.heightAt(x, y)
         if (middle === null) continue
         run ??= []
@@ -466,7 +487,8 @@ class Grid {
   // Whether something goes on at a place at that height: a deck, a floor, or what lies on the ground.
   goesOn (x, y, h) {
     const { plate } = this
-    const [i, j] = [Math.floor(x / CELL_M) - this.i0, Math.floor(y / CELL_M) - this.j0]
+    const i = Math.floor(x / CELL_M) - this.i0
+    const j = Math.floor(y / CELL_M) - this.j0
     const c = j * this.wide + i
     if (i >= 0 && j >= 0 && i < this.wide && j < this.tall && this.on[c] > 0 && Math.abs(this.top[c] - h) < STEP_M) return true
     return plate.at(plate.beside, x, y) <= 0.1
@@ -474,8 +496,10 @@ class Grid {
 
   // put (cell, x, y) for all whose middle lies in a box
   cells (x0, y0, x1, y1, put) {
-    const [i0, i1] = [Math.max(0, Math.ceil(x0 / CELL_M - 0.5) - this.i0), Math.min(this.wide - 1, Math.floor(x1 / CELL_M - 0.5) - this.i0)]
-    const [j0, j1] = [Math.max(0, Math.ceil(y0 / CELL_M - 0.5) - this.j0), Math.min(this.tall - 1, Math.floor(y1 / CELL_M - 0.5) - this.j0)]
+    const i0 = Math.max(0, Math.ceil(x0 / CELL_M - 0.5) - this.i0)
+    const i1 = Math.min(this.wide - 1, Math.floor(x1 / CELL_M - 0.5) - this.i0)
+    const j0 = Math.max(0, Math.ceil(y0 / CELL_M - 0.5) - this.j0)
+    const j1 = Math.min(this.tall - 1, Math.floor(y1 / CELL_M - 0.5) - this.j0)
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) put(j * this.wide + i, (this.i0 + i + 0.5) * CELL_M, (this.j0 + j + 0.5) * CELL_M)
   }
 
@@ -495,7 +519,8 @@ class Grid {
       const gone = this.gone.get(p)
       const from = gone && this.wayTo(edge)
       const kind = light ? WALK : ROAD
-      const [dx, dy] = [qx - px, qy - py]
+      const dx = qx - px
+      const dy = qy - py
       const long = Math.hypot(dx, dy)
       if (!long) continue
       this.cells(Math.min(px, qx) - half, Math.min(py, qy) - half, Math.max(px, qx) + half, Math.max(py, qy) + half, (c, x, y) => {
@@ -545,7 +570,8 @@ class Grid {
         ways.set(v, way)
       }
       const at = ways.get(v)
-      const [dx, dy] = [qx - px, qy - py]
+      const dx = qx - px
+      const dy = qy - py
       const long = Math.hypot(dx, dy)
       if (!long) continue
       const count = Math.max(1, Math.round(long / CELL_M))
@@ -556,7 +582,8 @@ class Grid {
           let there = false
           if (n < count) {
             const t = (n + 0.5) / count
-            const [i, j] = [Math.floor((px + t * dx - dy * out) / CELL_M) - this.i0, Math.floor((py + t * dy + dx * out) / CELL_M) - this.j0]
+            const i = Math.floor((px + t * dx - dy * out) / CELL_M) - this.i0
+            const j = Math.floor((py + t * dy + dx * out) / CELL_M) - this.j0
             const c = j * this.wide + i
             there = i >= 0 && j >= 0 && i < this.wide && j < this.tall && on[c] > 0 && (Math.abs(top[c] - ha - t * (hb - ha) - more) < STEP_M || (light && this.flat[c] > 0))
           }

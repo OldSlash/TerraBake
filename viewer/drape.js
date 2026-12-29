@@ -200,7 +200,10 @@ export class Ground {
     const fx = gx - i0
     const fy = gy - j0
     const { unit } = this
-    let [sw, se, nw, ne] = [j0 * pointsX + i0, j0 * pointsX + i1, j1 * pointsX + i0, j1 * pointsX + i1]
+    let sw = j0 * pointsX + i0
+    let se = j0 * pointsX + i1
+    let nw = j1 * pointsX + i0
+    let ne = j1 * pointsX + i1
     if (squares) {
       sw = placeIn(squares, wide, i0, j0)
       se = placeIn(squares, wide, i1, j0)
@@ -220,12 +223,15 @@ export class Ground {
     const { heights, low = 0, pointsX, pointsY, squares = null, wide = 0 } = this.grid
     const gx = Math.max(0, Math.min((x - this.x0) / this.cell, pointsX - 1))
     const gy = Math.max(0, Math.min((y - this.y0) / this.cell, pointsY - 1))
-    const [i0, j0] = [Math.max(0, Math.min(Math.floor(gx), pointsX - 2)), Math.max(0, Math.min(Math.floor(gy), pointsY - 2))]
-    const [i1, j1] = [Math.min(i0 + 1, pointsX - 1), Math.min(j0 + 1, pointsY - 1)]
+    const i0 = Math.max(0, Math.min(Math.floor(gx), pointsX - 2))
+    const j0 = Math.max(0, Math.min(Math.floor(gy), pointsY - 2))
+    const i1 = Math.min(i0 + 1, pointsX - 1)
+    const j1 = Math.min(j0 + 1, pointsY - 1)
     const [a, b, c, d] = [[i0, j0], [i1, j0], [i0, j1], [i1, j1]].map(([i, j]) => found(before.points, j * pointsX + i))
     if (a < 0 && b < 0 && c < 0 && d < 0) return this.surfaceAt(x, y)
     const at = (n, i, j) => (n < 0 ? heights[squares ? placeIn(squares, wide, i, j) : j * pointsX + i] + low : before.heights[n]) * unit
-    const [fx, fy] = [gx - i0, gy - j0]
+    const fx = gx - i0
+    const fy = gy - j0
     const south = at(a, i0, j0) * (1 - fx) + at(b, i1, j0) * fx
     const north = at(c, i0, j1) * (1 - fx) + at(d, i1, j1) * fx
     return south * (1 - fy) + north * fy
@@ -710,7 +716,9 @@ function leanTo (line, end, onLeft, onRight, hold) {
   }
   if (hold - s > 0.5 && s + edge - hold > 0.5) {
     const k = end ? i : i + 1 // the number of the new point
-    const [x, y, pull] = [xs[i] + t * (xs[i + step] - xs[i]), ys[i] + t * (ys[i + step] - ys[i]), Math.max(pulls[i], pulls[i + step])]
+    const x = xs[i] + t * (xs[i + step] - xs[i])
+    const y = ys[i] + t * (ys[i + step] - ys[i])
+    const pull = Math.max(pulls[i], pulls[i + step])
     for (const [list, value] of [[xs, x], [ys, y], [hs, own], [pulls, pull], ...(line.left ? [[line.left, own], [line.right, own]] : [])]) list.splice(k, 0, value)
     line.vertexAt = line.vertexAt.map(v => (v >= k ? v + 1 : v))
     line.turns = null
@@ -790,7 +798,9 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
   const { parts, at } = ground.fine ?? { parts: 1, at: null }
   const fine = s / parts
   let klass = 0
-  let [red, green, blue] = [0, 0, 0]
+  let red = 0
+  let green = 0
+  let blue = 0
   const vertex = (x, y) => {
     positions.push3(x, ground.heightAt(x, y), -y)
     // flat layers are drawn unlit: the slope's shade is baked into their colour, the
@@ -822,7 +832,8 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
   let spare = new Float64Array(64)
   const corners = new Float64Array(6)
   const half = new Float64Array(64)
-  const [parted, parting] = [new Float64Array(64), new Float64Array(64)]
+  const parted = new Float64Array(64)
+  const parting = new Float64Array(64)
   const cut = (n, a, b, c) => {
     n = clip(piece, n, spare, a, b, c)
     const kept = spare
@@ -863,7 +874,10 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
           continue
         }
         // the finer squares of this one that the piece meets, each cut out of it
-        let [low, high, left, right] = [Infinity, -Infinity, Infinity, -Infinity]
+        let low = Infinity
+        let high = -Infinity
+        let left = Infinity
+        let right = -Infinity
         for (let k = 0; k < n; k++) {
           left = Math.min(left, piece[2 * k])
           right = Math.max(right, piece[2 * k])
@@ -871,12 +885,17 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
           high = Math.max(high, piece[2 * k + 1])
         }
         const within = v => Math.max(0, Math.min(parts - 1, Math.floor(v / fine)))
-        const [u0, u1, v0, v1] = [within(left - west), within(right - west), within(low - south), within(high - south)]
+        const u0 = within(left - west)
+        const u1 = within(right - west)
+        const v0 = within(low - south)
+        const v1 = within(high - south)
         for (let v = v0; v <= v1; v++) {
           for (let u = u0; u <= u1; u++) {
             let m = n
-            const [w, o] = [west + u * fine, south + v * fine]
-            let [part, other] = [piece, parted]
+            const w = west + u * fine
+            const o = south + v * fine
+            let part = piece
+            let other = parted
             const cutPart = (a, b, c) => {
               m = clip(part, m, other, a, b, c)
               ;[part, other] = [other, part === piece ? parting : part]
@@ -946,7 +965,8 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
 
 // The place of a number in a sorted list, or -1.
 function found (list, k) {
-  let [low, high] = [0, list.length]
+  let low = 0
+  let high = list.length
   while (low < high) {
     const middle = (low + high) >> 1
     if (list[middle] < k) low = middle + 1
@@ -973,10 +993,14 @@ export function cutGrid (ground, layer, unit) {
   const squares = new Int32Array(wide * Math.ceil(pointsY / SQUARE)).fill(-1)
   let count = 0
   const scale = unit / ground.cell
-  const [left, top] = [ground.x0 / ground.cell, ground.y0 / ground.cell]
+  const left = ground.x0 / ground.cell
+  const top = ground.y0 / ground.cell
   const place = (v, points) => Math.floor(Math.max(0, Math.min(v, points - 1)) / SQUARE)
   // while a place lies between these, the squares around it are those marked last
-  let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity]
+  let x0 = Infinity
+  let x1 = -Infinity
+  let y0 = Infinity
+  let y1 = -Infinity
   // The squares around a place, as far as half a square and some points: of an edge no longer than a square
   // every point lies as near to one of its ends.
   const see = (x, y) => {
@@ -1092,7 +1116,8 @@ export function carriedBases (layer, unit, ground, decks = new Map()) {
   f = 0
   owners.forEach(([vertex, ride], k) => {
     if (walks[k] || decks.has(vertex)) return
-    const [own, other] = [baseAt(ownerOf(vertex), vertex, 0), baseAt(...ride)]
+    const own = baseAt(ownerOf(vertex), vertex, 0)
+    const other = baseAt(...ride)
     // farther apart they are two storeys of a bridge
     carried.set(vertex, Math.abs(own - other) > STOREYS_M ? own : other)
   })

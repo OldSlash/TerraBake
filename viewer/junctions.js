@@ -165,11 +165,13 @@ function crossed (layer, { starts, vertices, along, does, features }, streets, n
   const pointOf = new Map() // of the members of these ways
   for (let k = 0; k < streets.length; k++) if (streets[k]) for (let m = starts[k]; m < starts[k + 1]; m++) if (next.has(2 * m) || next.has(2 * m + 1)) pointOf.set(m, k)
   const wayOf = n => {
-    const [m, dir] = [n >> 1, n & 1 ? -1 : 1]
+    const m = n >> 1
+    const dir = n & 1 ? -1 : 1
     const v = vertices[m]
     const t = along[m]
     const w = dir > 0 ? v + 1 : t ? v : v - 1
-    const [dx, dy] = [x[w] - (x[v] + (t ? t * (x[v + 1] - x[v]) : 0)), y[w] - (y[v] + (t ? t * (y[v + 1] - y[v]) : 0))]
+    const dx = x[w] - (x[v] + (t ? t * (x[v + 1] - x[v]) : 0))
+    const dy = y[w] - (y[v] + (t ? t * (y[v + 1] - y[v]) : 0))
     const long = Math.hypot(dx, dy) || 1
     return [dx / long, dy / long]
   }
@@ -320,25 +322,33 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
   const deckOf = ({ m, f, dir, atX, atY, next, style, oneway, fact }) => {
     if (!lengthOf(layer.columns.spans, f)) return null
     const { edges, v0, heights } = fact
-    const [first, last] = [vertexOffsets[parts[m]], vertexOffsets[parts[m] + 1] - 1]
+    const first = vertexOffsets[parts[m]]
+    const last = vertexOffsets[parts[m] + 1] - 1
     const end = Math.min(DECK_M, Math.abs(ahead[2 * m + (dir > 0 ? 0 : 1)]) || Infinity)
-    let [px, py, s] = [atX * unit, atY * unit, 0]
+    let px = atX * unit
+    let py = atY * unit
+    let s = 0
     for (let v = next; v >= first && v <= last && v + dir >= first && v + dir <= last; v += dir) {
       if (heights && Number(heights[v - v0]) !== 0) return null
-      const [vx, vy] = [x[v] * unit, y[v] * unit]
+      const vx = x[v] * unit
+      const vy = y[v] * unit
       s += Math.hypot(vx - px, vy - py)
       if (s >= end) return null
       const state = edges[(dir > 0 ? v : v - 1) - v0]
       if (state.tunnel || state.enclosed) return null
       if (state.bridge) {
-        const [qx, qy] = [x[v + dir] * unit - vx, y[v + dir] * unit - vy]
+        const qx = x[v + dir] * unit - vx
+        const qy = y[v + dir] * unit - vy
         const long = Math.hypot(qx, qy) || 1
-        const [dx, dy] = [qx / long, qy / long]
+        const dx = qx / long
+        const dy = qy / long
         const [m] = miters([px, vx, vx + qx], [py, vy, vy + qy]).slice(1)
-        const [mx, my] = [m.x * m.scale, m.y * m.scale]
+        const mx = m.x * m.scale
+        const my = m.y * m.scale
         // where it turns there, its outer corner lies square to it
         const turn = (vx - px) * dy - (vy - py) * dx
-        const [left, right] = [turn < 0 ? [-dy, dx] : [mx, my], turn > 0 ? [dy, -dx] : [-mx, -my]]
+        const left = turn < 0 ? [-dy, dx] : [mx, my]
+        const right = turn > 0 ? [dy, -dx] : [-mx, -my]
         return { s, x: vx, y: vy, dx, dy, left, right, halves: looks.map(look => look.half(style, state, oneway)) }
       }
       ;[px, py] = [vx, vy]
@@ -349,32 +359,39 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
   // reach.
   const wayOf = ({ m, dir, atX, atY, next, state, fact }, way) => {
     const { edges, v0, heights } = fact
-    const [first, last] = [vertexOffsets[parts[m]], vertexOffsets[parts[m] + 1] - 1]
-    let [px, py, s] = [atX * unit, atY * unit, 0]
+    const first = vertexOffsets[parts[m]]
+    const last = vertexOffsets[parts[m] + 1] - 1
+    let px = atX * unit
+    let py = atY * unit
+    let s = 0
     way.length = 0
     way.push(px, py, 0, 0, 0)
     for (let v = next; v >= first && v <= last && s < NOSE_FAR_M; v += dir) {
       const edge = edges[(dir > 0 ? v - 1 : v) - v0]
       if (edge !== state && (edge.bridge || edge.tunnel || edge.enclosed || edge.width !== state.width)) break
       if (heights && Number(heights[v - v0]) !== 0) break
-      const [x1, y1] = [x[v] * unit, y[v] * unit]
+      const x1 = x[v] * unit
+      const y1 = y[v] * unit
       const long = Math.hypot(x1 - px, y1 - py)
       if (long > 0.05) way.push(x1, y1, s += long, 0, 0)
       ;[px, py] = [x1, y1]
     }
     return way.length > 1 ? way.offsets() : null
   }
-  const [ONE, TWO] = [new Way(), new Way()]
+  const ONE = new Way()
+  const TWO = new Way()
   // The needle of ground between two arms that part, the second to the left of the first: { points, middles }, for each of the looks
   // [x, y] on the edge of the one and of the other in turns from its tip on, and the middles of the two streets there, whose height it
   // takes; null where they part at once, or run on beside one another with a strip between them.
   const noseOf = (arm, other) => {
-    const [a, b] = [wayOf(arm, ONE), wayOf(other, TWO)]
+    const a = wayOf(arm, ONE)
+    const b = wayOf(other, TWO)
     if (!a || !b) return null
     const long = Math.min(a.long, NOSE_FAR_M)
     const middles = []
     const pointsIn = look => {
-      const [w, u] = [arm.halves[look], other.halves[look]]
+      const w = arm.halves[look]
+      const u = other.halves[look]
       const gap = s => b.foot(...a.edge(w, s))[1] - u
       // the place between two where it grows to so much
       const where = (from, to, wide) => {
@@ -419,7 +436,8 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
     // the place of the point: that of the line of the highest class
     arms.sort((a, b) => b.style.rank - a.style.rank || a.m - b.m || b.dir - a.dir)
     const main = arms[0]
-    const [cx, cy] = [main.atX * unit, main.atY * unit]
+    const cx = main.atX * unit
+    const cy = main.atY * unit
     for (const arm of arms) {
       const halves = arm.halves = []
       for (let n = 0; n < looks.length; n++) halves.push(looks[n].half(arm.style, arm.state, arm.oneway))
@@ -444,7 +462,8 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
     for (let i = 0; i < n; i++) if (n > 1 && Math.abs(arms[(i + 1) % n].turn - arms[i].turn) < 0.02) { counts.twice = (counts.twice ?? 0) + 1; return null }
     const gaps = []
     for (let i = 0; i < n; i++) {
-      const [arm, other] = [arms[i], arms[(i + 1) % n]]
+      const arm = arms[i]
+      const other = arms[(i + 1) % n]
       gaps.push({ arm, other, angle: ((other.turn - arm.turn) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) })
     }
     return { main, cx, cy, arms, gaps }
@@ -457,7 +476,8 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
     const angle = Math.atan2(sine, a[0] * b[0] + a[1] * b[1])
     if (angle < NARROW || angle > STRAIGHT) return null
     // from the corner of a deck back to where the two edges meet, or from the point of an arm on
-    const [p, q] = [edgeOf(arm, look, 1, 0), edgeOf(other, look, -1, 0)]
+    const p = edgeOf(arm, look, 1, 0)
+    const q = edgeOf(other, look, -1, 0)
     const s = ((q[0] - p[0]) * b[1] - (q[1] - p[1]) * b[0]) / sine
     const t = ((q[0] - p[0]) * a[1] - (q[1] - p[1]) * a[0]) / sine
     const reach = Math.min(CORNER[2], Math.max(CORNER[0], CORNER[1] * Math.min(arm.halves[look], other.halves[look]) + 1.5)) / Math.tan(angle / 2)
@@ -474,11 +494,16 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
     const cornerOf = ({ arm, other, angle }, i) => {
       if (arm.deck || other.deck) return beside(arm, other, look, cx, cy, reach => { ends[(i + 1) % n] = Math.max(ends[(i + 1) % n], reach) }, reach => { ends[i] = Math.max(ends[i], reach) })
       if (angle > STRAIGHT || angle < NARROW) return null
-      const [w, u] = [arm.halves[look], other.halves[look]]
+      const w = arm.halves[look]
+      const u = other.halves[look]
       // how far along either arm the left edge of the one meets the right edge of the other
-      const [p, q] = [edgeOf(arm, look, 1, 0), edgeOf(other, look, -1, 0)]
-      const [px, py, sine] = [q[0] - p[0], q[1] - p[1], arm.dx * other.dy - arm.dy * other.dx]
-      const [s, t] = [(px * other.dy - py * other.dx) / sine, (px * arm.dy - py * arm.dx) / sine]
+      const p = edgeOf(arm, look, 1, 0)
+      const q = edgeOf(other, look, -1, 0)
+      const px = q[0] - p[0]
+      const py = q[1] - p[1]
+      const sine = arm.dx * other.dy - arm.dy * other.dx
+      const s = (px * other.dy - py * other.dx) / sine
+      const t = (px * arm.dy - py * arm.dx) / sine
       const free = Math.min(arm.way - s, other.way - t, FARTHEST_M - Math.max(s, t))
       const wanted = Math.min(CORNER[2], Math.max(CORNER[0], CORNER[1] * Math.min(w, u) + 1.5))
       const reach = Math.min(wanted / Math.tan(angle / 2), free)
@@ -517,7 +542,8 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
   // How much farther out than that of an arm the edge of the next one lies at the point, where they are one street that goes straight on, or 0.
   const stepAt = ({ arm, other, angle }, look) => {
     if (angle <= STRAIGHT || arm.deck || other.deck) return 0
-    const [p, q] = [edgeOf(arm, look, 1, 0), edgeOf(other, look, -1, 0)]
+    const p = edgeOf(arm, look, 1, 0)
+    const q = edgeOf(other, look, -1, 0)
     const step = (q[0] - p[0]) * -arm.dy + (q[1] - p[1]) * arm.dx
     return Math.abs(step) > STEP_M ? step : 0
   }
@@ -539,7 +565,8 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
       const list = []
       for (let i = 0; i < n; i++) {
         const arm = arms[i]
-        const [p, q] = [edgeOf(arm, look, -1, ends[i]), edgeOf(arm, look, 1, ends[i])]
+        const p = edgeOf(arm, look, -1, ends[i])
+        const q = edgeOf(arm, look, 1, ends[i])
         list.push(p[0], p[1], i, 0, q[0], q[1], i, 0)
         const { angle } = gaps[i]
         const j = (i + 1) % n
@@ -554,7 +581,8 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
         const corner = corners[i]
         if (arm.crossed && arm.joins && arms[j].joins) {
           // the middle of a crossing: each of its four corners reaches there, and a little farther, for its sides are seldom alike
-          const [o, p] = [arm, arms[j]]
+          const o = arm
+          const p = arms[j]
           list.push(cx + PAST * ((o.x + p.x + o.dx * o.way + p.dx * p.way) / 2 - cx), cy + PAST * ((o.y + p.y + o.dy * o.way + p.dy * p.way) / 2 - cy), i, 0.5)
           continue
         }
@@ -634,10 +662,12 @@ export function rampStarts (surface, look, pointOf, heightOf) {
   return surface.arms.filter(arm => arm.vertices).map(({ from: [ox, oy], f, style, dx, dy, halves, vertices, ends }) => {
     const [a, b] = vertices.map(pointOf)
     const [p, q] = vertices.map(v => heightOf(f, v))
-    const [ex, ey] = [b[0] - a[0], b[1] - a[1]]
+    const ex = b[0] - a[0]
+    const ey = b[1] - a[1]
     const corners = []
     for (const s of [-0.5, ends[look]]) for (const w of [halves[look], -halves[look]]) {
-      const [x, y] = [ox + dx * s - dy * w, oy + dy * s + dx * w]
+      const x = ox + dx * s - dy * w
+      const y = oy + dy * s + dx * w
       const share = Math.max(0, Math.min(1, ((ox + dx * s - a[0]) * ex + (oy + dy * s - a[1]) * ey) / (ex * ex + ey * ey || 1)))
       corners.push([x, y, p + share * (q - p) + OVER_M])
     }
@@ -674,7 +704,9 @@ export function laySurface (buffer, surface, kind, cls, step, level = null) {
   if (level) {
     pull = level.groundAt(x, y) - middle
     for (let i = 0; i < count; i++) {
-      const [px, py, h] = [own[4 * i], own[4 * i + 1], heightOf(i)]
+      const px = own[4 * i]
+      const py = own[4 * i + 1]
+      const h = heightOf(i)
       // at its rim and halfway to it
       pull = Math.max(pull, level.groundAt(px, py) - h, level.groundAt((x + px) / 2, (y + py) / 2) - (middle + h) / 2)
     }
@@ -686,7 +718,9 @@ export function laySurface (buffer, surface, kind, cls, step, level = null) {
   let p = buffer.positions.more(6 * (count + 1))
   let c = buffer.colours.more(6 * (count + 1))
   let s = buffer.asides.more(8 * (count + 1)) // 0 where the looks have a point in one place
-  const [places, colours, asides] = [buffer.positions.list, buffer.colours.list, buffer.asides.list]
+  const places = buffer.positions.list
+  const colours = buffer.colours.list
+  const asides = buffer.asides.list
   for (let i = -1; i < count; i++) {
     const k = 4 * i
     const [px, py, h] = i < 0 ? [x, y, middle] : [own[k], own[k + 1], heightOf(i)]
@@ -725,7 +759,8 @@ function layNose (buffer, { points: [own, model, plain], middles }, kind, cls, s
   const pull = level ? Math.max(0, ...heights.map((h, i) => level.groundAt(own[2 * i], own[2 * i + 1]) - h)) + level.margin : 0
   const cell = level?.cellAt?.(own[0], own[1])
   for (let i = 0; 2 * i < own.length; i++) {
-    const [px, py] = [own[2 * i], own[2 * i + 1]]
+    const px = own[2 * i]
+    const py = own[2 * i + 1]
     for (let twice = 0; twice < 2; twice++) {
       buffer.positions.push3(px, heights ? heights[i] : 0, -py)
       buffer.colours.push3(kind, 7, 0)

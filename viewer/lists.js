@@ -129,7 +129,8 @@ export class Few {
 
   #find (f) {
     const { list, order } = this
-    let [low, high] = [0, list.length]
+    let low = 0
+    let high = list.length
     while (low < high) {
       const middle = (low + high) >> 1
       if (list[order ? order[middle] : middle] < f) low = middle + 1
@@ -160,7 +161,8 @@ export function joinNumbers (parts) {
   if (parts.every(p => p instanceof Nulls)) return new Nulls(parts.reduce((n, p) => n + p.length, 0))
   if (parts.every(p => p instanceof Some || p instanceof Nulls)) {
     const count = parts.reduce((n, p) => n + p.length, 0)
-    const [given, some] = [new Uint8Array(count), new (parts.find(p => p instanceof Some).some.constructor)(count)]
+    const given = new Uint8Array(count)
+    const some = new (parts.find(p => p instanceof Some).some.constructor)(count)
     parts.reduce((at, p) => { if (p instanceof Some) { given.set(p.given, at); some.set(p.some, at) } return at + p.length }, 0)
     return new Some(given, some)
   }

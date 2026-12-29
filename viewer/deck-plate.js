@@ -62,7 +62,8 @@ function freeFrom ({ ax, ay, bx, by, half, ha, hb, flatA, flatB }, long, x, y) {
 
 /** The same for an outline [x, y, ...]. */
 export function outlineAt (ring, x, y) {
-  let [least, inside] = [FAR, false]
+  let least = FAR
+  let inside = false
   for (let i = 0, n = ring.length / 2, j = n - 1; i < n; j = i++) {
     const ax = ring[2 * j]
     const ay = ring[2 * j + 1]
@@ -114,7 +115,9 @@ export class Plate {
         }
       })
     }
-    const [walk, other, track] = [field(), field(), field()]
+    const walk = field()
+    const other = field()
+    const track = field()
     const walkTop = new Float64Array(size)
     const under = new Float64Array(size).fill(FAR) // how high the surface may be for the tracks over it
     near(walks, walk, (n, own, top) => { if (own < walk[n] - TIE) walkTop[n] = top })
@@ -141,7 +144,8 @@ export class Plate {
       for (const [exit, x, y, top, back] of [[piece.exitA, piece.ax, piece.ay, piece.ha, 1], [piece.exitB, piece.bx, piece.by, piece.hb, -1]]) {
         if (!exit) continue
         const long = Math.hypot(piece.bx - piece.ax, piece.by - piece.ay) || 1e-9
-        const [dx, dy] = [(piece.bx - piece.ax) / long * back, (piece.by - piece.ay) / long * back]
+        const dx = (piece.bx - piece.ax) / long * back
+        const dy = (piece.by - piece.ay) / long * back
         const more = piece.half + 1
         this.nodes(x - more, y - more, x + more, y + more, (n, u, v) => {
           const s = (u - x) * dx + (v - y) * dy
@@ -188,8 +192,10 @@ export class Plate {
   // put (node, x, y) for the corners of the grid in a box
   nodes (x0, y0, x1, y1, put) {
     const { cell, wide, tall } = this
-    const [i0, i1] = [Math.max(0, Math.ceil((x0 - this.x0) / cell)), Math.min(wide - 1, Math.floor((x1 - this.x0) / cell))]
-    const [j0, j1] = [Math.max(0, Math.ceil((y0 - this.y0) / cell)), Math.min(tall - 1, Math.floor((y1 - this.y0) / cell))]
+    const i0 = Math.max(0, Math.ceil((x0 - this.x0) / cell))
+    const i1 = Math.min(wide - 1, Math.floor((x1 - this.x0) / cell))
+    const j0 = Math.max(0, Math.ceil((y0 - this.y0) / cell))
+    const j1 = Math.min(tall - 1, Math.floor((y1 - this.y0) / cell))
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) put(j * wide + i, this.x0 + i * cell, this.y0 + j * cell)
   }
 
@@ -204,7 +210,8 @@ export class Plate {
       out[n] = Math.min(1, all[n])
       if (all[n] <= 0 || all[n] >= 2 * PLATE.slit) continue
       let far = FAR
-      const [i, j] = [n % wide, Math.floor(n / wide)]
+      const i = n % wide
+      const j = Math.floor(n / wide)
       for (let v = Math.max(0, j - reach); v <= Math.min(tall - 1, j + reach); v++) {
         for (let u = Math.max(0, i - reach); u <= Math.min(wide - 1, i + reach); u++) {
           const m = v * wide + u
@@ -256,7 +263,8 @@ export class Plate {
     const out = new Float64Array(size).fill(FAR)
     for (let n = 0; n < size; n++) {
       if (!is[n]) continue
-      const [i, j] = [n % wide, Math.floor(n / wide)]
+      const i = n % wide
+      const j = Math.floor(n / wide)
       for (let v = Math.max(0, j - 2); v <= Math.min(tall - 1, j + 2); v++) {
         for (let u = Math.max(0, i - 2); u <= Math.min(wide - 1, i + 2); u++) {
           const m = v * wide + u
@@ -269,16 +277,20 @@ export class Plate {
 
   /** A field or the heights between the corners. */
   at (list, x, y) {
-    const [gx, gy] = [(x - this.x0) / this.cell, (y - this.y0) / this.cell]
-    const [i, j] = [Math.max(0, Math.min(this.wide - 2, Math.floor(gx))), Math.max(0, Math.min(this.tall - 2, Math.floor(gy)))]
-    const [fx, fy] = [gx - i, gy - j]
+    const gx = (x - this.x0) / this.cell
+    const gy = (y - this.y0) / this.cell
+    const i = Math.max(0, Math.min(this.wide - 2, Math.floor(gx)))
+    const j = Math.max(0, Math.min(this.tall - 2, Math.floor(gy)))
+    const fx = gx - i
+    const fy = gy - j
     const n = j * this.wide + i
     return (list[n] * (1 - fx) + list[n + 1] * fx) * (1 - fy) + (list[n + this.wide] * (1 - fx) + list[n + this.wide + 1] * fx) * fy
   }
 
   /** How high the surface is at a place, or null where it has no height. */
   heightAt (x, y) {
-    const [i, j] = [Math.floor((x - this.x0) / this.cell), Math.floor((y - this.y0) / this.cell)]
+    const i = Math.floor((x - this.x0) / this.cell)
+    const j = Math.floor((y - this.y0) / this.cell)
     if (i < 0 || j < 0 || i + 1 >= this.wide || j + 1 >= this.tall) return null
     const n = j * this.wide + i
     if (![n, n + 1, n + this.wide, n + this.wide + 1].every(m => this.active[m])) return null
@@ -289,7 +301,10 @@ export class Plate {
    * something goes on there; `f`: the field, `down`: so far beneath the surface. */
   surface (goesOn, f = this.field, down = 0) {
     const { cell, wide, tall, heights: h } = this
-    const [places, index, numbers, next] = [[], [], new Map(), new Map()]
+    const places = []
+    const index = []
+    const numbers = new Map()
+    const next = new Map()
     const number = (key, make) => {
       if (!numbers.has(key)) { numbers.set(key, places.length / 3); places.push(...make()) }
       return numbers.get(key)
@@ -298,10 +313,12 @@ export class Plate {
     const corner = n => number(4 * n, () => node(n))
     // where the outline crosses the side between two corners
     const crossing = (a, b) => {
-      const [p, q] = [Math.min(a, b), Math.max(a, b)]
+      const p = Math.min(a, b)
+      const q = Math.max(a, b)
       return number(4 * p + (q === p + 1 ? 1 : 2), () => {
         const t = f[p] / (f[p] - f[q])
-        const [u, v] = [node(p), node(q)]
+        const u = node(p)
+        const v = node(q)
         return u.map((c, k) => c + t * (v[k] - c))
       })
     }
@@ -312,7 +329,8 @@ export class Plate {
     const isWhole = (i, j) => i >= 0 && j >= 0 && i < across && j < up && whole[j * across + i] === 1
     for (let k = 0; k < whole.length; k++) {
       if (!whole[k]) continue
-      const [i, j] = [k % across, Math.floor(k / across)]
+      const i = k % across
+      const j = Math.floor(k / across)
       const ring = []
       // the places between its corners only beside cells, so that no gap opens there
       for (const [u, v, du, dv, beside] of [[0, 0, 1, 0, isWhole(i, j - 1)], [BLOCK, 0, 0, 1, isWhole(i + 1, j)], [BLOCK, BLOCK, -1, 0, isWhole(i, j + 1)], [0, BLOCK, 0, -1, isWhole(i - 1, j)]]) {
@@ -349,13 +367,17 @@ export class Plate {
   // Whether a block of cells lies within the field and nearly as the four triangles from its middle to its sides.
   even (n, f) {
     const { wide, heights: h } = this
-    const [a, b, c, d] = [h[n], h[n + BLOCK], h[n + BLOCK * wide + BLOCK], h[n + BLOCK * wide]]
+    const a = h[n]
+    const b = h[n + BLOCK]
+    const c = h[n + BLOCK * wide + BLOCK]
+    const d = h[n + BLOCK * wide]
     const middle = h[n + BLOCK / 2 * wide + BLOCK / 2]
     for (let v = 0; v <= BLOCK; v++) {
       for (let u = 0; u <= BLOCK; u++) {
         const at = n + v * wide + u
         if (!(f[at] < 0)) return false
-        const [x, y] = [2 * u / BLOCK - 1, 2 * v / BLOCK - 1]
+        const x = 2 * u / BLOCK - 1
+        const y = 2 * v / BLOCK - 1
         const flat = Math.abs(x) > Math.abs(y)
           ? middle + (x > 0 ? x * ((b + c) / 2 - middle) + y * (c - b) / 2 : -x * ((a + d) / 2 - middle) + y * (d - a) / 2)
           : middle + (y > 0 ? y * ((c + d) / 2 - middle) + x * (c - d) / 2 : -y * ((a + b) / 2 - middle) + x * (b - a) / 2)
@@ -396,12 +418,18 @@ export class Plate {
   }
 
   bare (places, line, goesOn) {
-    const [bare, long] = [[], []]
+    const bare = []
+    const long = []
     for (let k = 0; k + 1 < line.length; k++) {
-      const [ax, ay, bx, by] = [places[3 * line[k]], places[3 * line[k] + 1], places[3 * line[k + 1]], places[3 * line[k + 1] + 1]]
-      const [dx, dy] = [bx - ax, by - ay]
+      const ax = places[3 * line[k]]
+      const ay = places[3 * line[k] + 1]
+      const bx = places[3 * line[k + 1]]
+      const by = places[3 * line[k + 1] + 1]
+      const dx = bx - ax
+      const dy = by - ay
       const d = Math.hypot(dx, dy) || 1e-9
-      const [x, y] = [(ax + bx) / 2 + dy / d * PLATE.beyond, (ay + by) / 2 - dx / d * PLATE.beyond]
+      const x = (ax + bx) / 2 + dy / d * PLATE.beyond
+      const y = (ay + by) / 2 - dx / d * PLATE.beyond
       bare.push(!goesOn(x, y, (places[3 * line[k] + 2] + places[3 * line[k + 1] + 2]) / 2))
       long.push(d)
     }

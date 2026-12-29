@@ -908,7 +908,7 @@ export function planSteps (task) {
       const out = kerbs && (await lookCode.widths()).besideHouses(kerbs, unit, houses.map(name => unpackLayer(get(name))), task.fitted ? [0, 0] : origin)
       if (!task.fitted) houses.map(get).forEach(repacked)
       return out
-    }, { cost: 90, once: true, follows: 'streets/kerbs' })
+    }, { cost: 90, once: true, follows: 'streets/kerbs', last: light && !task.fitted }) // (as `fitted/cuts`)
     add('fitted', ['layer:segments', 'streets/widths', besideRoads], async get => {
       const given = unpackLayer(get('layer:segments'))
       if (!given) return null
@@ -1101,10 +1101,11 @@ export function planSteps (task) {
     }
     // Ahead of the houses, so that what they are given does not lie beside it. Drawn light each part is made in one
     // go with that of the ribbons (`city/roads`): else what both are made of, some ten megabytes a part, would lie
-    // on the page as well until the second begins.
+    // on the page as well until the second begins. Two threads at most are at the roads then: what each holds meanwhile
+    // makes the peak of the opening.
     const both = Array.from({ length: lanes }, (_, k) => {
       const [name, after] = [`city/bridges:${k}`, [`fitted/part:${k}`, floors[k], ground.surface]]
-      return light ? add(`city/roads:${k}`, after, async get => ({ [`city/segments:${k}`]: await ribbonsOf(get, k), [name]: await bridgesOf(get, k) }), { cost: 5200 / lanes, once: true, gives: [`city/segments:${k}`, name] }) && name
+      return light ? add(`city/roads:${k}`, [...after, k > 1 && `city/bridges:${k - 2}`], async get => ({ [`city/segments:${k}`]: await ribbonsOf(get, k), [name]: await bridgesOf(get, k) }), { cost: 5200 / lanes, once: true, gives: [`city/segments:${k}`, name] }) && name
         : add(name, after, get => bridgesOf(get, k), { cost: 2000 / lanes, once: true })
     })
     add('city/bridges', [...both, ground.surface, ...banks], get => {
@@ -1331,7 +1332,7 @@ export function planSteps (task) {
         const [houses, roads] = [unpackLayer(get('layer:buildings')), unpackLayer(get('layer:segments'))]
         const { deck_thickness_m: deck = DECK_THICKNESS_M, light_deck_thickness_m: light = LIGHT_DECK_THICKNESS_M } = header.settings?.heights ?? {}
         return houses && roads && openingsOf(houses, roads, unit, [10 * deck, 10 * light])
-      }, { cost: 60 })
+      }, { cost: 60, last: Boolean(task.light) })
     }
   }
   const open = has('segments') && has('buildings') ? ['openings'] : []
@@ -1352,7 +1353,7 @@ export function planSteps (task) {
   // Where the trees of the data stand, for all looks and beside what each of them paves; and the surfaces of the junctions
   // near trees and forests.
   if (planted) {
-    add('trees', [...(has('segments') ? ['fitted', 'joints', ...streets] : []), ...needs('trees', 'green_areas', 'buildings', 'water_areas', 'water_lines'), ground.surface], async get => {
+    add('trees', [...(has('segments') ? [light && !task.fitted && 'city/bridges', 'fitted', 'joints', ...streets] : []), ...needs('trees', 'green_areas', 'buildings', 'water_areas', 'water_lines'), ground.surface], async get => {
       const [mapped, green] = [drawnLayer(get, 'trees'), drawnLayer(get, 'green_areas')]
       const given = layerDrawn(params.layers, 'segments') && has('segments') ? get('fitted') : null
       const there = new Squares(extent, 20)

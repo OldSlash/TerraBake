@@ -209,9 +209,13 @@ export const isRound = (scale, half) => half * (scale - 1) > ROUND_M
  */
 function withRounds ({ xs, ys }, half) {
   const rounds = []
-  let [outX, outY] = [xs, ys]
+  let outX = xs
+  let outY = ys
   for (let i = 1; i + 1 < xs.length; i++) {
-    const [ax, ay, bx, by] = [xs[i] - xs[i - 1], ys[i] - ys[i - 1], xs[i + 1] - xs[i], ys[i + 1] - ys[i]]
+    const ax = xs[i] - xs[i - 1]
+    const ay = ys[i] - ys[i - 1]
+    const bx = xs[i + 1] - xs[i]
+    const by = ys[i + 1] - ys[i]
     // most turn too little for any width
     const on = ax * bx + ay * by
     if (on > 0 && Math.abs(ax * by - ay * bx) < 0.3 * on) continue
@@ -244,13 +248,16 @@ export function halfWidth (style, state, oneway) {
 export function roomInTurns ({ x, y, partOffsets, vertexOffsets }, f, unit, lies) {
   let least = Infinity
   for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
-    const [from, end] = [vertexOffsets[p], vertexOffsets[p + 1] - 1]
+    const from = vertexOffsets[p]
+    const end = vertexOffsets[p + 1] - 1
     if (end - from < 3) continue
     // most ways never turn so far from where they began
     let turned = false
-    const [ox, oy] = [x[from + 1] - x[from], y[from + 1] - y[from]]
+    const ox = x[from + 1] - x[from]
+    const oy = y[from + 1] - y[from]
     for (let v = from + 1; v < end && !turned; v++) {
-      const [dx, dy] = [x[v + 1] - x[v], y[v + 1] - y[v]]
+      const dx = x[v + 1] - x[v]
+      const dy = y[v + 1] - y[v]
       turned = ox * dx + oy * dy < 0.25 * Math.sqrt((ox * ox + oy * oy) * (dx * dx + dy * dy))
     }
     if (turned) least = Math.min(least, nearestBack(x, y, from, end, unit, lies))
@@ -261,14 +268,16 @@ function nearestBack (x, y, from, end, unit, lies) {
   const edges = [] // their beginnings, directions and lengths, and how far along the road they begin
   let along = 0
   for (let v = from; v < end; v++) {
-    const [dx, dy] = [(x[v + 1] - x[v]) * unit, (y[v + 1] - y[v]) * unit]
+    const dx = (x[v + 1] - x[v]) * unit
+    const dy = (y[v + 1] - y[v]) * unit
     const length = Math.hypot(dx, dy)
     if (length > 0.5 && lies(v)) edges.push([x[v] * unit, y[v] * unit, dx / length, dy / length, length, along])
     along += length
   }
   let least = Infinity
   for (const [ax, ay, adx, ady, long, at] of edges) {
-    const [mx, my] = [ax + adx * long / 2, ay + ady * long / 2]
+    const mx = ax + adx * long / 2
+    const my = ay + ady * long / 2
     for (const [bx, by, bdx, bdy, length, from] of edges) {
       if (adx * bdx + ady * bdy > -0.9) continue
       const t = (mx - bx) * bdx + (my - by) * bdy
@@ -437,9 +446,11 @@ function wall (buffer, points, side, low, high, colour, cls, gaps = null) {
   const edge = side > 0 ? p => [p.lx, p.ly, p.lz] : p => [p.rx, p.ry, p.rz]
   const at = s => {
     const n = Math.max(1, points.findIndex(p => p.s >= s))
-    const [p, q] = [points[n - 1], points[n]]
+    const p = points[n - 1]
+    const q = points[n]
     const t = q.s > p.s ? (s - p.s) / (q.s - p.s) : 0
-    const [a, b] = [[...edge(p), lifted(buffer, p)], [...edge(q), lifted(buffer, q)]]
+    const a = [...edge(p), lifted(buffer, p)]
+    const b = [...edge(q), lifted(buffer, q)]
     return a.map((v, k) => v + t * (b[k] - v))
   }
   const end = points[points.length - 1].s
@@ -471,7 +482,8 @@ function beneath ({ left, right } = { left: [], right: [] }) {
 // Lets a walk follow the surface of a crossing on a bridge: `drapes`: of deck-floor.js, `at`: how far along its part the strip begins.
 function draped (points, drapes, at) {
   for (const { places } of drapes) {
-    const [first, last] = [places[0] - at, places[places.length - 3] - at]
+    const first = places[0] - at
+    const last = places[places.length - 3] - at
     // the points the strip has, its ends among them
     for (const p of points) {
       if (p.s < first - 0.3 || p.s > last + 0.3) continue
@@ -485,7 +497,8 @@ function draped (points, drapes, at) {
       const s = places[i] - at
       const n = points.findIndex(p => p.s >= s)
       if (n < 1 || points[n].s - s < 0.01) continue
-      const [p, q] = [points[n - 1], points[n]]
+      const p = points[n - 1]
+      const q = points[n]
       const t = q.s > p.s ? (s - p.s) / (q.s - p.s) : 0
       const own = {}
       for (const key of ['lx', 'ly', 'lz', 'rx', 'ry', 'rz', 'b']) own[key] = p[key] + t * (q[key] - p[key])
@@ -496,12 +509,14 @@ function draped (points, drapes, at) {
 
 // What of the points of a strip lies outside such stretches, as strips of their own that end along the edge of what covers it.
 function uncovered (points, stretches) {
-  const [first, last] = [points[0].s, points[points.length - 1].s]
+  const first = points[0].s
+  const last = points[points.length - 1].s
   const at = ([l, r]) => {
     const mid = (s, keys) => {
       const beyond = points.findIndex(p => p.s >= s)
       const n = beyond < 0 ? points.length - 1 : Math.max(1, beyond)
-      const [p, q] = [points[n - 1], points[n]]
+      const p = points[n - 1]
+      const q = points[n]
       const t = q.s > p.s ? Math.max(0, Math.min(1, (s - p.s) / (q.s - p.s))) : 0
       return keys.map(key => p[key] + t * (q[key] - p[key]))
     }
@@ -510,7 +525,8 @@ function uncovered (points, stretches) {
   }
   const out = []
   const put = (from, to) => {
-    const [low, high] = [from ? Math.max(...from) : first - 1, to ? Math.min(...to) : last + 1]
+    const low = from ? Math.max(...from) : first - 1
+    const high = to ? Math.min(...to) : last + 1
     if (high - low <= 0.05) return
     const own = points.filter(p => p.s > low + 1e-3 && p.s < high - 1e-3)
     if (from) own.unshift(at(from))
@@ -618,7 +634,10 @@ function levelRibbon (buffer, line, look, colour, cls, level) {
   }
   let faces = 0
   for (const [ex, ey] of [[lx, ly], [rx, ry]]) {
-    let [ax, ay, ground] = [0, 0, 0] // the corner before
+    // the corner before
+    let ax = 0
+    let ay = 0
+    let ground = 0
     for (let i = 0; i < n; i++) {
       const bx = ex[i]
       const by = ey[i]
@@ -802,7 +821,8 @@ export function joinPacked (parts, pulled = parts.some(p => p.pulls), spent = fa
   }
   // the index first, while the places are there to count the vertices by
   out.index = new Uint32Array(sum('index'))
-  let [v, t] = [0, 0]
+  let v = 0
+  let t = 0
   parts.forEach((part, n) => {
     const shift = v - (part.first || 0)
     const { index } = part
@@ -964,7 +984,8 @@ export function segmentPart (layer, features, unit, options = {}) {
         for (let v = from; v < to; v++) along.push(along[v - from] + Math.hypot(xs[v + 1 - a] - xs[v - a], ys[v + 1 - a] - ys[v - a]))
         if (!start && !end) return along.map((s, k) => { const i = from + k - a; return pointAt(xs[i], ys[i], high(from + k), m[i].x * half * m[i].scale, m[i].y * half * m[i].scale, bases ? bases[from + k] : 0, s) })
         const points = alongLine(along, stationsOf(along, start, end), (k, t) => {
-          const [i, v] = [from + k - a, from + k]
+          const i = from + k - a
+          const v = from + k
           const mid = (list, i) => list[i] + t * (list[i + 1] - list[i])
           const long = along[k + 1] - along[k] || 1
           const [ox, oy] = t === 0 ? [m[i].x * m[i].scale, m[i].y * m[i].scale] : t === 1 ? [m[i + 1].x * m[i + 1].scale, m[i + 1].y * m[i + 1].scale] : [-(ys[i + 1] - ys[i]) / long, (xs[i + 1] - xs[i]) / long]
@@ -994,7 +1015,8 @@ export function segmentPart (layer, features, unit, options = {}) {
                 if (corners.border && to === cut.far) {
                   const beyond = corners.border.findIndex(q => q[0] >= s - 1e-6)
                   const n = beyond < 0 ? corners.border.length - 1 : Math.max(1, beyond)
-                  const [q0, q1] = [corners.border[n - 1], corners.border[n]]
+                  const q0 = corners.border[n - 1]
+                  const q1 = corners.border[n]
                   const t = Math.max(0, Math.min(1, (s - q0[0]) / (q1[0] - q0[0] || 1)))
                   const [, x, y, h] = q0.map((v, k) => v + t * (q1[k] - v))
                   Object.assign(p, { [name + 'x']: x, [name + 'z']: -y, [name + 'y']: h - p.b })
@@ -1073,7 +1095,8 @@ export function segmentPart (layer, features, unit, options = {}) {
             const floor = !rail && joints.table?.floors ? openFor(joints.table.floors, p) : null
             return { left: open.left, right: open.right, within: floor ? { left: [...within.left, ...floor.left], right: [...within.right, ...floor.right] } : within, under: style.light ? beneath(within.under) : [] }
           })
-          const [from, to] = [at, at + length(e, last + 1)]
+          const from = at
+          const to = at + length(e, last + 1)
           const gone = taken.filter(([p, q]) => q > 0 && p < to - from)
           for (const side of ['left', 'right']) {
             none[side].push(...gone)
@@ -1099,7 +1122,8 @@ export function segmentPart (layer, features, unit, options = {}) {
         } else if (md === 'ground') {
           counts.stretches++
           // the points are laid out when the stretch is drawn, not kept for the whole layer
-          const [from, to] = [e, last + 1]
+          const from = e
+          const to = last + 1
           if (lying) {
             keys.push(s.order * 1000 + style.rank)
             places.push2(f, p)
@@ -1301,7 +1325,9 @@ export function segmentPart (layer, features, unit, options = {}) {
   // junction.
   const opensOf = ({ f, from, cuts: [start], looks: [{ half }] }, { xs, ys }) => {
     if (!lanes || !options.level || lanes.first[f] === lanes.first[f + 1]) return null
-    let [at, gaps, mouths] = [null, null, null]
+    let at = null
+    let gaps = null
+    let mouths = null
     return (side, i, tall) => {
       if (!at) {
         const { along, gaps: all } = laneFacts(f)
@@ -1340,7 +1366,8 @@ export function segmentPart (layer, features, unit, options = {}) {
       const gaps = all.map(([a, b]) => [a, b])
       const long = along[along.length - 1]
       // a street that is cut at another begins where that ends
-      const [first, last] = [gaps[0]?.[0] <= 0.05 ? gaps[0] : null, gaps.at(-1)?.[1] >= long - 0.05 ? gaps.at(-1) : null]
+      const first = gaps[0]?.[0] <= 0.05 ? gaps[0] : null
+      const last = gaps.at(-1)?.[1] >= long - 0.05 ? gaps.at(-1) : null
       if (first && from === 0 && start?.clear) first[1] = Math.max(first[1], start.clear)
       if (last && to === along.length - 1 && end?.clear) last[0] = Math.min(last[0], long - end.clear)
       const list = runsOf(gaps, long)
@@ -1353,7 +1380,9 @@ export function segmentPart (layer, features, unit, options = {}) {
     // the places of its points along the road, and more points where one run goes on to the next inside an edge
     const at = placesAlong(along[from] + (start?.looks ? start.from ?? 0 : 0), xs, ys)
     // of every point the one of the line it is or lies behind, its share of the way to the next, and its place
-    const [ks, ts, places] = [[], [], []]
+    const ks = []
+    const ts = []
+    const places = []
     const put = (k, t, place) => { ks.push(k); ts.push(t); places.push(place) }
     let n = 0
     for (let i = 0; i < at.length; i++) {
@@ -1369,7 +1398,8 @@ export function segmentPart (layer, features, unit, options = {}) {
     const pieces = []
     let more = false // whether one goes on to another at a point, which the line has twice then
     for (let i = 0; i + 1 < ks.length; i++) {
-      const [a, b] = [places[i], places[i + 1]]
+      const a = places[i]
+      const b = places[i + 1]
       let k = 0
       for (const at of bounds) if (at < (a + b) / 2) k++
       const run = list[k]
@@ -1532,7 +1562,8 @@ const besideOf = ({ guard, round, looks: [{ l, r }] }) => ({ whole: guard, corne
 // the corners of their ends, and the places whose ground these take.
 function cutLine (xs, ys, looks, [start, end], first) {
   // an end that is not cut may lean all the same
-  const [on, off] = [start?.rests ? leanOf(start, 0) : null, end?.rests ? leanOf(end, 1) : null]
+  const on = start?.rests ? leanOf(start, 0) : null
+  const off = end?.rests ? leanOf(end, 1) : null
   start = start?.looks ? start : null
   end = end?.looks ? end : null
   if (!start && !end) return { xs, ys, looks, rests: on || off ? [on, off] : null }
@@ -1545,7 +1576,8 @@ function cutLine (xs, ys, looks, [start, end], first) {
     const along = [0]
     for (let i = 0; i < n; i++) along.push(along[i] + Math.hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]))
     const stations = stationsOf(along, start, end)
-    const [wasX, wasY] = [xs, ys]
+    const wasX = xs
+    const wasY = ys
     xs = []
     ys = []
     alongLine(along, stations, (k, t) => {
@@ -1555,7 +1587,8 @@ function cutLine (xs, ys, looks, [start, end], first) {
     shifts = shift => alongLine(along, stations, (k, t) => [0, 1].map(i => shift[k][i] + t * (shift[k + 1][i] - shift[k][i])))
   } else if (start?.from || end?.from) {
     // the line keeps its vertices, only its ends lie a little farther in
-    const [t, u] = [(start?.from ?? 0) / far, (end?.from ?? 0) / near]
+    const t = (start?.from ?? 0) / far
+    const u = (end?.from ?? 0) / near
     const ends = list => {
       const out = list.slice()
       out[0] += t * (list[1] - list[0])

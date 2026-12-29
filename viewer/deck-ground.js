@@ -53,7 +53,8 @@ export function deckGround (layer, unit, ground, table) {
       const run = runs.of[v]
       if (run < 0 || (along[m] && runs.of[v + 1] !== run)) continue
       if (first < 0) first = run
-      const [a, b] = [root(first), root(run)]
+      const a = root(first)
+      const b = root(run)
       parent[Math.max(a, b)] = Math.min(a, b)
       if (along[m]) continue
       if (v === runs.list[run].from) meets[run] |= 1
@@ -97,7 +98,9 @@ export function deckGround (layer, unit, ground, table) {
     if (!group.ties.length) continue
     const streets = group.ties.reduce((sum, tie) => sum + tie[2], 0) / group.ties.length
     // how much of the bridge lies over land that much lower
-    let [all, deep, depth] = [0, 0, 0]
+    let all = 0
+    let deep = 0
+    let depth = 0
     for (const run of group.runs) {
       for (let v = run.from; v < run.to; v++) {
         if (!run.edges[v - run.v0].bridge) continue
@@ -146,7 +149,8 @@ export function deckGround (layer, unit, ground, table) {
       const edges = edgeStates(layer, f)
       const v0 = vertexOffsets[partOffsets[f]]
       for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
-        const [a, b] = [vertexOffsets[p], vertexOffsets[p + 1] - 1]
+        const a = vertexOffsets[p]
+        const b = vertexOffsets[p + 1] - 1
         for (let v = a; v <= b; v++) {
           if (!(own[v - v0] > 0)) continue
           const run = { f, v0, zs: own, edges, from: v, to: v, before: v > a, after: false, bad: false, bridge: false }
@@ -174,7 +178,8 @@ function needsOf (layer, unit, ground, groups, runs) {
   const cell = CELL_M / unit
   const out = new Map()
   const heads = new Int32Array(65536).fill(-1)
-  const [next, edges] = [new Grow(Int32Array), new Grow(Int32Array)]
+  const next = new Grow(Int32Array)
+  const edges = new Grow(Int32Array)
   const cells = (v, visit) => {
     for (let i = Math.floor(Math.min(x[v], x[v + 1]) / cell); i <= Math.floor(Math.max(x[v], x[v + 1]) / cell); i++) {
       for (let j = Math.floor(Math.min(y[v], y[v + 1]) / cell); j <= Math.floor(Math.max(y[v], y[v + 1]) / cell); j++) visit(spread(i, j))
@@ -198,11 +203,16 @@ function needsOf (layer, unit, ground, groups, runs) {
     }
 
     function cross (u, v) {
-      const [ax, ay, bx, by] = [x[u + 1] - x[u], y[u + 1] - y[u], x[v + 1] - x[v], y[v + 1] - y[v]]
+      const ax = x[u + 1] - x[u]
+      const ay = y[u + 1] - y[u]
+      const bx = x[v + 1] - x[v]
+      const by = y[v + 1] - y[v]
       const across = ax * by - ay * bx
       if (across === 0) return
-      const [cx, cy] = [x[v] - x[u], y[v] - y[u]]
-      const [s, t] = [(cx * by - cy * bx) / across, (cx * ay - cy * ax) / across]
+      const cx = x[v] - x[u]
+      const cy = y[v] - y[u]
+      const s = (cx * by - cy * bx) / across
+      const t = (cx * ay - cy * ax) / across
       if (!(s >= 0 && s <= 1 && t >= 0 && t <= 1)) return
       const deck = runs.list[runs.of[u]]
       if (runs.of[v] >= 0 && runs.list[runs.of[v]].group === deck.group) return
@@ -235,7 +245,8 @@ function sheetOf (layer, unit, group, table, runs) {
   for (const k of group.points) {
     let first = -1
     for (let m = table.starts[k]; m < table.starts[k + 1]; m++) {
-      const [v, t] = [table.vertices[m], table.along[m]]
+      const v = table.vertices[m]
+      const t = table.along[m]
       if (runs.of[v] < 0 || (t && runs.of[v + 1] !== runs.of[v])) continue
       if (t) { middle.push([k, v, t]); continue }
       const n = find(number.get(v))
@@ -253,10 +264,12 @@ function sheetOf (layer, unit, group, table, runs) {
     link(-1 - k, number.get(v + 1), (1 - t) * long)
   }
   const count = same.length
-  const [weight, pull] = [new Float64Array(count), new Float64Array(count)]
+  const weight = new Float64Array(count)
+  const pull = new Float64Array(count)
   const near = Array.from({ length: count }, () => [])
   for (const [a, b, w] of links) {
-    const [i, j] = [find(a), find(b)]
+    const i = find(a)
+    const j = find(b)
     near[i].push(j, w)
     near[j].push(i, w)
     weight[i] += w

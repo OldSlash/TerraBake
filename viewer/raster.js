@@ -142,8 +142,10 @@ export class Bits {
     const { words } = this
     const put = (word, mask) => { words[word] = yes ? words[word] | mask : words[word] & ~mask }
     if (b <= a) return
-    const [first, last] = [a >>> 5, (b - 1) >>> 5]
-    const [head, tail] = [-1 << (a & 31), -1 >>> (31 - ((b - 1) & 31))]
+    const first = a >>> 5
+    const last = (b - 1) >>> 5
+    const head = -1 << (a & 31)
+    const tail = -1 >>> (31 - ((b - 1) & 31))
     if (first === last) return put(first, head & tail)
     put(first, head)
     words.fill(yes ? 0xffffffff : 0, first + 1, last)
@@ -246,9 +248,13 @@ export class Squares {
 
   /** The box of some vertices of a layer, or `false` for none of them: [x1, y1, x2, y2]. */
   static box (layer, from, to, unit) {
-    let [x1, y1, x2, y2] = [Infinity, Infinity, -Infinity, -Infinity]
+    let x1 = Infinity
+    let y1 = Infinity
+    let x2 = -Infinity
+    let y2 = -Infinity
     for (let v = from; v < to; v++) {
-      const [x, y] = [layer.x[v], layer.y[v]]
+      const x = layer.x[v]
+      const y = layer.y[v]
       if (x < x1) x1 = x
       if (x > x2) x2 = x
       if (y < y1) y1 = y
@@ -268,10 +274,13 @@ export class Squares {
     const { x, y, vertexOffsets, partOffsets } = layer
     const to = vertexOffsets[partOffsets[f + 1]]
     let v = vertexOffsets[partOffsets[f]]
-    let [x1, y1] = [x[v], y[v]]
-    let [x2, y2] = [x1, y1]
+    let x1 = x[v]
+    let y1 = y[v]
+    let x2 = x1
+    let y2 = y1
     for (v++; v < to; v++) {
-      const [a, b] = [x[v], y[v]]
+      const a = x[v]
+      const b = y[v]
       if (a < x1) x1 = a
       else if (a > x2) x2 = a
       if (b < y1) y1 = b

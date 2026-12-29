@@ -59,8 +59,23 @@ export function fitRoads (given, unit, trees = null, sides = new Float64Array(2 
   // length, half its width and half the widest it may be, whether it is a walk or rails, its heights at both ends, on a bridge its first vertex, and what that is built as
   const lines = new Grow(Float64Array)
   const ends = new Grow(Float64Array)
-  const [F, AX, AY, DX, DY, LENGTH, HALF, WIDE, UP, H, H1, V, BUILT, FIELDS] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
-  const [WALK, RAILS] = [1, 2] // what `UP` says, 0 a road
+  const F = 0
+  const AX = 1
+  const AY = 2
+  const DX = 3
+  const DY = 4
+  const LENGTH = 5
+  const HALF = 6
+  const WIDE = 7
+  const UP = 8
+  const H = 9
+  const H1 = 10
+  const V = 11
+  const BUILT = 12
+  const FIELDS = 13
+  // what `UP` says, 0 a road
+  const WALK = 1
+  const RAILS = 2
   // what is known of a feature, worked out again when it is asked for
   const about = f => {
     const style = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
@@ -185,17 +200,22 @@ export function fitRoads (given, unit, trees = null, sides = new Float64Array(2 
     const sides = [[], []] // of each tree how far along it stands and how far aside
     let long = 0
     for (let v = from; v < to; v++) {
-      const [ax, ay] = [layer.x[v] * unit, layer.y[v] * unit]
-      const [ex, ey] = [layer.x[v + 1] * unit - ax, layer.y[v + 1] * unit - ay]
+      const ax = layer.x[v] * unit
+      const ay = layer.y[v] * unit
+      const ex = layer.x[v + 1] * unit - ax
+      const ey = layer.y[v + 1] * unit - ay
       const length = Math.hypot(ex, ey)
       if (length < 0.2) continue
-      const [x1, x2] = [Math.min(ax, ax + ex) - most, Math.max(ax, ax + ex) + most]
-      const [y1, y2] = [Math.min(ay, ay + ey) - most, Math.max(ay, ay + ey) + most]
+      const x1 = Math.min(ax, ax + ex) - most
+      const x2 = Math.max(ax, ax + ex) + most
+      const y1 = Math.min(ay, ay + ey) - most
+      const y2 = Math.max(ay, ay + ey) + most
       for (let gx = Math.floor(x1 / CELL); gx <= Math.floor(x2 / CELL); gx++) {
         for (let gy = Math.floor(y1 / CELL); gy <= Math.floor(y2 / CELL); gy++) {
           if (!planted.at(gx * 1000003 + gy)) continue
           for (let i = planted.from; i < planted.to; i++) {
-            const [px, py] = [trees.x[planted.values[i]] * unit - ax, trees.y[planted.values[i]] * unit - ay]
+            const px = trees.x[planted.values[i]] * unit - ax
+            const py = trees.y[planted.values[i]] * unit - ay
             const along = (px * ex + py * ey) / length
             const across = (py * ex - px * ey) / length
             if (along < 0 || along >= length || Math.abs(across) < least || Math.abs(across) > most) continue
@@ -208,7 +228,8 @@ export function fitRoads (given, unit, trees = null, sides = new Float64Array(2 
     return sides.map(row => {
       if (row.length < ROW.least) return Infinity
       row.sort((a, b) => a[0] - b[0])
-      let [covered, end] = [0, 0]
+      let covered = 0
+      let end = 0
       for (const [s] of row) {
         const next = Math.min(long, s + ROW.reach)
         covered += Math.max(0, next - Math.max(end, s - ROW.reach))
@@ -226,7 +247,8 @@ export function fitRoads (given, unit, trees = null, sides = new Float64Array(2 
   // A stretch of a street on the ground, side by side, from one vertex to another: moved to its middle; its width, or 0 where it is as wide as it was
   // (`half`).
   const street = (f, from, to, own, half) => {
-    let [l, r] = [sides[2 * f], sides[2 * f + 1]]
+    let l = sides[2 * f]
+    let r = sides[2 * f + 1]
     if (planted && Math.max(l, r) > own) {
       const rows = rowsBeside(from, to, own * LEAST, Math.max(l, r)).map(far => Math.max(far, own * LEAST))
       if (rows[0] < l || rows[1] < r) counts.rows++
@@ -350,8 +372,10 @@ export function fitRoads (given, unit, trees = null, sides = new Float64Array(2 
   }
   // without a stated width or a bridge a line has one width, that of its street or of its class
   const plain = f => {
-    const [p, q] = [layer.partOffsets[f], layer.partOffsets[f + 1]]
-    const [from, end] = [layer.vertexOffsets[p], layer.vertexOffsets[q]]
+    const p = layer.partOffsets[f]
+    const q = layer.partOffsets[f + 1]
+    const from = layer.vertexOffsets[p]
+    const end = layer.vertexOffsets[q]
     const { own } = plainAbout(f)
     const wide = q === p + 1 && end > from + 1 ? street(f, from, end - 1, own, own) : 0
     if (!wide) return
@@ -391,7 +415,9 @@ export function fitRoads (given, unit, trees = null, sides = new Float64Array(2 
   // The nearest road on whose deck a walk of half the width `half` lies at (x, y): its line, the side and the place along it.
   // `built`: of a road or the tracks of a tram on a bridge of that kind, the longest way beside it on the same bridge, where that is another.
   const under = (f, x, y, dx, dy, h, half, built = 0) => {
-    let [best, side, at] = [-1, 0, 0]
+    let best = -1
+    let side = 0
+    let at = 0
     let least = built ? -runs[f] : Infinity
     const reach = WALK_GAP + 12
     for (let gx = Math.floor((x - reach) / CELL); gx <= Math.floor((x + reach) / CELL); gx++) {
@@ -399,9 +425,12 @@ export function fitRoads (given, unit, trees = null, sides = new Float64Array(2 
         if (!grid.at(gx * 1000003 + gy)) continue
         for (let i = grid.from; i < grid.to; i++) {
           const k = grid.values[i]
-          const [ldx, ldy, length] = [all[k + DX], all[k + DY], all[k + LENGTH]]
+          const ldx = all[k + DX]
+          const ldy = all[k + DY]
+          const length = all[k + LENGTH]
           if (all[k + F] === f || (built ? all[k + UP] === WALK || all[k + BUILT] !== built : all[k + UP]) || all[k + V] < 0 || Math.abs(ldx * dx + ldy * dy) < ALONG) continue
-          const [ax, ay] = [x - all[k + AX], y - all[k + AY]]
+          const ax = x - all[k + AX]
+          const ay = y - all[k + AY]
           const along = ax * ldx + ay * ldy
           // a little beyond its end the walk still goes by it
           if (along < -3 || along > length + 3) continue
@@ -491,7 +520,9 @@ export function withRamps (layer) {
  * `added`: from a feature that got some to the place of each vertex it had among those it has now.
  */
 export function withPoints (layer, unit) {
-  const [x, y, vertexOffsets] = [new Grow(Float64Array), new Grow(Float64Array), new Grow(Float64Array)]
+  const x = new Grow(Float64Array)
+  const y = new Grow(Float64Array)
+  const vertexOffsets = new Grow(Float64Array)
   vertexOffsets.push(0)
   const spans = layer.columns.spans ? ownLists(layer.columns.spans) : null
   const zs = layer.columns.zs ? ownLists(layer.columns.zs) : null
@@ -503,7 +534,8 @@ export function withPoints (layer, unit) {
       const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - v0
       const by = x.more(n) - v0
       y.more(n)
-      const [toX, toY] = [x.list, y.list]
+      const toX = x.list
+      const toY = y.list
       for (let v = v0; v < v0 + n; v++) {
         toX[by + v] = layer.x[v]
         toY[by + v] = layer.y[v]

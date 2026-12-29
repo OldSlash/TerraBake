@@ -169,16 +169,20 @@ export class Way {
 
   // The same, and how far to the side of it the place lies.
   foot (x, y) {
-    let [near, at] = [Infinity, 0]
+    let near = Infinity
+    let at = 0
     for (let n = 0; n + 1 < this.length; n++) {
-      const [dx, dy, long] = [this.dx(n), this.dy(n), this.s[n + 1] - this.s[n]]
+      const dx = this.dx(n)
+      const dy = this.dy(n)
+      const long = this.s[n + 1] - this.s[n]
       const s = Math.max(0, Math.min(long, (x - this.x[n]) * dx + (y - this.y[n]) * dy))
       const away = Math.hypot(this.x[n] + s * dx - x, this.y[n] + s * dy - y)
       if (away < near) [near, at] = [away, this.s[n] + s]
     }
     if (at > 0 && at < this.long) return [at, near]
     const [k, n] = at === 0 ? [0, 0] : [this.length - 1, this.length - 2]
-    const [px, py] = [x - this.x[k], y - this.y[k]]
+    const px = x - this.x[k]
+    const py = y - this.y[k]
     const on = px * this.dx(n) + py * this.dy(n)
     return [at === 0 ? Math.min(0, on) : at + Math.max(0, on), Math.abs(px * this.dy(n) - py * this.dx(n))]
   }
@@ -240,8 +244,10 @@ class Quad {
   // along the arm that is.
   heightAt (x, y, more) {
     const { corners: c, z0, z1 } = this
-    const [ax, ay] = [(c[0] + c[6]) / 2, (c[1] + c[7]) / 2]
-    const [dx, dy] = [(c[2] + c[4]) / 2 - ax, (c[3] + c[5]) / 2 - ay]
+    const ax = (c[0] + c[6]) / 2
+    const ay = (c[1] + c[7]) / 2
+    const dx = (c[2] + c[4]) / 2 - ax
+    const dy = (c[3] + c[5]) / 2 - ay
     const long = Math.hypot(dx, dy)
     if (!long) return null
     const t = ((x - ax) * dx + (y - ay) * dy) / long ** 2
@@ -370,7 +376,8 @@ export class Joints {
     const { v0, edges } = this.facts(f)
     // where a deck begins a parapet does, which would stand slanted there, a stub that nothing goes on from
     if (edges[v - 1].bridge !== edges[v].bridge) return null
-    const [own, other] = [this.halves(f, dir > 0 ? v : v - 1), this.halves(f, dir > 0 ? v - 1 : v)]
+    const own = this.halves(f, dir > 0 ? v : v - 1)
+    const other = this.halves(f, dir > 0 ? v - 1 : v)
     const more = Math.max(...own.map((w, n) => other[n] - w))
     if (this.turns(v0 + v)) return raised || Math.abs(more) > DROP_M ? null : this.around(f, v, dir, room, own, other)
     if (more <= LEAST_M || more > DROP_M) return raised ? null : this.seam(f, v, dir, own)
@@ -382,7 +389,8 @@ export class Joints {
     if (clear < lean - LEAST_M) return null
     const looks = this.looks.map((look, n) => {
       const [[ax, ay], [bx, by], [cx, cy]] = [-1, 0, 1].map(k => this.place(v0 + v + k * dir))
-      const [d, e] = [Math.hypot(bx - ax, by - ay) || 1, Math.hypot(cx - bx, cy - by) || 1]
+      const d = Math.hypot(bx - ax, by - ay) || 1
+      const e = Math.hypot(cx - bx, cy - by) || 1
       miter((bx - ax) / d, (by - ay) / d, (cx - bx) / e, (cy - by) / e)
       const [[l, r], [nl, nr]] = [Math.max(own[n], other[n]), own[n]].map(w => corners(bx, by, w))
       return { l: onLeft ? nl : l, r: onRight ? nr : r, nl, nr }
@@ -395,7 +403,8 @@ export class Joints {
   seam (f, v, dir, own) {
     const { v0 } = this.facts(f)
     const [[ax, ay], [bx, by], [cx, cy]] = [-1, 0, 1].map(k => this.place(v0 + v + k * dir))
-    const [d, e] = [Math.hypot(bx - ax, by - ay) || 1, Math.hypot(cx - bx, cy - by) || 1]
+    const d = Math.hypot(bx - ax, by - ay) || 1
+    const e = Math.hypot(cx - bx, cy - by) || 1
     if (Math.max(...own) * Math.abs((bx - ax) * (cy - by) - (by - ay) * (cx - bx)) / (d * e) < EVEN_M) return null
     const looks = own.map(w => {
       miter((bx - ax) / d, (by - ay) / d, (cx - bx) / e, (cy - by) / e)
@@ -410,8 +419,12 @@ export class Joints {
   around (f, v, dir, room, own, other) {
     const { v0 } = this.facts(f)
     const [[ax, ay], [bx, by], [cx, cy]] = [-1, 0, 1].map(k => this.place(v0 + v + k * dir))
-    const [d, e] = [Math.hypot(bx - ax, by - ay) || 1, Math.hypot(cx - bx, cy - by) || 1]
-    const [px, py, qx, qy] = [(bx - ax) / d, (by - ay) / d, (cx - bx) / e, (cy - by) / e]
+    const d = Math.hypot(bx - ax, by - ay) || 1
+    const e = Math.hypot(cx - bx, cy - by) || 1
+    const px = (bx - ax) / d
+    const py = (by - ay) / d
+    const qx = (cx - bx) / e
+    const qy = (cy - by) / e
     const halves = own.map((w, n) => [w, other[n]])
     if (!goesRound(px, py, qx, qy, halves)) return null
     return this.rounded(bx, by, px, py, qx, qy, halves, long => this.straight(f, v, dir, Math.min(long, room)))
@@ -438,7 +451,10 @@ export class Joints {
   // Whether a line turns so much at a vertex of its own that a wider beginning there would throw a corner out.
   turns (v) {
     const { x, y } = this.layer
-    const [ax, ay, bx, by] = [x[v] - x[v - 1], y[v] - y[v - 1], x[v + 1] - x[v], y[v + 1] - y[v]]
+    const ax = x[v] - x[v - 1]
+    const ay = y[v] - y[v - 1]
+    const bx = x[v + 1] - x[v]
+    const by = y[v + 1] - y[v]
     return ax * bx + ay * by < Math.SQRT1_2 * Math.hypot(ax, ay) * Math.hypot(bx, by)
   }
 
@@ -446,7 +462,10 @@ export class Joints {
   // first cross-section that is square to it stands beyond that.
   leans (v, w) {
     const { x, y } = this.layer
-    const [ax, ay, bx, by] = [x[v] - x[v - 1], y[v] - y[v - 1], x[v + 1] - x[v], y[v + 1] - y[v]]
+    const ax = x[v] - x[v - 1]
+    const ay = y[v] - y[v - 1]
+    const bx = x[v + 1] - x[v]
+    const by = y[v + 1] - y[v]
     const cosine = (ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by) || 1)
     const lean = w * Math.sqrt(Math.max(0, 1 - cosine) / Math.max(0.01, 1 + cosine))
     return lean > LEAST_M ? lean + GUARD_M : 0
@@ -468,10 +487,13 @@ export class Joints {
     }
     // back from the last vertex before that, until none lies beside the way there
     for (let end = long; to !== v; to -= dir) {
-      const [ax, ay] = [x[v0 + v] * unit, y[v0 + v] * unit]
+      const ax = x[v0 + v] * unit
+      const ay = y[v0 + v] * unit
       const on = edges[dir > 0 ? to : to - 1] ? Math.min(1, (end - s) / (step(to) || 1)) : 0
-      const [bx, by] = [x[v0 + to] * unit, y[v0 + to] * unit]
-      const [dx, dy] = [bx - ax + on * ((on ? x[v0 + to + dir] * unit : bx) - bx), by - ay + on * ((on ? y[v0 + to + dir] * unit : by) - by)]
+      const bx = x[v0 + to] * unit
+      const by = y[v0 + to] * unit
+      const dx = bx - ax + on * ((on ? x[v0 + to + dir] * unit : bx) - bx)
+      const dy = by - ay + on * ((on ? y[v0 + to + dir] * unit : by) - by)
       let beside = false
       for (let n = v + dir; n !== to + dir && !beside; n += dir) beside = Math.abs((x[v0 + n] * unit - ax) * dy - (y[v0 + n] * unit - ay) * dx) / (Math.hypot(dx, dy) || 1) > BEND_M
       if (!beside) return end
@@ -587,7 +609,8 @@ export class Joints {
     const out = { left: [], right: [], under: { left: [], right: [] } }
     const count = to - from
     const at = [0]
-    const [xs, ys] = [[], []]
+    const xs = []
+    const ys = []
     for (let v = v0 + from; v <= v0 + to; v++) {
       const [x, y] = this.place(v)
       if (xs.length) at.push(at[at.length - 1] + Math.hypot(x - xs[xs.length - 1], y - ys[ys.length - 1]))
@@ -618,9 +641,11 @@ export class Joints {
             const off = Math.max(0, whole - s)
             s += long
             if (long - off < 0.05 || other.edges[e].tunnel || other.edges[e].enclosed) continue
-            const [dx, dy] = [(bx - ax) / long, (by - ay) / long]
+            const dx = (bx - ax) / long
+            const dy = (by - ay) / long
             const half = this.half(look, g, e) - INSIDE_M
-            const [za, zb] = [high(other.heights, bases, e), high(other.heights, bases, e + 1)]
+            const za = high(other.heights, bases, e)
+            const zb = high(other.heights, bases, e + 1)
             if (half > 0) this.over({ f, xs, ys, at, here, from, edges, look, own: own ??= { m: miters(xs, ys), bases: this.baseOf?.(f) }, heights }, { ax, ay, dx, dy, long, half, za, zb, low: step > 0 ? off : 0, high: step > 0 ? long : long - off, heavy: !other.style.light }, out)
           }
         }
@@ -660,15 +685,18 @@ export class Joints {
       const wide = this.half(look, f, from + i)
       for (const [name, side] of [['left', wide], ['right', -wide]]) {
         const [p, q] = [i, i + 1].map(n => {
-          const [x, y] = [xs[n] + m[n].x * m[n].scale * side - ax, ys[n] + m[n].y * m[n].scale * side - ay]
+          const x = xs[n] + m[n].x * m[n].scale * side - ax
+          const y = ys[n] + m[n].y * m[n].scale * side - ay
           return [x * dx + y * dy, y * dx - x * dy]
         })
         // the part of it that lies between the ends and the edges of the other
-        let [t0, t1] = [0, 1]
+        let t0 = 0
+        let t1 = 1
         for (const [a, b, least, most] of [[p[0], q[0], low, high], [p[1], q[1], -half, half]]) {
           const d = b - a
           if (Math.abs(d) < 1e-9) { if (a < least || a > most) t1 = -1; continue }
-          const [u, v] = [(least - a) / d, (most - a) / d]
+          const u = (least - a) / d
+          const v = (most - a) / d
           t0 = Math.max(t0, Math.min(u, v))
           t1 = Math.min(t1, Math.max(u, v))
         }
@@ -713,7 +741,8 @@ export class Joints {
   given (f) {
     const { lines, vertices, values } = this.table.held
     // they lie in the order of the lines
-    let [low, high] = [0, lines.length]
+    let low = 0
+    let high = lines.length
     while (low < high) {
       const middle = (low + high) >> 1
       if (lines[middle] < f) low = middle + 1
@@ -743,7 +772,8 @@ export class Joints {
       const { layer } = this
       const v0 = layer.vertexOffsets[layer.partOffsets[f]]
       const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - v0
-      const [plain, flat] = [!lengthOf(layer.columns.spans, f) && !layer.joined?.has(f), !lengthOf(layer.columns.zs, f)]
+      const plain = !lengthOf(layer.columns.spans, f) && !layer.joined?.has(f)
+      const flat = !lengthOf(layer.columns.zs, f)
       const code = 256 * layer.kind[f] + (layer.columns.class ? layer.columns.class[f] : 0)
       facts = {
         style: this.styles[code] ??= segmentStyle(layer.kind[f], code & 255),
@@ -803,7 +833,8 @@ export class Joints {
       arm.y = between(arm.y, y, t)
     }
     for (;; n += dir) {
-      const [dx, dy] = [layer.x[n] * unit - arm.x, layer.y[n] * unit - arm.y]
+      const dx = layer.x[n] * unit - arm.x
+      const dy = layer.y[n] * unit - arm.y
       const long = Math.hypot(dx, dy)
       if (long > 0) {
         Object.assign(arm, { dx: dx / long, dy: dy / long, long })
@@ -885,7 +916,8 @@ export class Joints {
     if (main.every(by => (order > by.state.order || (order === by.state.order && rank >= by.style.rank)) && Math.abs(dx * by.dx + dy * by.dy) > 0.5)) return true
     // its two corners, with some room for looks that draw what goes on narrower
     return [-w, w].some(side => !main.some(by => {
-      const [px, py] = [x - side * dy - by.x, y + side * dx - by.y]
+      const px = x - side * dy - by.x
+      const py = y + side * dx - by.y
       const along = px * by.dx + py * by.dy
       return along >= -NOTCH_M && along <= by.long && Math.abs(px * by.dy - py * by.dx) <= 0.8 * by.w
     }))
@@ -1036,7 +1068,8 @@ export class Joints {
     const lies = arms.every(({ mode }) => mode === 'ground')
     for (let i = 0; i < arms.length && !(main && main.length === 1); i++) {
       for (let j = i + 1; j < arms.length; j++) {
-        const [a, b] = [arms[i], arms[j]]
+        const a = arms[i]
+        const b = arms[j]
         const on = a.m === b.m
         if (!on && (!a.does || !b.does)) continue
         const straight = -(a.dx * b.dx + a.dy * b.dy)
@@ -1059,7 +1092,8 @@ export class Joints {
 
   // How many metres an arm climbs or falls in one, from the point to its next vertex.
   steepness ({ facts: { heights }, v, t, dir, long }) {
-    const [here, next] = [t ? between(heights[v], heights[v + 1], t) : heights[v], heights[dir > 0 ? v + 1 : t ? v : v - 1]]
+    const here = t ? between(heights[v], heights[v + 1], t) : heights[v]
+    const next = heights[dir > 0 ? v + 1 : t ? v : v - 1]
     return long ? Math.abs(next - here) / long : 0
   }
 
@@ -1073,7 +1107,8 @@ export class Joints {
     if (!this.joined(k)) return
     const mouths = []
     const put = (arm, cut) => { this.ends.set(2 * arm.m + (arm.dir > 0 ? 0 : 1), cut) }
-    const [lying, standing] = [this.only !== 'standing', this.only !== 'lying']
+    const lying = this.only !== 'standing'
+    const standing = this.only !== 'lying'
     for (const { arms, main, sides } of this.choice(k).groups) {
       let some = false
       for (let n = 0; n < arms.length && !some; n++) some = arms[n].mode === 'ground' ? lying : standing
@@ -1120,7 +1155,8 @@ export class Joints {
     if (a.mode === 'ground' && b.mode === 'ground' && a.style.light === b.style.light) {
       const [wa, wb] = [a, b].map(arm => this.looks.map(look => this.half(look, arm.f, arm.e)))
       if (goesRound(-a.dx, -a.dy, b.dx, b.dy, wa.map((w, n) => [w, wb[n]]))) {
-        const [x, y] = [(a.x + b.x) / 2, (a.y + b.y) / 2]
+        const x = (a.x + b.x) / 2
+        const y = (a.y + b.y) / 2
         const cuts = [[a, b, wa, wb], [b, a, wb, wa]].map(([arm, by, own, other]) => this.rounded(x, y, -by.dx, -by.dy, arm.dx, arm.dy, own.map((w, n) => [w, other[n]]), long => {
           const clear = Math.min(long, this.room(arm))
           return clear > arm.long ? Math.min(clear, bendIn(this.walk(arm, clear, this.along), 0, 0, clear)) : clear
@@ -1130,10 +1166,12 @@ export class Joints {
     }
     const flares = a.style.light === b.style.light && Math.abs(a.w - b.w) <= DROP_M
     const looks = this.eachLook([a, b], look => {
-      const [x, y] = [(a.x + b.x) / 2, (a.y + b.y) / 2]
+      const x = (a.x + b.x) / 2
+      const y = (a.y + b.y) / 2
       const from = [-a.dx, -a.dy]
       const to = [b.dx, b.dy]
-      const [wa, wb] = [this.half(look, a.f, a.e), this.half(look, b.f, b.e)]
+      const wa = this.half(look, a.f, a.e)
+      const wb = this.half(look, b.f, b.e)
       miter(...from, ...to) // to the left of the way from a to b
       // half the way between the two, of which one may begin within an edge
       const apart = Math.hypot(a.x - b.x, a.y - b.y) / 2
@@ -1196,7 +1234,8 @@ export class Joints {
     const { edges } = arm.facts
     let out = NO_FLARES
     for (let n = 1; n + 1 < way.length; n++) {
-      const [before, after] = [way.e[n - 1], way.e[n]]
+      const before = way.e[n - 1]
+      const after = way.e[n]
       if (before === after || edges[before] === edges[after] || edges[before].bridge !== edges[after].bridge) continue
       const more = this.half(look, arm.f, before) - this.half(look, arm.f, after)
       if (Math.abs(more) <= LEAST_M || Math.abs(more) > DROP_M || way.v[n] < 0 || this.turns(arm.v0 + way.v[n])) continue
@@ -1282,7 +1321,8 @@ export class Joints {
       let s0 = s[n]
       let z0 = at(n)
       if (!n && cut) {
-        const [l, r] = [cut.nl ?? cut.l, cut.nr ?? cut.r]
+        const l = cut.nl ?? cut.l
+        const r = cut.nr ?? cut.r
         c[0] = l[0]
         c[1] = l[1]
         c[6] = r[0]
@@ -1290,7 +1330,10 @@ export class Joints {
       }
       if (flare && n === flare[0]) {
         const [, t] = flare
-        const [mx, my, dx, dy] = [between(x[n], x[n + 1], t), between(y[n], y[n + 1], t), way.dx(n), way.dy(n)]
+        const mx = between(x[n], x[n + 1], t)
+        const my = between(y[n], y[n + 1], t)
+        const dx = way.dx(n)
+        const dy = way.dy(n)
         const [lx, ly, rx, ry] = high && !this.wary
           ? [mx - w * dy, my + w * dx, mx + w * dy, my - w * dx]
           : [between(c[0], c[2], t), between(c[1], c[3], t), between(c[6], c[4], t), between(c[7], c[5], t)]
@@ -1317,7 +1360,8 @@ export class Joints {
         continue
       }
       // beside a wider stretch it is drawn as wide as that, and comes down to its own width
-      const [dx, dy] = [way.dx(n), way.dy(n)]
+      const dx = way.dx(n)
+      const dy = way.dy(n)
       const across = at => {
         let left = 0
         let right = 0
@@ -1327,14 +1371,16 @@ export class Joints {
           left = Math.max(left, by.left * t)
           right = Math.max(right, by.right * t)
         }
-        const [first, last] = [at <= s0 + 1e-6, at >= s[n + 1] - 1e-6]
+        const first = at <= s0 + 1e-6
+        const last = at >= s[n + 1] - 1e-6
         const t = (at - s0) / (s[n + 1] - s0)
         const [lx, ly, rx, ry] = first ? [c[0], c[1], c[6], c[7]] : last ? [c[2], c[3], c[4], c[5]] : [between(c[0], c[2], t), between(c[1], c[3], t), between(c[6], c[4], t), between(c[7], c[5], t)]
         return [lx - left * dy, ly + left * dx, rx + right * dy, ry - right * dx, between(z0, z1, t)]
       }
       const stations = [s0, ...breaks.flatMap(({ from, to }) => [from, to]).filter(at => at > s0 + LEAST_M && at < s[n + 1] - LEAST_M).sort((a, b) => a - b), s[n + 1]]
       for (let k = 0; k + 1 < stations.length; k++) {
-        const [a, b] = [across(stations[k]), across(stations[k + 1])]
+        const a = across(stations[k])
+        const b = across(stations[k + 1])
         const part = this.freeQuad()
         part.corners.set([a[0], a[1], b[0], b[1], b[2], b[3], a[2], a[3]])
         out.push(part.set(arm, stations[k], stations[k + 1], a[4], b[4]))
@@ -1368,7 +1414,8 @@ export class Joints {
       // nor past a bend, which its sides would leave out
       for (let n = 0; n < 3; n++) {
         const all = found.flatMap(ends => ends.map(end => end.s))
-        const [near, far] = [Math.min(...all), Math.max(...all)]
+        const near = Math.min(...all)
+        const far = Math.max(...all)
         const bend = bendIn(found[0][0].way, near, far, Math.min(Math.max(0, far) + GUARD_M, room))
         if (bend === Infinity) break
         for (const ends of found) for (const end of ends) end.s = Math.min(end.s, Math.max(0, bend - 2 * GUARD_M))
@@ -1392,7 +1439,8 @@ export class Joints {
     const from = Math.max(0, Math.min(ground ? (l.s + r.s) / 2 : Math.min(l.s, r.s), clear - 0.02))
     const ends = new Map(found.map(([l, r]) => [l, { l: l.way.edge(l.w, l.s), r: r.way.edge(-r.w, r.s), sl: l.s, sr: r.s, leaves: [l.leaves, r.leaves] }]))
     const cut = { looks: found.map(([l]) => ends.get(l)), from, clear, keep: !ground, guard: slanted && clear > from + 0.05 && (ground || !this.tooNear(arm, l.way, clear)), slant: slanted, heights: null, rest: null, cover: null }
-    const [p, q] = [l.rest ?? r.rest, r.rest ?? l.rest]
+    const p = l.rest ?? r.rest
+    const q = r.rest ?? l.rest
     if (p) {
       cut.rest = middle(p, q)
       cut.rests = [p, q]
@@ -1545,7 +1593,8 @@ export class Joints {
       end.leaves = end.s
       if (ground && end.quad) {
         const { corners: c, s0, s1 } = end.quad
-        const [dx, dy] = [(c[2] - c[0]) / (s1 - s0), (c[3] - c[1]) / (s1 - s0)]
+        const dx = (c[2] - c[0]) / (s1 - s0)
+        const dy = (c[3] - c[1]) / (s1 - s0)
         end.s -= (UNDER_M + bent) / Math.max(0.35, Math.abs(arm.dx * dy - arm.dy * dx))
       }
       end.s = Math.min(room, end.s)
@@ -1568,7 +1617,9 @@ export class Joints {
     for (let s = 0; s < most; s += 1) {
       const [x, y] = way.edge(0, s)
       const own = this.top(arm, way, ...way.find(s)) - sunk
-      let [off, z, by] = [Infinity, 0, null]
+      let off = Infinity
+      let z = 0
+      let by = null
       for (const quad of quads) {
         let under = quad.heightAt(x, y, w)
         if (under !== null && quad.arm.mode === 'ground' && this.levelAt) under = this.levelAt(x, y)
@@ -1681,7 +1732,8 @@ export class Joints {
     if (!l.quad || !r.quad) return l.quad ? along(l, l.u, Infinity) : r.quad ? along(r, r.u, Infinity).reverse() : []
     if (l.quad.arm === r.quad.arm && l.side === r.side) return l.u < r.u ? along(l, l.u, r.u) : along(l, r.u, l.u).reverse()
     // where one is wider than the other there are two corners at the point, at either end of its face
-    const [a, b] = [start(l), start(r)]
+    const a = start(l)
+    const b = start(r)
     return [...along(l, 0, l.u).reverse(), a, ...(Math.hypot(a[0] - b[0], a[1] - b[1]) > LEAST_M ? [b] : []), ...along(r, 0, r.u)]
   }
 
@@ -1823,7 +1875,8 @@ export class GroundCuts {
   // as those of a cut end, and how far along it these reach; null of one that goes on itself.
   leansOn (k, n) {
     const { chosen } = this.table
-    const [one, two] = [chosen[2 * k], chosen[2 * k + 1]]
+    const one = chosen[2 * k]
+    const two = chosen[2 * k + 1]
     if (one < 0 || n === one || n === two) return null
     const [a, b, arm] = this.ways
     if (!this.read(arm, n) || !this.read(a, one) || (two >= 0 && !this.read(b, two))) return null
@@ -2072,9 +2125,11 @@ export class GroundCuts {
   // other.
   bend (own, w, l, r) {
     own.reach(w, l.s)
-    const [ax, ay] = [own.ex, own.ey]
+    const ax = own.ex
+    const ay = own.ey
     own.reach(-w, r.s)
-    const [bx, by] = [own.ex, own.ey]
+    const bx = own.ex
+    const by = own.ey
     const long = Math.hypot(bx - ax, by - ay) || 1
     let bent = 0
     const see = (x, y) => { bent = Math.max(bent, ((by - ay) * (x - ax) - (bx - ax) * (y - ay)) / long) }
@@ -2159,8 +2214,14 @@ export class GroundCuts {
       if (i === flare) {
         const t = line.share
         const rest = quad.corners
-        const [lx, ly, rx, ry] = [between(rest[0], rest[2], t), between(rest[1], rest[3], t), between(rest[6], rest[4], t), between(rest[7], rest[5], t)]
-        const [ax, ay, bx, by] = [rest[2], rest[3], rest[4], rest[5]]
+        const lx = between(rest[0], rest[2], t)
+        const ly = between(rest[1], rest[3], t)
+        const rx = between(rest[6], rest[4], t)
+        const ry = between(rest[7], rest[5], t)
+        const ax = rest[2]
+        const ay = rest[3]
+        const bx = rest[4]
+        const by = rest[5]
         c[0] = list[corner]
         c[1] = list[corner + 1]
         c[2] = lx
@@ -2271,20 +2332,24 @@ export class GroundCuts {
       }
     }
     // a look that has both as the first has them shares its corners
-    const [second, third] = [!plain && other(a.w1, a.w0, b.w1, b.w0), !plain && other(a.w2, a.w0, b.w2, b.w0)]
+    const second = !plain && other(a.w1, a.w0, b.w1, b.w0)
+    const third = !plain && other(a.w2, a.w0, b.w2, b.w0)
     const [first, one, two] = this.turns
     this.turn(first, a, b, a.w0, b.w0)
     if (second) this.turn(one, a, b, a.w1, b.w1)
     if (third) this.turn(two, a, b, a.w2, b.w2)
     const flares = a.light === b.light && Math.abs(a.w0 - b.w0) <= DROP_M
-    let [most, sharp] = [first.apart, first.sharp]
+    let most = first.apart
+    let sharp = first.sharp
     if (second) [most, sharp] = [Math.max(most, one.apart), sharp || one.sharp]
     if (third) [most, sharp] = [Math.max(most, two.apart), sharp || two.sharp]
     // the most of two ends alike are cut across, as if they were one line
     const alike = plain && first.scale <= SLANT && Math.abs(a.w0 - b.w0) <= LEAST_M
     for (let k = 0; k < 2; k++) {
       const way = k ? b : a
-      let [flared, slant, clear] = [false, false, 0]
+      let flared = false
+      let slant = false
+      let clear = 0
       if (!alike) {
         let more = first.w[1 - k] - first.w[k]
         if (second) more = Math.max(more, one.w[1 - k] - one.w[k])
@@ -2340,7 +2405,8 @@ export class GroundCuts {
 
   // How two such ends, p and q, wa and wb wide from their middles in a look, are cut in it.
   turn (out, p, q, wa, wb) {
-    const [x, y] = [(p.x + q.x) / 2, (p.y + q.y) / 2]
+    const x = (p.x + q.x) / 2
+    const y = (p.y + q.y) / 2
     miter(-p.dx, -p.dy, q.dx, q.dy) // to the left of the way from the one to the other
     // half the way between the two, of which one may begin within an edge
     out.apart = Math.hypot(p.x - q.x, p.y - q.y) / 2
@@ -2500,7 +2566,8 @@ function covered (arm, main) {
 // turn neither throws a corner of the wider one far out nor takes one away. `back`: how far along its way the corners of either lie from the
 // point, its own and those of the wider one; `sharp`: the way turns too much for the narrower one to widen.
 function unequal (x, y, from, to, wa, wb) {
-  const [wide, narrow] = [Math.max(wa, wb), Math.min(wa, wb)]
+  const wide = Math.max(wa, wb)
+  const narrow = Math.min(wa, wb)
   const turn = Math.atan2(from[0] * to[1] - from[1] * to[0], from[0] * to[0] + from[1] * to[1])
   const most = Math.sqrt(MITER_LIMIT ** 2 - 1)
   const reach = narrow * Math.max(-most, Math.min(most, Math.tan(turn / 2)))
@@ -2509,7 +2576,8 @@ function unequal (x, y, from, to, wa, wb) {
   const need = Math.max(0, Math.abs(turn) - Math.acos(narrow / wide))
   const lean = Math.sign(reach) * Math.min(Math.atan(Math.abs(reach) / wide), need) * (wa > wb ? 1 : -1)
   const [dx, dy] = wa > wb ? from : to
-  const [nx, ny] = [dx * Math.cos(lean) - dy * Math.sin(lean), dx * Math.sin(lean) + dy * Math.cos(lean)]
+  const nx = dx * Math.cos(lean) - dy * Math.sin(lean)
+  const ny = dx * Math.sin(lean) + dy * Math.cos(lean)
   const at = w => [[x - w * ny, y + w * nx], [x + w * ny, y - w * nx]]
   const rest = Math.abs(turn) - Math.abs(lean) // between the line and the narrower way's cross-section
   const outer = at(wide / Math.cos(lean))
@@ -2518,7 +2586,8 @@ function unequal (x, y, from, to, wa, wb) {
   const inner = Math.cos(rest) < 1 / SLANTS ? [[x - narrow * oy, y + narrow * ox], [x + narrow * oy, y - narrow * ox]] : at(narrow / Math.cos(rest))
   const own = Math.cos(rest) < 1 / SLANTS ? 0 : narrow * Math.tan(rest)
   const behind = wide * Math.tan(Math.abs(lean))
-  const [big, small] = [[behind, behind], [own, wide / Math.cos(lean) * Math.sin(Math.min(rest, Math.PI / 2))]]
+  const big = [behind, behind]
+  const small = [own, wide / Math.cos(lean) * Math.sin(Math.min(rest, Math.PI / 2))]
   return { w: [wa, wb], scale: 1, sharp: rest > Math.PI / 4, a: wa > wb ? outer : inner, b: wa > wb ? inner : outer, wide: outer, back: wa > wb ? [big, small] : [small, big] }
 }
 
@@ -2896,13 +2965,15 @@ function hangingLines (joints, table, baseOf, baseWith, levelAt) {
   const out = { vertices: [], lines: [], values: [], apart: new Set() }
   // how far the lines off the ground at a point stand from each other
   const spread = (k, base) => {
-    let [low, high] = [Infinity, -Infinity]
+    let low = Infinity
+    let high = -Infinity
     for (let m = starts[k]; m < starts[k + 1]; m++) {
       const f = features[m]
       const { heights, edges, v0 } = joints.facts(f)
       const v = vertices[m] - v0
       const t = along[m]
-      const [here, before] = [edges[Math.min(v, edges.length - 1)], edges[Math.max(0, v - 1)]]
+      const here = edges[Math.min(v, edges.length - 1)]
+      const before = edges[Math.max(0, v - 1)]
       if ((here.tunnel || here.enclosed) && (before.tunnel || before.enclosed)) continue
       const own = t ? between(heights[v], heights[v + 1], t) : heights[v]
       if (Math.abs(own) < APART_LEAST_M) continue
@@ -2961,7 +3032,8 @@ export function withoutBreaks (layer, unit, table, looks, { baseOf = null, baseW
     // the most have one width
     if ((!lengthOf(layer.columns.spans, f) && !layer.joined?.has(f)) || !joints.turns(table.vertices[m])) return
     const v = table.vertices[m] - joints.facts(f).v0
-    const [before, after] = [joints.halves(f, v - 1), joints.halves(f, v)]
+    const before = joints.halves(f, v - 1)
+    const after = joints.halves(f, v)
     if (before.every((w, n) => Math.abs(w - after[n]) <= LEAST_M)) return
     for (let i = table.starts[k]; i < table.starts[k + 1]; i++) if (roles[i] & 3) square[2 * i] = square[2 * i + 1] = 1
   }
@@ -3044,7 +3116,8 @@ export const STATED = [{ half: (...edge) => halfWidth(...edge) }]
  */
 export function stationsOf (along, start, end) {
   const long = along[along.length - 1]
-  const [first, last] = [start?.from ?? 0, long - (end?.from ?? 0)]
+  const first = start?.from ?? 0
+  const last = long - (end?.from ?? 0)
   const least = start?.keep ? first : start?.clear ?? 0
   const most = end?.keep ? last : long - (end?.clear ?? 0)
   const guards = cut => cut?.stops ?? (cut?.guard ? [cut.clear] : [])

@@ -606,6 +606,11 @@ One opened map keeps the page's process and the browser's graphics process small
   and the water are laid in (`settled` of `shape.js`), the grids of the surfaces on decks (`letGo` of `deck-plate.js`), the
   fields of the moving water, the roads put together for one step alone. Nobody may read it after that: an array given back
   is empty and says so to nobody.
+- **Small lists.** Two numbers taken out of a list made for them (`const [a, b] = [x, y]`) are a list for the collector each
+  time, until the engine has seen the line often enough. In what is asked of every edge of a city they are written one by one: half
+  of what the widths, the fitting of the roads, the openings and the trees left behind was that, and a heap that has grown once stays so.
+- **Drawn light two threads at most are at the roads**, also where there are three, and the trees come after them: what each holds
+  meanwhile makes the peak of the opening. A thread that has done a step with much waste gives way to a new one (`last`).
 - **What ended threads leave** the browser gives back by itself, some seconds later.
 - **What the page and the threads hand one another** drawn light: the results come as copies made in one go
   (`copied` of `prepare.js`), so that neither the page nor the browser holds a large layer besides. The thread that has

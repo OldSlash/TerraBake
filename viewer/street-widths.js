@@ -174,7 +174,8 @@ export function besideLines (layer, unit) {
  * assumed, and not stated. */
 export function sidesOf (own, stated, kerbs, limits, twins, at, out) {
   const { base, usual, whole, oneway, small, express, street } = own
-  const [a, b] = [kerbs[at], kerbs[at + 1]]
+  const a = kerbs[at]
+  const b = kerbs[at + 1]
   const told = a > 0 && b > 0 ? a + b : a > 0 || b > 0 ? 2 * Math.max(a, b) : 0
   const wide = stated > 0 && stated / 2 > base * STREET.doubt[express ? 1 : 0]
   const put = (left, right, assumed = true) => {
@@ -247,8 +248,10 @@ class Beside {
       for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
         for (let v = vertexOffsets[p]; v < vertexOffsets[p + 1] - 1; v++) {
           if (states && (states[v - v0].tunnel || states[v - v0].enclosed)) continue
-          const [ax, ay] = [x[v] * unit, y[v] * unit]
-          const [dx, dy] = [x[v + 1] * unit - ax, y[v + 1] * unit - ay]
+          const ax = x[v] * unit
+          const ay = y[v] * unit
+          const dx = x[v + 1] * unit - ax
+          const dy = y[v + 1] * unit - ay
           const length = Math.hypot(dx, dy)
           if (length < 0.2) continue
           const at = lines.more(FIELDS)
@@ -269,9 +272,12 @@ class Beside {
     const all = this.lines = lines.take()
     this.grid = new Squares(all.length / FIELDS, take => {
       for (let k = 0; k < all.length; k += FIELDS) {
-        const [ax, ay] = [all[k + AX], all[k + AY]]
-        const [bx, by] = [ax + all[k + DX] * all[k + LENGTH], ay + all[k + DY] * all[k + LENGTH]]
-        const [gx1, gy1] = [Math.floor(Math.max(ax, bx) / CELL), Math.floor(Math.max(ay, by) / CELL)]
+        const ax = all[k + AX]
+        const ay = all[k + AY]
+        const bx = ax + all[k + DX] * all[k + LENGTH]
+        const by = ay + all[k + DY] * all[k + LENGTH]
+        const gx1 = Math.floor(Math.max(ax, bx) / CELL)
+        const gy1 = Math.floor(Math.max(ay, by) / CELL)
         for (let gx = Math.floor(Math.min(ax, bx) / CELL); gx <= gx1; gx++) for (let gy = Math.floor(Math.min(ay, by) / CELL); gy <= gy1; gy++) take(gx, gy, k)
       }
     })
@@ -347,8 +353,10 @@ class Beside {
       walks[2 * s] = walks[2 * s + 1] = roads[2 * s] = roads[2 * s + 1] = tracks[2 * s] = tracks[2 * s + 1] = Infinity
     }
     this.long += length
-    const [bx, by] = [ax + dx * length, ay + dy * length]
-    const [gx1, gy1] = [Math.floor((Math.max(ax, bx) + reach) / CELL), Math.floor((Math.max(ay, by) + reach) / CELL)]
+    const bx = ax + dx * length
+    const by = ay + dy * length
+    const gx1 = Math.floor((Math.max(ax, bx) + reach) / CELL)
+    const gy1 = Math.floor((Math.max(ay, by) + reach) / CELL)
     for (let gx = Math.floor((Math.min(ax, bx) - reach) / CELL); gx <= gx1; gx++) {
       for (let gy = Math.floor((Math.min(ay, by) - reach) / CELL); gy <= gy1; gy++) {
         const square = grid.at(gx, gy)
@@ -356,7 +364,9 @@ class Beside {
           const k = grid.values[i]
           const cosine = lines[k + DX] * dx + lines[k + DY] * dy
           if ((cosine < ALONG && cosine > -ALONG) || lines[k + F] === f) continue
-          const [px, py, own] = [lines[k + AX] - ax, lines[k + AY] - ay, lines[k + LENGTH]]
+          const px = lines[k + AX] - ax
+          const py = lines[k + AY] - ay
+          const own = lines[k + LENGTH]
           // from where to where along this edge the other lies
           const start = px * dx + py * dy
           const end = start + cosine * own
@@ -461,18 +471,21 @@ class Ends {
     // the ends by their places: at each the last one, and of each the one before it
     const places = new Ids()
     const last = new Grow(Int32Array)
-    const [before, features] = [new Grow(Int32Array), new Grow(Int32Array)]
+    const before = new Grow(Int32Array)
+    const features = new Grow(Int32Array)
     const ways = new Grow(Float64Array)
     // the pairs that go straight on into one another: twice the feature of each, and 1 where they run against one another
     const pairs = this.pairs = new Grow(Int32Array)
     for (let f = 0; f < featureCount; f++) {
       if (!looked[f]) continue
       for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
-        const [from, to] = [vertexOffsets[p], vertexOffsets[p + 1] - 1]
+        const from = vertexOffsets[p]
+        const to = vertexOffsets[p + 1] - 1
         if (to <= from) continue
         for (let end = 0; end < 2; end++) {
           const v = end ? to : from
-          const [dx, dy] = [x[end ? v - 1 : v + 1] - x[v], y[end ? v - 1 : v + 1] - y[v]]
+          const dx = x[end ? v - 1 : v + 1] - x[v]
+          const dy = y[end ? v - 1 : v + 1] - y[v]
           const length = Math.hypot(dx, dy) || 1
           const place = places.of(x[v] * 4194304 + y[v])
           if (place === last.length) last.push(NONE)
@@ -493,7 +506,8 @@ class Ends {
     const first = this.first = new Int32Array(featureCount)
     for (let f = 0; f < featureCount; f++) first[f] = 2 * f
     const rootOf = f => {
-      let [on, turned] = [f, 0]
+      let on = f
+      let turned = 0
       while (first[on] >> 1 !== on) [on, turned] = [first[on] >> 1, turned ^ (first[on] & 1)]
       return 2 * on + turned
     }
@@ -501,9 +515,11 @@ class Ends {
       const k = last.list[place]
       const j = before.list[k]
       if (j < 0 || before.list[j] >= 0) continue
-      const [f, g] = [features.list[k], features.list[j]]
+      const f = features.list[k]
+      const g = features.list[j]
       if (codes[f >> 1] !== codes[g >> 1]) continue
-      const [a, b] = [rootOf(f >> 1), rootOf(g >> 1)]
+      const a = rootOf(f >> 1)
+      const b = rootOf(g >> 1)
       const turned = (f & 1) === (g & 1) ? 1 : 0
       if (a >> 1 !== b >> 1) first[Math.max(a, b) >> 1] = 2 * (Math.min(a, b) >> 1) + ((a ^ b ^ turned) & 1)
     }
@@ -522,7 +538,8 @@ class Ends {
     const { pairs } = this
     const leave = (f, other) => { if (longs[f] < STREET.brief && longs[other] >= STREET.brief) kerbs[2 * f] = kerbs[2 * f + 1] = NONE }
     for (let k = 0; k < pairs.length; k += 2) {
-      const [f, g] = [pairs.list[k] >> 1, pairs.list[k + 1] >> 1]
+      const f = pairs.list[k] >> 1
+      const g = pairs.list[k + 1] >> 1
       leave(f, g)
       leave(g, f)
     }
@@ -531,7 +548,8 @@ class Ends {
   /** Where walks say nothing of a side, those beside the same street before and behind it do: from one stretch to the next, `hops` times at most. */
   tellOn (kerbs, limits) {
     const { pairs } = this
-    const [sums, counts] = [new Float64Array(kerbs.length), new Uint8Array(kerbs.length)]
+    const sums = new Float64Array(kerbs.length)
+    const counts = new Uint8Array(kerbs.length)
     const told = []
     const tell = (from, to) => {
       if (kerbs[from] < 0 || kerbs[to] >= 0) return
@@ -542,9 +560,11 @@ class Ends {
     for (let hop = 0; hop < STREET.hops; hop++) {
       told.length = 0
       for (let k = 0; k < pairs.length; k += 2) {
-        const [f, g] = [pairs.list[k], pairs.list[k + 1]]
+        const f = pairs.list[k]
+        const g = pairs.list[k + 1]
         for (let side = 0; side < 2; side++) {
-          const [i, j] = [f + side, (g & 1) ? g - side : g + side]
+          const i = f + side
+          const j = (g & 1) ? g - side : g + side
           tell(i, j)
           tell(j, i)
         }
@@ -565,7 +585,8 @@ function evenSides ({ first, some }, sides, which, longs = null) {
   const own = f => 2 * f + (first[f] & 1)
   for (const f of some) {
     if (!which[f] || (longs && !longs[f])) continue
-    const [l, r] = [sides[own(f)], sides[own(f) ^ 1]]
+    const l = sides[own(f)]
+    const r = sides[own(f) ^ 1]
     const at = first[f] >> 1
     const all = known.get(at)
     if (!all) known.set(at, longs ? [l * longs[f], r * longs[f], longs[f]] : [l, r, 1])
@@ -600,8 +621,10 @@ function edgesOf ({ featureCount, x, y, partOffsets, vertexOffsets, columns, ...
       for (let v = vertexOffsets[p]; v < vertexOffsets[p + 1] - 1; v++) {
         const e = v - v0
         if ((zs && (zs[e] || zs[e + 1])) || (states && !isOpen(states, e))) continue
-        const [ax, ay] = [x[v] * unit, y[v] * unit]
-        const [dx, dy] = [x[v + 1] * unit - ax, y[v + 1] * unit - ay]
+        const ax = x[v] * unit
+        const ay = y[v] * unit
+        const dx = x[v + 1] * unit - ax
+        const dy = y[v + 1] * unit - ay
         const length = Math.hypot(dx, dy)
         if (length < 0.2) continue
         edges.push3(ax, ay, dx / length)
@@ -623,20 +646,28 @@ export function besideHouses ({ sides, assumed, least, first, some, lines, owner
   // the squares each edge may reach, row by row
   const grid = new Squares(2 * owner.length, take => {
     for (let k = 0; k < owner.length; k++) {
-      const [ax, ay, dx, dy, length] = [lines[5 * k], lines[5 * k + 1], lines[5 * k + 2], lines[5 * k + 3], lines[5 * k + 4]]
+      const ax = lines[5 * k]
+      const ay = lines[5 * k + 1]
+      const dx = lines[5 * k + 2]
+      const dy = lines[5 * k + 3]
+      const length = lines[5 * k + 4]
       const reach = Math.max(out[2 * owner[k]], out[2 * owner[k] + 1]) + STREET.house
-      const [bx, by] = [ax + dx * length, ay + dy * length]
+      const bx = ax + dx * length
+      const by = ay + dy * length
       const rows = Math.floor((Math.max(ay, by) + reach) / LOT)
       for (let gy = Math.floor((Math.min(ay, by) - reach) / LOT); gy <= rows; gy++) {
         // from where to where along it the row lies
-        let [from, to] = [0, length]
+        let from = 0
+        let to = length
         if (dy) {
-          const [s, t] = [(gy * LOT - reach - ay) / dy, ((gy + 1) * LOT + reach - ay) / dy]
+          const s = (gy * LOT - reach - ay) / dy
+          const t = ((gy + 1) * LOT + reach - ay) / dy
           from = Math.max(from, Math.min(s, t))
           to = Math.min(to, Math.max(s, t))
           if (from > to) continue
         }
-        const [p, q] = [ax + dx * from, ax + dx * to]
+        const p = ax + dx * from
+        const q = ax + dx * to
         const end = Math.floor((Math.max(p, q) + reach) / LOT)
         for (let gx = Math.floor((Math.min(p, q) - reach) / LOT); gx <= end; gx++) take(gx, gy, k)
       }
@@ -684,8 +715,12 @@ function houseRooms (houses, unit, [ox, oy], lines, owner, grid, asked, beside, 
   for (let h = 0; h < houses.featureCount; h++) {
     // a roof stands over the street, and so does what begins higher up
     if (kind[h] === ROOF || (lower && lower[h] > 0)) continue
-    const [from, to] = [vertexOffsets[partOffsets[h]], vertexOffsets[partOffsets[h] + 1]]
-    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
+    const from = vertexOffsets[partOffsets[h]]
+    const to = vertexOffsets[partOffsets[h] + 1]
+    let x0 = Infinity
+    let y0 = Infinity
+    let x1 = -Infinity
+    let y1 = -Infinity
     for (let v = from; v < to; v++) {
       if (x[v] < x0) x0 = x[v]
       if (x[v] > x1) x1 = x[v]
@@ -696,8 +731,12 @@ function houseRooms (houses, unit, [ox, oy], lines, owner, grid, asked, beside, 
     x1 = (x1 - ox) * unit
     y0 = (y0 - oy) * unit
     y1 = (y1 - oy) * unit
-    const [gx1, gy1] = [Math.floor(x1 / LOT), Math.floor(y1 / LOT)]
-    const [cx, cy, wide, high] = [(x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2]
+    const gx1 = Math.floor(x1 / LOT)
+    const gy1 = Math.floor(y1 / LOT)
+    const cx = (x0 + x1) / 2
+    const cy = (y0 + y1) / 2
+    const wide = (x1 - x0) / 2
+    const high = (y1 - y0) / 2
     for (let gx = Math.floor(x0 / LOT); gx <= gx1; gx++) {
       for (let gy = Math.floor(y0 / LOT); gy <= gy1; gy++) {
         const square = grid.at(gx, gy)
@@ -737,16 +776,20 @@ function houseRooms (houses, unit, [ox, oy], lines, owner, grid, asked, beside, 
 // How far to the left of a line, at least and at most, the walls of a house reach along one edge of it, into `REACH`.
 const REACH = [0.5, 0.5]
 function reachOf (x, y, from, to, ox, oy, unit, ax, ay, dx, dy, length) {
-  let [low, high] = [Infinity, -Infinity]
-  let [ux, uy] = [(x[to - 1] - ox) * unit - ax, (y[to - 1] - oy) * unit - ay]
-  let [s, p] = [ux * dx + uy * dy, uy * dx - ux * dy]
+  let low = Infinity
+  let high = -Infinity
+  let ux = (x[to - 1] - ox) * unit - ax
+  let uy = (y[to - 1] - oy) * unit - ay
+  let s = ux * dx + uy * dy
+  let p = uy * dx - ux * dy
   for (let v = from; v < to; v++) {
     ux = (x[v] - ox) * unit - ax
     uy = (y[v] - oy) * unit - ay
     const t = ux * dx + uy * dy
     const q = uy * dx - ux * dy
     if (!((s < 0 && t < 0) || (s > length && t > length))) {
-      let [a, b] = [p, q]
+      let a = p
+      let b = q
       if (s !== t) {
         const lean = (q - p) / (t - s)
         a = p + lean * (Math.max(0, Math.min(length, s)) - s)
@@ -766,7 +809,8 @@ function reachOf (x, y, from, to, ox, oy, unit, ax, ay, dx, dy, length) {
 export function fitBetween (left, right, least, at, out) {
   // no narrower than the least, or than it was: over to where there is more room, and then into the houses on both sides
   const wish = Math.min(least, out[at] + out[at + 1])
-  let [l, r] = [Math.min(left, out[at]), Math.min(right, out[at + 1])]
+  let l = Math.min(left, out[at])
+  let r = Math.min(right, out[at + 1])
   if (l + r < wish) l = Math.min(left, wish - r)
   if (l + r < wish) r = Math.min(right, wish - l)
   const more = Math.max(0, wish - l - r) / 2

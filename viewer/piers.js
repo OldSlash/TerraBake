@@ -65,7 +65,9 @@ class Squares {
         y1 = Math.max(y1, all[i + 1])
       }
     }
-    const [gx0, gy0] = [Math.floor(x0 / CELL) - 2, Math.floor(y0 / CELL) - 2] // (no deck is wider than that)
+    // (no deck is wider than that)
+    const gx0 = Math.floor(x0 / CELL) - 2
+    const gy0 = Math.floor(y0 / CELL) - 2
     const wide = Math.floor(x1 / CELL) + 3 - gx0
     const high = Math.floor(y1 / CELL) + 3 - gy0
     if (wide * high > TABLE) {
@@ -110,7 +112,8 @@ class Queue {
 
   pop () {
     const { list, order } = this
-    const [first, last] = [list[0], list.pop()]
+    const first = list[0]
+    const last = list.pop()
     if (!list.length) return first
     let k = 0
     for (;;) {
@@ -203,8 +206,10 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
       const lie = pieces()
       const flat = lie instanceof Float64Array ? lie : Float64Array.from(lie.flat())
       const count = grid.size
-      const [found, starts] = [new Grow(Uint32Array), new Uint32Array(count + 1)]
-      const [size, more] = [CELL / unit, ACROSS_ALL / unit]
+      const found = new Grow(Uint32Array)
+      const starts = new Uint32Array(count + 1)
+      const size = CELL / unit
+      const more = ACROSS_ALL / unit
       for (let k = 0; k < flat.length; k += 5) {
         const wide = flat[k + 4] + more
         const gx1 = Math.floor((Math.max(flat[k], flat[k + 2]) + wide) / size)
@@ -220,7 +225,8 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
         }
       }
       for (let id = 0; id < count; id++) starts[id + 1] += starts[id]
-      const [next, values] = [starts.slice(), new Uint32Array(found.length / 2)]
+      const next = starts.slice()
+      const values = new Uint32Array(found.length / 2)
       for (let i = 0; i < found.length; i += 2) values[next[found.list[i]]++] = found.list[i + 1]
       return { flat, starts, values }
     })()
@@ -258,7 +264,9 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
   const whole = (k, x, y, dx, dy, top, leads = true) => {
     let left = all[k + HALF]
     let right = -all[k + HALF]
-    let [thickRight, thickLeft] = [all[k + THICK], all[k + THICK]] // of the lines at the edges
+    // of the lines at the edges
+    let thickRight = all[k + THICK]
+    let thickLeft = all[k + THICK]
     const others = []
     for (const o of lines) {
       if (all[o + DECK] === all[k + DECK] || Math.min(all[o + TA], all[o + TB]) > top + LEVEL + 0.1 || Math.max(all[o + TA], all[o + TB]) < top - LEVEL - 0.1 || kinds[all[o + DECK]].ramp) continue
@@ -648,10 +656,12 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
   // behind its kerbs, what the beam on them carries, and whether there is `room` for it all.
   const streetAt = (x, y, dx, dy, half, tunnel) => {
     const place = c => [x - dy * c, y + dx * c]
-    const [beside, rails] = [[], []]
+    const beside = []
+    const rails = []
     const meets = o => {
       const { ramp, rail, covered, cls } = kinds[all[o + DECK]]
-      const [ex, ey] = [all[o + BX] - all[o], all[o + BY] - all[o + AY]]
+      const ex = all[o + BX] - all[o]
+      const ey = all[o + BY] - all[o + AY]
       const cos = ex * dx + ey * dy
       const t = ((x - all[o]) * dx + (y - all[o + AY]) * dy) / cos
       if (Math.abs(cos) < ROW.along * Math.hypot(ex, ey) || !(t >= 0 && t < 1)) return
@@ -675,7 +685,9 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
       })
       if (tunnels.at(Math.floor(x / CELL) * 1000003 + Math.floor(y / CELL))) for (let i = tunnels.from; i < tunnels.to; i++) meets(tunnels.values[i])
     }
-    let [right, left] = [-half, half] // of all the lanes down there
+    // of all the lanes down there
+    let right = -half
+    let left = half
     for (const { c, half } of beside.sort((a, b) => Math.abs(a.c) - Math.abs(b.c))) if (c - half < left + ROW.beside && c + half > right - ROW.beside) [right, left] = [Math.min(right, c - half), Math.max(left, c + half)]
     // (where no line runs above the trench, nor lines on both sides of its middle, the kerbs need no look)
     if (!rails.some(({ c }) => c > right && c < left) && !(rails.some(({ c }) => 2 * c < right + left) && rails.some(({ c }) => 2 * c > right + left))) return null
@@ -695,7 +707,8 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
         }
       }
       const onRoad = c => { for (const k of near) if (onOne(ribbons.flat, k, (x - dy * c) / unit, (y + dx * c) / unit, 0)) return true; return false }
-      let [s, wide] = [0, 0]
+      let s = 0
+      let wide = 0
       while (s <= ROW.beside && !onRoad(from + out * s)) s += 0.25
       while (wide <= ROW.wide && onRoad(from + out * (s + wide))) wide += 0.25
       if (wide < ROW.narrow || wide > ROW.wide) return null
@@ -705,15 +718,18 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
     if (Math.abs(kerbs[0] + kerbs[1] - right - left) > wide / 4) return null
     // a line above the trench, or lines on both sides of its middle
     const above = rails.filter(({ c }) => c > kerbs[0] && c < kerbs[1]).sort((a, b) => a.top - b.top)
-    const [first, last] = [Math.min(...above.map(r => r.c)), Math.max(...above.map(r => r.c))]
+    const first = Math.min(...above.map(r => r.c))
+    const last = Math.max(...above.map(r => r.c))
     if (!above.some(({ c }) => c > right && c < left) && !(2 * first < right + left && 2 * last > right + left)) return null
-    const [over, own] = [above[0], ROW.column / 2]
+    const over = above[0]
+    const own = ROW.column / 2
     const under = over.top - over.thick
     // the lines that lie higher stand on blocks upon the beam
     const carried = above.filter(r => r.top < over.top + ROW.blocks)
     const low = under - wide / ROW.beam
     const feet = [[kerbs[0] - CLEAR - own, -1], [kerbs[1] + CLEAR + own, 1]]
-    const [from, to] = [feet[0][0] - own - ROW.past, feet[1][0] + own + ROW.past]
+    const from = feet[0][0] - own - ROW.past
+    const to = feet[1][0] + own + ROW.past
     let room = true
     for (let c = from; room && c <= to; c++) room = between(...place(c), over.top - 0.3)[0] < low - HEAD.room
     for (const [c, out] of feet) {
@@ -752,7 +768,8 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
   const inRow = (x, y, top) => {
     const here = rowsNear.get(Math.floor(x / HANG) * 1000003 + Math.floor(y / HANG))
     if (!here) return false
-    let [back, on] = [Infinity, Infinity]
+    let back = Infinity
+    let on = Infinity
     for (const r of here) {
       const along = (x - r.x) * r.dx + (y - r.y) * r.dy
       if (Math.abs(along) > HANG || !r.tops.some(t => Math.abs(t - top) < 1.5) || Math.abs((y - r.y) * r.dx - (x - r.x) * r.dy) >= r.half) continue
@@ -767,11 +784,13 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
       let gone = 0
       for (let n = 0; n < (to - from) / FIELDS; n++) {
         const k = back ? to - (n + 1) * FIELDS : from + n * FIELDS
-        const [ex, ey] = [all[k + BX] - all[k], all[k + BY] - all[k + AY]]
+        const ex = all[k + BX] - all[k]
+        const ey = all[k + BY] - all[k + AY]
         const long = Math.hypot(ex, ey)
         for (; gone < long; gone += step) {
           const t = back ? 1 - gone / long : gone / long
-          const [x, y] = [all[k] + t * ex, all[k + AY] + t * ey]
+          const x = all[k] + t * ex
+          const y = all[k + AY] + t * ey
           if (seen(railsNear(x, y) && (covered || all[k + TA] + t * (all[k + TB] - all[k + TA]) < groundOf(x, y) - ROW.deep) ? streetAt(x, y, ex / long, ey / long, all[k + HALF], covered) : null) === false) return false
         }
         gone -= long
@@ -924,7 +943,8 @@ export function placeAll (decks, pieces, unit, groundAt, isWet, stand, { support
     const every = PIER_SPACING_M.road
     const count = Math.max(1, Math.round(long / every))
     const streets = []
-    let [k, gone] = [0, 0]
+    let k = 0
+    let gone = 0
     for (let i = 0; i < count; i++) {
       const at = (i + 0.5) * long / count
       while (k + 1 < lengths.length && at > gone + lengths[k]) gone += lengths[k++]

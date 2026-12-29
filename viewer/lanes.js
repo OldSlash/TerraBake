@@ -106,9 +106,11 @@ export class Lanes {
       const m = members[i]
       const v = table.vertices[m] - v0
       const at = along[v] + (table.along[m] ? table.along[m] * (along[v + 1] - along[v]) : 0)
-      const [ahead, back] = [endOf(points[i], m, 1), endOf(points[i], m, -1)]
+      const ahead = endOf(points[i], m, 1)
+      const back = endOf(points[i], m, -1)
       // the left of the way back is the right of the line
-      const [on, from] = [endOf.besideOf(m, 1), endOf.besideOf(m, -1)]
+      const on = endOf.besideOf(m, 1)
+      const from = endOf.besideOf(m, -1)
       if (ahead || back) out.push([at - back, at + ahead, (from >> 1) + 2 * (on & 1), (from & 1) + (on & 2), at])
     }
     return out.sort((a, b) => a[0] - b[0])
@@ -121,12 +123,14 @@ export class Lanes {
     const v0 = vertexOffsets[partOffsets[f]]
     const out = []
     const way = (v, w) => {
-      const [dx, dy] = [x[w] - x[v], y[w] - y[v]]
+      const dx = x[w] - x[v]
+      const dy = y[w] - y[v]
       const long = Math.hypot(dx, dy) || 1
       return [dx / long, dy / long]
     }
     for (let i = first[f]; i < first[f + 1]; i++) {
-      const [m, k] = [members[i], points[i]]
+      const m = members[i]
+      const k = points[i]
       const v = table.vertices[m]
       const at = along[v - v0] + (table.along[m] ? table.along[m] * (along[v - v0 + 1] - along[v - v0]) : 0)
       const last = v + 1 - v0 >= along.length

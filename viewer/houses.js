@@ -139,7 +139,11 @@ function climb (layer, f, unit, ground, rise, out) {
   const places = []
   along(layer, f, unit, (x, y) => places.push([x, y, ground.heightAt(x * unit, y * unit)]))
   const [mx, my, mh] = [0, 1, 2].map(k => places.reduce((sum, p) => sum + p[k], 0) / places.length)
-  let [xx, xy, yy, xh, yh] = [0, 0, 0, 0, 0]
+  let xx = 0
+  let xy = 0
+  let yy = 0
+  let xh = 0
+  let yh = 0
   for (const [x, y, h] of places) {
     xx += (x - mx) ** 2
     xy += (x - mx) * (y - my)
@@ -147,11 +151,14 @@ function climb (layer, f, unit, ground, rise, out) {
     xh += (x - mx) * (h - mh)
     yh += (y - my) * (h - mh)
   }
-  const [gx, gy] = [xh * yy - yh * xy, yh * xx - xh * xy]
+  const gx = xh * yy - yh * xy
+  const gy = yh * xx - xh * xy
   const length = Math.hypot(gx, gy)
   if (!(length > 0)) return false
-  const [ux, uy] = [gx / length, gy / length]
-  let [low, high] = [Infinity, -Infinity]
+  const ux = gx / length
+  const uy = gy / length
+  let low = Infinity
+  let high = -Infinity
   for (const [x, y] of places) {
     low = Math.min(low, x * ux + y * uy)
     high = Math.max(high, x * ux + y * uy)
@@ -179,7 +186,8 @@ function climb (layer, f, unit, ground, rise, out) {
 
 // Twice the area a ring encloses, negative where it runs clockwise, and the way around it.
 function sizeOf (points) {
-  let [area, around] = [0, 0]
+  let area = 0
+  let around = 0
   points.forEach(([x, y], k) => {
     const [a, b] = points[(k + 1) % points.length]
     area += x * b - a * y
@@ -216,7 +224,11 @@ export function sectionsOf ({ x, y, partOffsets, vertexOffsets }, f, [ux, uy], l
   })
   // the outline with a point more wherever a line cuts it. Of each: the one after it, its line or -1, how far along that it
   // lies, and between which lines the way to the next one runs
-  const [points, next, line, along, slab] = [[], [], [], [], []]
+  const points = []
+  const next = []
+  const line = []
+  const along = []
+  const slab = []
   for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
     const first = points.length
     const add = (px, py, cut, behind) => {
@@ -228,7 +240,8 @@ export function sectionsOf ({ x, y, partOffsets, vertexOffsets }, f, [ux, uy], l
     }
     for (let v = vertexOffsets[p], end = vertexOffsets[p + 1]; v < end; v++) {
       const w = v + 1 < end ? v + 1 : vertexOffsets[p]
-      const [from, to] = [far(v), far(w)]
+      const from = far(v)
+      const to = far(w)
       const up = to > from
       let k = lines.filter(at => at < from).length
       add(x[v], y[v], -1, k)
@@ -246,7 +259,8 @@ export function sectionsOf ({ x, y, partOffsets, vertexOffsets }, f, [ux, uy], l
   for (let k = 0; k < lines.length; k++) {
     const on = points.map((_, n) => n).filter(n => line[n] === k).sort((a, b) => along[a] - along[b])
     for (let n = 0; n < on.length; n += 2) {
-      const [a, b] = [on[n], on[n + 1]]
+      const a = on[n]
+      const b = on[n + 1]
       if (slab[a] === slab[b]) return null // the outline goes up at both
       mate[a] = b
       mate[b] = a
@@ -256,7 +270,8 @@ export function sectionsOf ({ x, y, partOffsets, vertexOffsets }, f, [ux, uy], l
   // the rings around all pieces, back along a line where it `parts` two: points, and of each its number and whether the
   // edge from it is such a line
   const around = parts => {
-    const [rings, seen] = [[], []]
+    const rings = []
+    const seen = []
     for (let start = 0; start < points.length; start++) {
       if (seen[start]) continue
       const ring = { numbers: [], cut: [], first: start }
@@ -311,7 +326,8 @@ export function sectionsOf ({ x, y, partOffsets, vertexOffsets }, f, [ux, uy], l
     const own = thin.into
     const hangs = new Map() // on which others, over how much
     for (const [a, b] of cuts) {
-      const [p, q] = [of(a), of(b)]
+      const p = of(a)
+      const q = of(b)
       if (p !== q && (p === own || q === own)) hangs.set(p === own ? q : p, (hangs.get(p === own ? q : p) ?? 0) + Math.hypot(points[a][0] - points[b][0], points[a][1] - points[b][1]))
     }
     const [other, over] = [...hangs].sort((a, b) => b[1] - a[1])[0] ?? []

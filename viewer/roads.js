@@ -78,9 +78,14 @@ export class Edges {
     const { lx, ly, rx, ry } = this
     const long = Math.hypot(xs[to] - xs[i], ys[to] - ys[i]) || 1
     const by = to > i ? 1 : -1
-    let [ax, ay, bx, by1] = [lx[to], ly[to], rx[to], ry[to]]
-    const [nx, ny] = [-by * (ys[to] - ys[i]) / long, by * (xs[to] - xs[i]) / long]
-    const [mx, my] = [xs[to], ys[to]]
+    let ax = lx[to]
+    let ay = ly[to]
+    let bx = rx[to]
+    let by1 = ry[to]
+    const nx = -by * (ys[to] - ys[i]) / long
+    const ny = by * (xs[to] - xs[i]) / long
+    const mx = xs[to]
+    const my = ys[to]
     if ((ax - mx) * nx + (ay - my) * ny < half - 0.01) [ax, ay] = [mx + half * nx, my + half * ny]
     if ((mx - bx) * nx + (my - by1) * ny < half - 0.01) [bx, by1] = [mx - half * nx, my - half * ny]
     for (let k = i; k !== to; k += by) {
@@ -95,12 +100,15 @@ export class Edges {
   // Round a turn that the line has three times from the point `i` on: the inner corner stays, the outer one goes in a circle.
   round (px, py, half, i) {
     const { lx, ly, rx, ry } = this
-    const [x, y] = [px[i], py[i]]
+    const x = px[i]
+    const y = py[i]
     // the points beside the turn, which may be there twice themselves
-    let [a, b] = [i - 1, i + 3]
+    let a = i - 1
+    let b = i + 3
     while (a > 0 && px[a] === x && py[a] === y) a--
     while (b < this.n - 1 && px[b] === x && py[b] === y) b++
-    const [from, to] = [Math.hypot(x - px[a], y - py[a]) || 1, Math.hypot(px[b] - x, py[b] - y) || 1]
+    const from = Math.hypot(x - px[a], y - py[a]) || 1
+    const to = Math.hypot(px[b] - x, py[b] - y) || 1
     const { l, r, ol, or } = roundEnd(x, y, (x - px[a]) / from, (y - py[a]) / from, (px[b] - x) / to, (py[b] - y) / to, half)
     const back = roundEnd(x, y, (x - px[b]) / to, (y - py[b]) / to, (px[a] - x) / from, (py[a] - y) / from, half)
     for (const [k, left, right] of [[i, back.or, back.ol], [i + 1, l, r], [i + 2, ol, or]]) {
@@ -128,7 +136,8 @@ export class Edges {
  */
 export function roundEnd (x, y, px, py, qx, qy, half) {
   const left = px * qy - py * qx > 0 // it turns to the left, where the inner corner is then
-  const [mx, my] = [-(py + qy), px + qx]
+  const mx = -(py + qy)
+  const my = px + qx
   const long = Math.hypot(mx, my) || 1
   const scale = Math.min(long / Math.max(my * px - mx * py, 1e-6), MITER_LIMIT)
   const w = left ? half : -half
@@ -144,12 +153,14 @@ export function edgesOf ({ half, shift = null, before = null, after = null, star
   const { xs, ys, vertexAt } = line
   const n = xs.length
   out.room(n)
-  let [px, py] = [xs, ys]
+  let px = xs
+  let py = ys
   if (shift) {
     px = xs.slice()
     py = ys.slice()
     for (let e = 0; e + 1 < vertexAt.length; e++) {
-      const [a, b] = [vertexAt[e], vertexAt[e + 1]]
+      const a = vertexAt[e]
+      const b = vertexAt[e + 1]
       const length = Math.hypot(xs[b] - xs[a], ys[b] - ys[a]) || 1
       for (let i = a; i <= b; i++) {
         const t = Math.hypot(xs[i] - xs[a], ys[i] - ys[a]) / length
@@ -374,7 +385,8 @@ export function sharedRibbon (buffer, line, looks, kind, face, cls, level = null
       let before = 0
       for (let i = 1; i < n; i++) {
         const to = level.groundAt(ex[i], ey[i])
-        const [above, below] = [Math.max(high[i - 1] - ground, high[i] - to), Math.max(ground - high[i - 1], to - high[i])]
+        const above = Math.max(high[i - 1] - ground, high[i] - to)
+        const below = Math.max(ground - high[i - 1], to - high[i])
         const bits = (above <= over && below <= under) || opens?.(side, i, Math.max(above, below)) ? 0 : Math.max(above, below) < least ? all & PLAIN : all
         if (!bits) last = -1
         else {

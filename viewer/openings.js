@@ -72,7 +72,8 @@ export function openingsOf (houses, roads, unit, thickness = [ROAD_DECK, LIGHT_D
   const has = (column, f) => Boolean(column) && lengthOf(column, f) > 0
   const isHigh = f => has(zs, f) && has(spans, f)
   const markSquares = (set, ax, ay, bx, by) => {
-    const [dx, dy] = [bx - ax, by - ay]
+    const dx = bx - ax
+    const dy = by - ay
     const n = Math.ceil(2 * Math.max(Math.abs(dx), Math.abs(dy)) / cell) + 1
     for (let k = 0; k <= n; k++) set.add(key(Math.floor((ax + dx * k / n) / cell), Math.floor((ay + dy * k / n) / cell)))
   }
@@ -104,7 +105,10 @@ export function openingsOf (houses, roads, unit, thickness = [ROAD_DECK, LIGHT_D
   // the roofs, what else may stand on a viaduct, and the houses beside a passage
   const some = []
   for (let h = 0; h < houses.featureCount; h++) {
-    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
+    let x0 = Infinity
+    let y0 = Infinity
+    let x1 = -Infinity
+    let y1 = -Infinity
     for (let v = vertexOffsets[partOffsets[h]], end = vertexOffsets[partOffsets[h + 1]]; v < end; v++) {
       if (x[v] < x0) x0 = x[v]
       if (x[v] > x1) x1 = x[v]
@@ -131,14 +135,16 @@ export function openingsOf (houses, roads, unit, thickness = [ROAD_DECK, LIGHT_D
   // where the way from a to b meets the walls of a house: [share of the way, vertex a wall begins at, the one it ends at], in
   // order, and whether a lies inside
   const crossings = (h, ax, ay, bx, by) => {
-    const [dx, dy] = [bx - ax, by - ay]
+    const dx = bx - ax
+    const dy = by - ay
     const cuts = []
     let odd = false
     for (let p = partOffsets[h]; p < partOffsets[h + 1]; p++) {
       const end = vertexOffsets[p + 1]
       for (let v = vertexOffsets[p], w = end - 1; v < end; w = v++) {
         // on which side of the way its two ends lie
-        const [c0, c1] = [dx * (y[w] - ay) - dy * (x[w] - ax), dx * (y[v] - ay) - dy * (x[v] - ax)]
+        const c0 = dx * (y[w] - ay) - dy * (x[w] - ax)
+        const c1 = dx * (y[v] - ay) - dy * (x[v] - ax)
         if ((c0 > 0) === (c1 > 0)) continue
         const t = c0 / (c0 - c1)
         const s = ((x[w] + t * (x[v] - x[w]) - ax) * dx + (y[w] + t * (y[v] - y[w]) - ay) * dy) / (dx * dx + dy * dy)
@@ -172,7 +178,10 @@ export function openingsOf (houses, roads, unit, thickness = [ROAD_DECK, LIGHT_D
   const asked = new Set()
   for (const { roof, hall, x0, y0, x1, y1 } of some) if (roof || hall) for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++) for (let gy = Math.floor(y0 / cell); gy <= Math.floor(y1 / cell); gy++) asked.add(key(gx, gy))
   const passes = f => {
-    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
+    let x0 = Infinity
+    let y0 = Infinity
+    let x1 = -Infinity
+    let y1 = -Infinity
     for (let v = roads.vertexOffsets[roads.partOffsets[f]], end = roads.vertexOffsets[roads.partOffsets[f + 1]]; v < end; v++) {
       if (roads.x[v] < x0) x0 = roads.x[v]
       if (roads.x[v] > x1) x1 = roads.x[v]
@@ -187,7 +196,9 @@ export function openingsOf (houses, roads, unit, thickness = [ROAD_DECK, LIGHT_D
     if ((rail && !has(zs, f)) || !passes(f)) continue
     const plain = !has(zs, f) && !has(spans, f)
     const high = plain ? null : vertexHeights(roads, f)
-    let [style, edges, covers] = [null, null, null]
+    let style = null
+    let edges = null
+    let covers = null
     // which edges are marked as covered
     const marks = f => {
       if (covers) return covers
@@ -199,11 +210,16 @@ export function openingsOf (houses, roads, unit, thickness = [ROAD_DECK, LIGHT_D
     eachEdge(f, (v, e) => {
       const lies = !rail && (plain || (high[e] === 0 && high[e + 1] === 0))
       if (!lies && 10 * Math.min(high[e], high[e + 1]) < OVER.high) return
-      const [ax, ay, bx, by] = [roads.x[v], roads.y[v], roads.x[v + 1], roads.y[v + 1]]
+      const ax = roads.x[v]
+      const ay = roads.y[v]
+      const bx = roads.x[v + 1]
+      const by = roads.y[v + 1]
       beside(ax, ay, bx, by, one => {
         if (!one.roof && !one.hall) return
         const { cuts, odd } = crossings(one.h, ax, ay, bx, by)
-        let [sum, from, inside] = [0, 0, odd]
+        let sum = 0
+        let from = 0
+        let inside = odd
         for (const [s] of [...cuts, [1]]) {
           if (inside) sum += s - from
           inside = !inside
@@ -231,7 +247,10 @@ export function openingsOf (houses, roads, unit, thickness = [ROAD_DECK, LIGHT_D
       })
     })
   }
-  const [features, feet, tops, halls] = [[], [], [], []]
+  const features = []
+  const feet = []
+  const tops = []
+  const halls = []
   // the underside of decks as it lies over nearly all of them, for a ramp beside them may be lower
   const underside = under => {
     let less = UNDER.ramp * under.reduce((sum, [, wide]) => sum + wide, 0)
@@ -273,7 +292,8 @@ export function openingsOf (houses, roads, unit, thickness = [ROAD_DECK, LIGHT_D
   function mouths () {
     const out = []
     for (const { ax, ay, bx, by, from, to, z, half, name, high, since, until } of passages) {
-      const [dx, dy] = [bx - ax, by - ay]
+      const dx = bx - ax
+      const dy = by - ay
       const long = Math.hypot(dx, dy)
       const near = []
       beside(ax, ay, bx, by, one => { if (!one.open) near.push(one) })
@@ -288,13 +308,15 @@ export function openingsOf (houses, roads, unit, thickness = [ROAD_DECK, LIGHT_D
           if (since + gone > MOUTH.end && until - gone > MOUTH.end) return
           const top = Math.min(high, roof - 10 * z - MOUTH.above)
           if (top < MOUTH.least) return
-          const [wx, wy] = [x[v] - x[w], y[v] - y[w]]
+          const wx = x[v] - x[w]
+          const wy = y[v] - y[w]
           const wall = Math.hypot(wx, wy)
           const sine = Math.abs(dx * wy - dy * wx) / long / wall
           if (sine < MOUTH.skims) return
           // the place just before it
           const out0 = leaves ? 1 : -1
-          const [px, py] = [ax + s * dx + out0 * dx / long * 0.5 / unit, ay + s * dy + out0 * dy / long * 0.5 / unit]
+          const px = ax + s * dx + out0 * dx / long * 0.5 / unit
+          const py = ay + s * dy + out0 * dy / long * 0.5 / unit
           if (near.some(other => other.h !== h && holds(other.h, px, py))) return
           // the wall to both sides of the place, round slight bends of it
           const side = Math.sign((dx * wy - dy * wx) * out0)
@@ -314,7 +336,8 @@ export function openingsOf (houses, roads, unit, thickness = [ROAD_DECK, LIGHT_D
   function wallFrom (h, w, v, at, rest, dir) {
     let p = partOffsets[h]
     while (vertexOffsets[p + 1] <= w) p++
-    const [first, count] = [vertexOffsets[p], vertexOffsets[p + 1] - vertexOffsets[p]]
+    const first = vertexOffsets[p]
+    const count = vertexOffsets[p + 1] - vertexOffsets[p]
     const step = (k, by) => first + (k - first + by + count) % count
     const across = (a, b) => { const l = Math.hypot(x[b] - x[a], y[b] - y[a]); return [(y[b] - y[a]) / l, -(x[b] - x[a]) / l, l] }
     let [nx, ny, l] = across(w, v)
@@ -370,16 +393,21 @@ function passagesOf (roads, unit) {
     }
     if (!marks) continue
     const high = lengthOf(zs ?? [], f) ? vertexHeights(roads, f) : null
-    const [style, edges] = [segmentStyle(roads.kind[f], roads.columns.class ? roads.columns.class[f] : 0), edgeStates(roads, f)]
+    const style = segmentStyle(roads.kind[f], roads.columns.class ? roads.columns.class[f] : 0)
+    const edges = edgeStates(roads, f)
     const has = (p, v, mark = marks[v - v0]) => v >= roads.vertexOffsets[p] && v + 1 < roads.vertexOffsets[p + 1] && mark > 0 && marks[v - v0] === mark && !(high && (high[v - v0] < 0 || high[v + 1 - v0] < 0))
     for (let p = roads.partOffsets[f]; p < roads.partOffsets[f + 1]; p++) {
       let run = [] // the edges of one passage, one after another
       for (let v = roads.vertexOffsets[p]; v + 1 < roads.vertexOffsets[p + 1]; v++) {
         if (!has(p, v)) continue
-        const [ax, ay, bx, by] = [roads.x[v], roads.y[v], roads.x[v + 1], roads.y[v + 1]]
+        const ax = roads.x[v]
+        const ay = roads.y[v]
+        const bx = roads.x[v + 1]
+        const by = roads.y[v + 1]
         if (ax === bx && ay === by) continue
         const mark = marks[v - v0]
-        const [before, after] = [!has(p, v - 1, mark), !has(p, v + 1, mark)]
+        const before = !has(p, v - 1, mark)
+        const after = !has(p, v + 1, mark)
         if (before) run = []
         const one = { ax, ay, bx, by, before, after, covered: mark === 2, run, z: high ? Math.min(high[v - v0], high[v + 1 - v0]) : 0, half: halfWidth(style, edges[v - v0], Boolean(roads.columns.oneway && roads.columns.oneway[f])), name: style.name, high: style.group === 'rail' ? MOUTH.rail : style.light ? MOUTH.walk : MOUTH.road }
         run.push(one)

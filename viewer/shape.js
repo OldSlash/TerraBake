@@ -163,7 +163,8 @@ export function layWater (grid, water, lines, unit, lows = null) {
   const high = Math.ceil(pointsY / POOL)
   // The number of the first pool of every square; which of those of its square a point lies in stands in `wet`, from 1 on.
   const firsts = new Int32Array(wide * high + 1)
-  const [quarters, squares] = [new Grow(Int32Array), new Grow(Int32Array)]
+  const quarters = new Grow(Int32Array)
+  const squares = new Grow(Int32Array)
   const own = new Int32Array(POOL * POOL)
   const stack = new Int32Array(POOL * POOL)
   const NEW = 255
@@ -214,7 +215,8 @@ export function layWater (grid, water, lines, unit, lows = null) {
     if (firsts[b] === firsts[b + 1]) continue
     const i0 = b % wide * POOL
     const j0 = Math.floor(b / wide) * POOL
-    const [i1, j1] = [i0 + POOL, j0 + POOL]
+    const i1 = i0 + POOL
+    const j1 = j0 + POOL
     for (let n = 0; n < POOL; n++) touch(poolAt(i1 - 1, j0 + n), poolAt(i1, j0 + n))
     for (let n = 0; n < POOL; n++) touch(poolAt(i0 + n, j1 - 1), poolAt(i0 + n, j1))
     touch(poolAt(i1 - 1, j1 - 1), poolAt(i1, j1))
@@ -226,7 +228,8 @@ export function layWater (grid, water, lines, unit, lows = null) {
   const next = starts.slice()
   const beside = new Int32Array(pairs.length)
   for (let n = 0; n < pairs.length; n += 2) {
-    const [p, q] = [pairs.list[n], pairs.list[n + 1]]
+    const p = pairs.list[n]
+    const q = pairs.list[n + 1]
     beside[next[p]++] = q
     beside[next[q]++] = p
   }
@@ -234,8 +237,10 @@ export function layWater (grid, water, lines, unit, lows = null) {
   const runs = new Uint8Array(count)
   for (let p = 0; lines && p < lines.partOffsets[lines.featureCount]; p++) {
     for (let v = lines.vertexOffsets[p]; v < lines.vertexOffsets[p + 1] - 1; v++) {
-      const [ax, ay] = [lines.x[v] * unit, lines.y[v] * unit]
-      const [dx, dy] = [lines.x[v + 1] * unit - ax, lines.y[v + 1] * unit - ay]
+      const ax = lines.x[v] * unit
+      const ay = lines.y[v] * unit
+      const dx = lines.x[v + 1] * unit - ax
+      const dy = lines.y[v + 1] * unit - ay
       const pieces = Math.ceil(Math.hypot(dx, dy) / cell) || 1
       for (let k = 0; k < pieces; k++) {
         const pool = poolAt(Math.round((ax + dx * k / pieces - x0) / cell), Math.round((ay + dy * k / pieces - y0) / cell))
@@ -268,7 +273,10 @@ export function layWater (grid, water, lines, unit, lows = null) {
     order[n++] = first
     seen[first] = 1
     let running = 0
-    let [low, highest, start, under] = [Infinity, -Infinity, first, 2 ** 30]
+    let low = Infinity
+    let highest = -Infinity
+    let start = first
+    let under = 2 ** 30
     for (let m = 0; m < n; m++) {
       const p = order[m]
       running |= runs[p]
@@ -314,7 +322,8 @@ export function layWater (grid, water, lines, unit, lows = null) {
         members.length = 0
         members.push(order[m])
         front[order[m]] = fronts.length
-        let [lowest, under] = [Infinity, 2 ** 30]
+        let lowest = Infinity
+        let under = 2 ** 30
         for (let q = 0; q < members.length; q++) {
           const p = members[q]
           lowest = Math.min(lowest, quarters.list[p])
@@ -331,7 +340,8 @@ export function layWater (grid, water, lines, unit, lows = null) {
         fronts.push(beneath(Math.max(least, lowest), under))
       }
       for (let e = from.length - 2; e >= 0; e -= 2) fronts[from[e + 1]] = Math.min(fronts[from[e + 1]], fronts[from[e]])
-      let [low, high] = [Infinity, -Infinity]
+      let low = Infinity
+      let high = -Infinity
       for (const level of fronts) {
         low = Math.min(low, level)
         high = Math.max(high, level)
@@ -359,9 +369,12 @@ export function layWater (grid, water, lines, unit, lows = null) {
           out[k] = SEA + levels[p]
           return
         }
-        const [u, v] = [(i + 0.5) / POOL - 0.5, (j + 0.5) / POOL - 0.5]
-        const [a, b] = [u < 0 ? -1 : 1, v < 0 ? -1 : 1]
-        const [fx, fy] = [Math.abs(u), Math.abs(v)]
+        const u = (i + 0.5) / POOL - 0.5
+        const v = (j + 0.5) / POOL - 0.5
+        const a = u < 0 ? -1 : 1
+        const b = v < 0 ? -1 : 1
+        const fx = Math.abs(u)
+        const fy = Math.abs(v)
         out[k] = SEA + Math.round((around[4] * (1 - fx) + around[4 + a] * fx) * (1 - fy) + (around[4 + 3 * b] * (1 - fx) + around[4 + 3 * b + a] * fx) * fy)
       })
     }
@@ -376,11 +389,13 @@ function underLows (grid, { x, y, ends }, wet, under) {
   const { cell, x0, y0, unit } = grid
   const pointOf = (px, py) => [Math.round((px - x0) / cell), Math.round((py - y0) / cell)]
   const bankOf = (from, back) => {
-    const [dx, dy] = [x[from] - x[back], y[from] - y[back]]
+    const dx = x[from] - x[back]
+    const dy = y[from] - y[back]
     const long = Math.hypot(dx, dy) || 1
     let height = -Infinity
     for (let way = 0; way <= SHAPE.brink; way += cell) {
-      const [px, py] = [x[from] + dx / long * way, y[from] + dy / long * way]
+      const px = x[from] + dx / long * way
+      const py = y[from] + dy / long * way
       if (wet(...pointOf(px, py))) continue
       const h = heightOn(grid, px, py)
       if (h - height < SHAPE.rim * cell) break
@@ -390,14 +405,17 @@ function underLows (grid, { x, y, ends }, wet, under) {
   }
   for (let s = 0, a = 0; s < ends.length; a = ends[s++]) {
     const b = ends[s] - 1
-    let [from, to] = [bankOf(a, a + 1), bankOf(b, b - 1)]
+    let from = bankOf(a, a + 1)
+    let to = bankOf(b, b - 1)
     if (from === -Infinity) from = to
     if (to === -Infinity) to = from
     if (from === -Infinity) continue
-    let [all, way] = [0, 0]
+    let all = 0
+    let way = 0
     for (let k = a; k < b; k++) all += Math.hypot(x[k + 1] - x[k], y[k + 1] - y[k])
     for (let k = a; k < b; k++) {
-      const [dx, dy] = [x[k + 1] - x[k], y[k + 1] - y[k]]
+      const dx = x[k + 1] - x[k]
+      const dy = y[k + 1] - y[k]
       const long = Math.hypot(dx, dy)
       const pieces = Math.ceil(long / cell) || 1
       for (let n = 0; n <= pieces; n++) {
@@ -429,12 +447,14 @@ export function shoresOf (grid, water, levels, unit, flat) {
   for (let p = 0; p < partOffsets[water.featureCount]; p++) {
     const end = vertexOffsets[p + 1]
     for (let v = vertexOffsets[p], w = end - 1; v < end; w = v++) {
-      const [wx, wy] = [x[w] * unit, y[w] * unit]
+      const wx = x[w] * unit
+      const wy = y[w] * unit
       const pieces = Math.max(1, Math.ceil(Math.hypot(x[v] * unit - wx, y[v] * unit - wy) / SHAPE.step))
       const dx = (x[v] * unit - wx) / pieces
       const dy = (y[v] * unit - wy) / pieces
       for (let k = 0; k < pieces; k++) {
-        const [ax, ay] = [wx + k * dx, wy + k * dy]
+        const ax = wx + k * dx
+        const ay = wy + k * dy
         if (flat(ax, ay)) continue
         const level = levelNear(ax + dx / 2, ay + dy / 2)
         if (level === DRY) continue
@@ -467,8 +487,10 @@ export function shoresOf (grid, water, levels, unit, flat) {
  */
 export function flatGround ({ heights, pointsX, pointsY, cell, unit, x0, y0, origin = [0, 0] }) {
   const per = Math.max(1, Math.round(SHAPE.square / cell))
-  const [i0, j0] = [Math.round((x0 + origin[0]) / cell), Math.round((y0 + origin[1]) / cell)]
-  const [a, b] = [Math.floor(i0 / per), Math.floor(j0 / per)]
+  const i0 = Math.round((x0 + origin[0]) / cell)
+  const j0 = Math.round((y0 + origin[1]) / cell)
+  const a = Math.floor(i0 / per)
+  const b = Math.floor(j0 / per)
   const wide = Math.floor((i0 + pointsX - 1) / per) - a + 1
   const flat = new Uint8Array(wide * (Math.floor((j0 + pointsY - 1) / per) - b + 1))
   for (let s = 0; s < flat.length; s++) {
@@ -519,7 +541,8 @@ export function streetsOf (roads, unit) {
   // where a line runs on a deck, and where it leaves the ground
   const decksOf = (f, v0, zs, states, style, oneway) => {
     for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
-      const [a, b] = [vertexOffsets[p], vertexOffsets[p + 1] - 1]
+      const a = vertexOffsets[p]
+      const b = vertexOffsets[p + 1] - 1
       const lies = v => v >= a && v < b && !states[v - v0].tunnel && !zs[v - v0] && !zs[v + 1 - v0]
       const high = v => v >= a && v < b && !states[v - v0].tunnel && (zs[v - v0] > 0 || zs[v + 1 - v0] > 0)
       const deck = v => high(v) && !onGround(zs, v - v0, states[v - v0])
@@ -533,7 +556,8 @@ export function streetsOf (roads, unit) {
         if (zs[v - v0] >= 0 && zs[v - v0] <= LOW_M && (deck(v - 1) || deck(v))) brinks.push2(x[v] * unit, y[v] * unit)
         if (!style.light && !zs[v - v0] && (high(v - 1) || high(v))) decks.push3(x[v] * unit, y[v] * unit, SHAPE.near)
         if (!high(v)) continue
-        const [dx, dy] = [(x[v + 1] - x[v]) * unit, (y[v + 1] - y[v]) * unit]
+        const dx = (x[v + 1] - x[v]) * unit
+        const dy = (y[v + 1] - y[v]) * unit
         const pieces = Math.max(1, Math.ceil(Math.hypot(dx, dy) / SHAPE.step))
         if (low(v)) {
           const half = halfWidth(style, states[v - v0], oneway)
@@ -545,7 +569,8 @@ export function streetsOf (roads, unit) {
           }
           if (!low(v + 1)) lows.ends.push(lows.x.length)
         }
-        const [za, zb] = [zs[v - v0], zs[v + 1 - v0]]
+        const za = zs[v - v0]
+        const zb = zs[v + 1 - v0]
         if (ramp(v)) {
           const half = halfWidth(style, states[v - v0], oneway)
           if (ramp(v - 1)) ramps.halves.list[ramps.halves.length - 1] = half
@@ -557,8 +582,10 @@ export function streetsOf (roads, unit) {
           if (!ramp(v + 1)) ramps.ends.push(ramps.x.length)
         }
         if (foot(v)) {
-          const [ax, ay] = [x[v] * unit, y[v] * unit]
-          const [ox, oy] = [x[v + 1] * unit - ax, y[v + 1] * unit - ay]
+          const ax = x[v] * unit
+          const ay = y[v] * unit
+          const ox = x[v + 1] * unit - ax
+          const oy = y[v + 1] * unit - ay
           const long = Math.hypot(ox, oy)
           const by = halfWidth(style, states[v - v0], oneway) / (long || 1)
           const steps = Math.max(1, Math.ceil(long / SHAPE.step))
@@ -636,7 +663,8 @@ function walksBefore (roads, unit, brinks, styles) {
     let zs = null
     let states = null
     for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
-      const [a, b] = [vertexOffsets[p], vertexOffsets[p + 1] - 1]
+      const a = vertexOffsets[p]
+      const b = vertexOffsets[p + 1] - 1
       const high = columns.zs && lengthOf(columns.zs, f)
       for (let v = a; v <= b; v += high || v === b ? 1 : b - a) {
         if (!known.has(placeOf(x[v] * unit, y[v] * unit))) continue
@@ -647,8 +675,10 @@ function walksBefore (roads, unit, brinks, styles) {
           const way = [[x[v] * unit, y[v] * unit]]
           let long = 0
           for (let w = v; long <= SHAPE.brink + SHAPE.step && w + by >= a && w + by <= b && onGround(zs, Math.min(w, w + by) - v0, states[Math.min(w, w + by) - v0]); w += by) {
-            const [ax, ay] = [x[w] * unit, y[w] * unit]
-            const [dx, dy] = [x[w + by] * unit - ax, y[w + by] * unit - ay]
+            const ax = x[w] * unit
+            const ay = y[w] * unit
+            const dx = x[w + by] * unit - ax
+            const dy = y[w + by] * unit - ay
             const pieces = Math.max(1, Math.ceil(Math.hypot(dx, dy) / SHAPE.step))
             for (let k = 1; k <= pieces; k++) way.push([ax + dx * k / pieces, ay + dy * k / pieces])
             long += Math.hypot(dx, dy)
@@ -724,7 +754,8 @@ export function layStreets (grid, { x, y, halves, ends }, flat) {
       let sum = 0
       for (let m = i - k; m <= i + k; m++) sum += h[m]
       const e = sum / (2 * k + 1)
-      const [px, py] = [x[a + i], y[a + i]]
+      const px = x[a + i]
+      const py = y[a + i]
       let lies = flat(px, py)
       if (!lies) {
         const from = a + Math.min(i, n - 2)
@@ -829,7 +860,8 @@ export function evenHumps (grid, streets, flat) {
       const k = from + n
       lay(x[k - 1], y[k - 1], heights[n - 1], x[k], y[k], heights[n], halves[k - 1])
       if (!flat(x[k], y[k])) continue
-      const [dx, dy] = [x[k] - x[k - 1], y[k] - y[k - 1]]
+      const dx = x[k] - x[k - 1]
+      const dy = y[k] - y[k - 1]
       const by = halves[k - 1] / (Math.hypot(dx, dy) || 1)
       places.push2(x[k], y[k])
       places.push2(-dy * by, dx * by)
@@ -839,11 +871,13 @@ export function evenHumps (grid, streets, flat) {
   const kept = new Set()
   if (sheet.made) {
     for (let k = 0; k < starts.length; k += 2) {
-      const [i, j] = [Math.floor((starts[k] - grid.x0) / grid.cell), Math.floor((starts[k + 1] - grid.y0) / grid.cell)]
+      const i = Math.floor((starts[k] - grid.x0) / grid.cell)
+      const j = Math.floor((starts[k + 1] - grid.y0) / grid.cell)
       for (const v of [j, j + 1]) for (const u of [i, i + 1]) kept.add(v * grid.pointsX + u)
     }
   }
-  const [points, was] = [new Grow(Uint32Array), new Grow(Int32Array)]
+  const points = new Grow(Uint32Array)
+  const was = new Grow(Int32Array)
   const changed = []
   settled(grid, sheet, (k, height) => { if (!kept.has(k) && height !== grid.heights[k]) changed.push([k, height]) })
   changed.sort((p, q) => p[0] - q[0])
@@ -877,7 +911,8 @@ function holdBrinks (grid, { x, y, halves, ends, brinks, feet, lows, ramps, walk
   // low bridges, over a brook too narrow for the drawn ground to show
   for (let s = 0, a = 0; s < lows.ends.length; a = lows.ends[s++]) {
     for (let k = a; k + 1 < lows.ends[s]; k++) {
-      const [dx, dy] = [lows.x[k + 1] - lows.x[k], lows.y[k + 1] - lows.y[k]]
+      const dx = lows.x[k + 1] - lows.x[k]
+      const dy = lows.y[k + 1] - lows.y[k]
       const long = Math.hypot(dx, dy)
       const pieces = Math.max(1, Math.ceil(long / LOW_STEP_M))
       const by = lows.halves[k] / (long || 1)
@@ -896,7 +931,8 @@ function holdBrinks (grid, { x, y, halves, ends, brinks, feet, lows, ramps, walk
   const bank = laying(grid, banks)
   const show = (list, k, m) => {
     if (list === walks) return
-    const [dx, dy] = [list.x[m] - list.x[k], list.y[m] - list.y[k]]
+    const dx = list.x[m] - list.x[k]
+    const dy = list.y[m] - list.y[k]
     const half = list.halves[Math.min(k, m)]
     bank(list.x[k], list.y[k], 0, list.x[m], list.y[m], 0, half)
     if (!flat(list.x[m], list.y[m])) return
@@ -917,7 +953,9 @@ function holdBrinks (grid, { x, y, halves, ends, brinks, feet, lows, ramps, walk
         }
         const low = heightOn(grid, list.x[from], list.y[from])
         const at = [from]
-        let [height, long, edge] = [low, 0, false]
+        let height = low
+        let long = 0
+        let edge = false
         for (let k = from + by; k >= a && k <= b; k += by) {
           const step = Math.hypot(list.x[k] - list.x[k - by], list.y[k] - list.y[k - by])
           const h = heightOn(grid, list.x[k], list.y[k])
@@ -941,7 +979,8 @@ function holdBrinks (grid, { x, y, halves, ends, brinks, feet, lows, ramps, walk
   runs.forEach(({ list, at, height }, r) => {
     if (beside.has(r)) return
     for (let n = 1; n < at.length; n++) {
-      const [k, m] = [at[n - 1], at[n]]
+      const k = at[n - 1]
+      const m = at[n]
       const half = list.halves[Math.min(k, m)]
       lay(list.x[k], list.y[k], height, list.x[m], list.y[m], height, half)
     }
@@ -956,7 +995,8 @@ function holdBrinks (grid, { x, y, halves, ends, brinks, feet, lows, ramps, walk
     const b = lows.ends[s] - 1
     const [from, to] = [a, b].map(k => heightOn(grid, lows.x[k], lows.y[k]))
     const long = k => Math.hypot(lows.x[k + 1] - lows.x[k], lows.y[k + 1] - lows.y[k])
-    let [all, way] = [0, 0]
+    let all = 0
+    let way = 0
     for (let k = a; k < b; k++) all += long(k)
     for (let k = a; k < b; k++) {
       const height = from + (to - from) * way / (all || 1)
@@ -969,8 +1009,10 @@ function holdBrinks (grid, { x, y, halves, ends, brinks, feet, lows, ramps, walk
   // two the ground is only as high on either side as in the middle.
   for (let s = 0, a = 0; s < ramps.ends.length; a = ramps.ends[s++]) {
     for (let k = a; k + 1 < ramps.ends[s]; k++) {
-      const [ax, ay] = [ramps.x[k], ramps.y[k]]
-      const [dx, dy] = [ramps.x[k + 1] - ax, ramps.y[k + 1] - ay]
+      const ax = ramps.x[k]
+      const ay = ramps.y[k]
+      const dx = ramps.x[k + 1] - ax
+      const dy = ramps.y[k + 1] - ay
       const long = Math.hypot(dx, dy)
       const pieces = Math.max(1, Math.ceil(long / LOW_STEP_M))
       const heights = Array.from({ length: pieces + 1 }, (_, n) => heightOn(grid, ax + dx * n / pieces, ay + dy * n / pieces))
@@ -987,13 +1029,15 @@ function holdBrinks (grid, { x, y, halves, ends, brinks, feet, lows, ramps, walk
     for (let s = 0, a = 0; s < ways.ends.length; a = ways.ends[s++]) {
       const b = ways.ends[s] - 1
       for (const [k, back] of [[a, a + 1], [b, b - 1]]) {
-        const [dx, dy] = [ways.x[k] - ways.x[back], ways.y[k] - ways.y[back]]
+        const dx = ways.x[k] - ways.x[back]
+        const dy = ways.y[k] - ways.y[back]
         const long = Math.hypot(dx, dy) || 1
         const reach = ways.halves[k] + SHAPE.beside + SHAPE.blend
         const span = (v, by) => Math.floor((v + by) / grid.cell)
         for (let j = span(ways.y[k] - grid.y0, -reach); j <= span(ways.y[k] - grid.y0, reach) + 1; j++) {
           for (let i = span(ways.x[k] - grid.x0, -reach); i <= span(ways.x[k] - grid.x0, reach) + 1; i++) {
-            const [ox, oy] = [grid.x0 + i * grid.cell - ways.x[k], grid.y0 + j * grid.cell - ways.y[k]]
+            const ox = grid.x0 + i * grid.cell - ways.x[k]
+            const oy = grid.y0 + j * grid.cell - ways.y[k]
             if (i >= 0 && i < grid.pointsX && (ox * dx + oy * dy) / long > by) lowered.delete(j * grid.pointsX + i)
           }
         }
@@ -1049,7 +1093,8 @@ class Squares {
 
   /** put (number, k) for every square that a circle's box touches. */
   visit (x, y, r, put, k) {
-    const [i1, j1] = [this.column(x + r), this.row(y + r)]
+    const i1 = this.column(x + r)
+    const j1 = this.row(y + r)
     for (let j = this.row(y - r); j <= j1; j++) for (let i = this.column(x - r); i <= i1; i++) put(j * this.wide + i, k)
   }
 }
@@ -1085,9 +1130,11 @@ function crossedEvenly (grid, { x, y, halves, ends }, runs, inRun) {
       if (!near || inRun.has(k)) continue
       const height = heightOn(grid, x[k], y[k])
       const even = n => Math.abs(heightOn(grid, x[n], y[n]) - height) <= SHAPE.rim * Math.hypot(x[n] - x[k], y[n] - y[k]) + 0.3
-      const [ax, ay] = [x[k + 1] - x[k - 1], y[k + 1] - y[k - 1]]
+      const ax = x[k + 1] - x[k - 1]
+      const ay = y[k + 1] - y[k - 1]
       for (const [r, m, reach] of near) {
-        const [bx, by] = [x[m + 1] - x[m - 1], y[m + 1] - y[m - 1]]
+        const bx = x[m + 1] - x[m - 1]
+        const by = y[m + 1] - y[m - 1]
         if (Math.abs(ax * by - ay * bx) < SHAPE.across * Math.hypot(ax, ay) * Math.hypot(bx, by)) continue
         if (!out.has(r) && Math.hypot(x[m] - x[k], y[m] - y[k]) <= reach && even(k - 2) && even(k + 2)) out.add(r)
       }
@@ -1115,7 +1162,8 @@ function humpFrom (h, at, i, n) {
   while (from > 0 && sign * grade(from - 1) > SHAPE.rim) from--
   while (to + 1 < n && -sign * grade(to) > SHAPE.rim) to++
   if (Math.abs(h[to] - h[from]) > SHAPE.rim * (at[to] - at[from]) + 0.5) return null
-  let [deep, steep] = [0, 0]
+  let deep = 0
+  let steep = 0
   for (let k = from + 1; k < to; k++) {
     deep = Math.max(deep, sign * (h[k] - h[from] - (h[to] - h[from]) * (at[k] - at[from]) / (at[to] - at[from])))
     steep = Math.max(steep, -sign * grade(k))
@@ -1138,7 +1186,8 @@ const TIE = 1e-6 // what lies between two units to the last bit goes up, whateve
  */
 export function fitMesh (ground, grid, places, water, shores, { fine = SHAPE.fine, blocks = 32, held = null } = {}) {
   const { h, nx, ny, x0, y0, step } = ground
-  const [wide, high] = [nx - 1, ny - 1]
+  const wide = nx - 1
+  const high = ny - 1
   const parts = Math.round(step / fine)
   if (wide < 1 || high < 1) return ground
   const { pointsX, pointsY, cell, unit } = grid
@@ -1165,7 +1214,8 @@ export function fitMesh (ground, grid, places, water, shores, { fine = SHAPE.fin
   const list = new Uint32Array(count) // of those in the squares the mesh leaves a street in
   let some = 0
   const [wanted, us, vs] = [0, 1, 2].map(() => new Float32Array(count))
-  const [squares, seconds] = [new Uint32Array(count), new Uint32Array(count)]
+  const squares = new Uint32Array(count)
+  const seconds = new Uint32Array(count)
   for (let n = 0; n < count; n++) {
     const x = places[4 * n]
     const y = places[4 * n + 1]
@@ -1179,7 +1229,8 @@ export function fitMesh (ground, grid, places, water, shores, { fine = SHAPE.fin
     vs[n] = Math.min(fx, fy)
     seconds[n] = j * nx + i + (fx >= fy ? 1 : nx)
   }
-  const [sum, weight] = [new Float32Array(h.length), new Float32Array(h.length)]
+  const sum = new Float32Array(h.length)
+  const weight = new Float32Array(h.length)
   // the squares in which the mesh leaves a street at all, and those around them: the others stay as they are
   const moved = new Uint8Array(cut.length)
   for (let n = 0; n < count; n++) {
@@ -1297,7 +1348,8 @@ export function fitMesh (ground, grid, places, water, shores, { fine = SHAPE.fin
   }
   for (let s = 0; s < at.length; s++) {
     if (at[s] < 0) continue
-    const [i, j] = [s % wide, Math.floor(s / wide)]
+    const i = s % wide
+    const j = Math.floor(s / wide)
     const corners = [h[j * nx + i], h[j * nx + i + 1], h[(j + 1) * nx + i], h[(j + 1) * nx + i + 1]]
     // whether the south, the north, the west and the east side bend
     const bent = [j % blocks > 0 && isCut(i, j - 1), (j + 1) % blocks > 0 && isCut(i, j + 1), i % blocks > 0 && isCut(i - 1, j), (i + 1) % blocks > 0 && isCut(i + 1, j)]
@@ -1306,7 +1358,8 @@ export function fitMesh (ground, grid, places, water, shores, { fine = SHAPE.fin
         const side = v === 0 ? 0 : v === parts ? 1 : u === 0 ? 2 : u === parts ? 3 : -1
         let y
         if ((u % parts === 0 && v % parts === 0) || (side >= 0 && !bent[side])) {
-          const [fx, fy] = [u / parts, v / parts]
+          const fx = u / parts
+          const fy = v / parts
           y = (corners[0] * (1 - fx) + corners[1] * fx) * (1 - fy) + (corners[2] * (1 - fx) + corners[3] * fx) * fy
         } else y = heightBeside(x0 + (i + u / parts) * step, y0 + (j + v / parts) * step)
         heights[at[s] + v * points + u] = y
