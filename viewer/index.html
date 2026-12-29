@@ -24,6 +24,10 @@
     /* the corners take the first line, whatever the language */
     #back:not([hidden]) + #counters { top: 46px; left: 8px !important; max-width: calc(100% - 32px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   }
+  #hint { position: fixed; left: 50%; top: 44px; transform: translateX(-50%); width: max-content; max-width: min(460px, calc(100vw - 72px)); padding: 10px 40px 12px 14px; background: rgba(255,255,255,.95); color: #222; border-radius: 8px; box-shadow: 0 4px 18px #14303d33; font: 14px/1.45 system-ui, sans-serif; }
+  #hint p { margin: 0 0 6px; }
+  #hint code { overflow-wrap: anywhere; user-select: all; }
+  #hint button { position: absolute; top: 4px; right: 4px; width: 30px; height: 30px; border: 0; background: none; color: inherit; font-size: 20px; cursor: pointer; }
   #corner { position: fixed; right: 8px; top: 8px; display: flex; gap: 6px; }
   #new-area { padding: 6px 12px; border: 0; border-radius: 8px; background: rgba(255,255,255,.94); color: #18343d; font: 600 13px "Segoe UI", system-ui, sans-serif; cursor: pointer; box-shadow: 0 1px 6px #153c4226; }
   #new-area:hover { background: #086b60; color: white; }
@@ -122,6 +126,7 @@
 <div id="corner"><button id="new-area" type="button" hidden></button><span id="language"></span></div>
 <div id="panel" hidden></div>
 <div id="maps" hidden></div>
+<div id="hint" role="status" hidden></div>
 <div id="error" hidden></div>
 <script type="module" blocking="render" src="./main.js"></script>
 </body>

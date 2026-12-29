@@ -61,6 +61,7 @@ mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 mod db;
 mod elevation;
+mod enhance;
 mod estimate;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
@@ -71,6 +72,7 @@ mod join;
 mod ordered;
 #[cfg(not(target_arch = "wasm32"))]
 mod panel;
+mod pieces;
 mod pipeline;
 #[cfg(not(target_arch = "wasm32"))]
 mod publish;
@@ -134,7 +136,7 @@ pub mod dev {
     after_help = after_help()
 )]
 pub struct Args {
-    #[arg(value_parser=["bake","bake-terrain","join","load","fetch","fetch-terrain","fetch-basemap","fetch-towns","inspect","dump","stats","world","publish","serve"])]
+    #[arg(value_parser=["bake","bake-terrain","join","enhance","load","fetch","fetch-terrain","fetch-basemap","fetch-towns","inspect","dump","stats","world","publish","serve"])]
     command: String,
     #[arg(conflicts_with = "all")]
     areas: Vec<String>,
@@ -146,6 +148,9 @@ pub struct Args {
     areas_dir: Vec<PathBuf>,
     #[arg(long)]
     baked_dir: Option<PathBuf>,
+    /// The folder `enhance` writes the maps into. Defaults to `enhanced` beside each.
+    #[arg(long)]
+    out: Option<PathBuf>,
     #[arg(long = "area", conflicts_with = "publish_plan")]
     publish_area: Option<String>,
     #[arg(long = "plan")]
@@ -222,7 +227,7 @@ pub struct Args {
 /// What each command reads of its arguments: `NAME`, what stands after the command, and the
 /// flags. `Args::read` refuses the others. The first name after `world` chooses the row, and
 /// `world` alone is a region the panel bakes. `--debug` goes with every command.
-const READS: [(&str, &[&str]); 16] = [
+const READS: [(&str, &[&str]); 17] = [
     (
         "fetch",
         &[
@@ -306,6 +311,7 @@ const READS: [(&str, &[&str]); 16] = [
             "--trace-memory",
         ],
     ),
+    ("enhance", &["NAME", "--out", "--force", "--workers"]),
     (
         "inspect",
         &["NAME", "--all", "--data-dir", "--areas-dir", "--workers"],
@@ -595,6 +601,16 @@ pub fn run(args: &Args, cancel: &AtomicBool) -> Result<Vec<u8>> {
         areas.sort();
     }
     ensure!(!areas.is_empty(), "no areas");
+    // these are files, not areas
+    #[cfg(not(target_arch = "wasm32"))]
+    if args.command == "enhance" {
+        let pool = pool(args.workers.unwrap_or_else(|| at_most_processors(8)))?;
+        let one = |file: &String| {
+            pool.install(|| enhance::run(args, file, cancel))
+                .with_context(|| file.clone())
+        };
+        return output(Value::Array(areas.iter().map(one).collect::<Result<_>>()?));
+    }
     for name in &areas {
         safe_key(name)?;
     }

@@ -9,7 +9,8 @@ import { deserializeTCompactProtocol } from './vendor/hyparquet/src/thrift.js'
 import { decompress } from './vendor/fzstd/index.mjs'
 
 export const FORMAT = 'citymap'
-export const FORMAT_VERSION = 0
+/** The version of the files the bake writes, and the oldest that is read. From 1 on the header says whether the data are enhanced (`isEnhanced`). */
+export const [FORMAT_VERSION, OLDEST_VERSION] = [1, 0]
 export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas', 6: 'trees', 7: 'walls', 8: 'land_use', 9: 'road_points', 10: 'terrain_points', 11: 'infrastructure' }
 export const TERRAIN_POINTS = 10
 export const INFRASTRUCTURE = 11
@@ -29,7 +30,7 @@ const NULLABLE = new Set(['line_key', 'piece_start_dm'])
 export const CUT_CODES = { 0: 'line end', 1: 'cut at an added point', 2: 'cut at a vertex of the line' }
 // Columns each layer adds, by layer code: name -> 'int', 'bool', 'list' (of integers),
 // 'u32' (an unsigned 32-bit Number) or 'u64' (an unsigned 64-bit BigInt).
-// Buildings and trees have `spans` in a file with corrections alone (`correctedListError`).
+// Buildings and trees have `spans` in a file with enhanced data alone (`correctedListError`).
 export const LAYER_COLUMNS = {
   1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool', spans: 'list' },
   2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool', ...PIECE, node_vertex: 'list', node: 'list' },
@@ -79,7 +80,7 @@ export const ROAD_CLASSES = {
 export const RAIL_CLASSES = { 0: 'unknown', 1: 'standard_gauge', 2: 'narrow_gauge', 3: 'subway', 4: 'light_rail', 5: 'monorail', 6: 'tram', 7: 'funicular' }
 export const SUBCLASSES = { 0: 'none', 1: 'link', 2: 'sidewalk', 3: 'crosswalk', 4: 'parking_aisle', 5: 'driveway', 6: 'alley', 7: 'cycle_crossing' }
 export const SPAN_KINDS = { 1: 'bridge', 2: 'tunnel', 3: 'order', 4: 'width', 5: 'indoor', 6: 'covered', 7: 'structure', 8: 'beside', 9: 'corrected width', 10: 'shift', 11: 'east', 12: 'north' }
-/** The spans of what the bake has corrected of a road, in a file whose header says `corrections`. Their kinds come after those of the data, `first` on. `beside`:
+/** The spans of what the bake has corrected of a road, in a file whose data are enhanced (`isEnhanced`). Their kinds come after those of the data, `first` on. `beside`:
  * what goes on beside an edge of a deck, in bits, beyond the `left` and the `right` edge, and `up`, 4 and 8 for the two, a walk or rails, which lie a
  * step above the carriageway. `width`: the corrected width, in decimetres. `shift`: how far the vertices from the first to the last lie to the left of
  * their places in the data; `east` and `north`: how far one vertex lies off that place besides, all three in units of `unitM` metres. Of the first three
@@ -172,8 +173,8 @@ export function readHeader (metadata) {
   }
   if (!header || typeof header !== 'object' || Array.isArray(header)) throw new CityFileError('header is not a JSON object')
   if (header.format !== FORMAT) throw new CityFileError(`not a city file: format is ${JSON.stringify(header.format)}`)
-  if (header.format_version !== FORMAT_VERSION) throw new CityFileError(`format version ${JSON.stringify(header.format_version)} is not supported`)
-  const problem = placeError(header) || correctionsError(header) || tileGridError(header) || tileError(header) || cutAnchorsError(header) || anchorlessRowsError(header)
+  if (!isInt(header.format_version) || header.format_version < OLDEST_VERSION || header.format_version > FORMAT_VERSION) throw new CityFileError(`format version ${JSON.stringify(header.format_version)} is not supported`)
+  const problem = placeError(header) || enhancementError(header) || tileGridError(header) || tileError(header) || cutAnchorsError(header) || anchorlessRowsError(header)
   if (problem) throw new CityFileError(problem)
   return header
 }
@@ -181,11 +182,14 @@ export function readHeader (metadata) {
 const finite = v => typeof v === 'number' && Number.isFinite(v)
 const whole = v => Number.isInteger(v)
 
-/** What is wrong with the header's `corrections`, whether the bake has corrected its data, or null (also when it is absent). */
-export const correctionsError = ({ corrections = false }) => (typeof corrections === 'boolean' ? null : 'corrections is neither true nor false')
+/** Whether the data of a file are enhanced: those of version 0 never are. */
+export const isEnhanced = header => header.format_version > 0 && header.data_enhancement === true
 
-/** Whether a layer has a column in a file: `corrections`, whether that has any. */
-export const isThere = (layer, name, corrections) => name !== 'spans' || layer === SEGMENTS || corrections
+/** What is wrong with the header's `data_enhancement`, which says that from version 1 on, or null. */
+export const enhancementError = header => (!(header.format_version > 0) || typeof header.data_enhancement === 'boolean' ? null : 'data_enhancement is neither true nor false')
+
+/** Whether a layer has a column in a file: `enhanced`, whether its data are. */
+export const isThere = (layer, name, enhanced) => name !== 'spans' || layer === SEGMENTS || enhanced
 
 /** What is wrong with the list the column `spans` holds for a building or a tree, or null. Of a building: nothing where the bake left it as it is, else 1
  * where it stands over a street or ends under a deck, 2 a station, 0 neither, and after it its mouths, each `MOUTH.fields` numbers and two for
@@ -782,7 +786,7 @@ export async function readCityGroups ({ buffer, metadata, header, groups: all },
   const names = new Set(metadata.schema.map(element => element.name))
   const byLayer = new Map()
   for (const info of groups) {
-    const known = Object.keys(LAYER_COLUMNS[info.layer] || {}).filter(name => names.has(name) && isThere(info.layer, name, header.corrections))
+    const known = Object.keys(LAYER_COLUMNS[info.layer] || {}).filter(name => names.has(name) && isThere(info.layer, name, isEnhanced(header)))
     if (!byLayer.has(info.layer)) byLayer.set(info.layer, { known, pieces: newPieces() })
     await readGroup(buffer, metadata, info, known, byLayer.get(info.layer).pieces)
   }

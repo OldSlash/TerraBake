@@ -996,6 +996,10 @@ fn open(strip: &Strip, ground: &Ground, out: &mut Openings) {
                 own.at = core;
             }
         }
+        // a trench that comes up over the ground before its end is open no farther
+        if a.level() > 0. && b.level() > 0. {
+            continue;
+        }
         if b.level() > 0. {
             b = a.toward(&b, open_to(&a, &b, ground));
         } else if a.level() > 0. {
@@ -1601,4 +1605,34 @@ pub fn layers(
     }
     layer.patches = sheets.patches();
     Ok((vec![layer], openings))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trench_that_comes_up_is_open_no_farther() {
+        // 6 m under the ground at 0 m, on it at 60 m, and a last piece of 1 m wholly over it
+        let section = |s: f64, up: f64| Section {
+            at: [[s, 7.], [s, -7.]],
+            up: [up; 2],
+            middle: [s, 0.],
+            base: 0.,
+            s,
+        };
+        let strip = Strip {
+            sections: vec![section(0., -6.), section(100., 4.), section(101., 4.01)],
+            core: [None; 2],
+            lip: [vec![], vec![]],
+        };
+        let mut openings = vec![];
+        open(&strip, &Ground::over(None), &mut openings);
+        let ends = openings.iter().flat_map(|o| &o.ring).map(|p| p[0]);
+        let [from, to] = ends.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)]);
+        assert!(
+            from.abs() < 1e-9 && (to - 60.).abs() < 1e-9,
+            "{from} to {to}"
+        );
+    }
 }

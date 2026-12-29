@@ -95,8 +95,11 @@ impl Def {
     ) -> &mut Self {
         // the joins hold what the tiles do, but for the case of the corrections
         let mut changes = changes;
-        if changes.iter().all(|(table, ..)| *table != "corrections") {
-            changes.push(("corrections", "enabled", json!(false)));
+        if changes
+            .iter()
+            .all(|(table, ..)| *table != "data_enhancement")
+        {
+            changes.push(("data_enhancement", "enabled", json!(false)));
         }
         let text = settings_text(&crate::repo().join("bake.toml"), &changes, insert, tail)
             .expect("the shipped settings take these keys");
@@ -326,22 +329,28 @@ fn corrected_rows(p: &Place) -> Rows {
     rows
 }
 
-/// The rows of `corrected_rows` around Tokyo's anchor, baked and joined in one step with the data corrected, then joined again
+/// The rows of `corrected_rows` around Tokyo's anchor, baked and joined in one step with the data enhanced and without, then joined again
 /// from the tiles kept.
 fn corrections_case() -> Def {
     let mut d = Def::new("corrections");
     d.rows = Some(corrected_rows(&Place::new(TOKYO)));
     d.area("synthetic", &area_anchor(TOKYO, 4000.0));
-    let on = ("corrections", "enabled", json!(true));
+    let on = ("data_enhancement", "enabled", json!(true));
     let joined = vec![
         ("output", "join", json!(true)),
         ("output", "keep_tiles", json!(true)),
         on.clone(),
     ];
+    let plain = vec![
+        ("output", "join", json!(true)),
+        ("data_enhancement", "enabled", json!(false)),
+    ];
     d.bake_settings("bake.toml", vec![on])
         .bake_settings("bake-join.toml", joined)
+        .bake_settings("bake-plain.toml", plain)
         .fetch(&["synthetic"], "bake.toml")
         .city("bake", "synthetic", &["--ids"], "bake-join.toml", "baked")
+        .city("bake", "synthetic", &[], "bake-plain.toml", "plain")
         .city("bake", "synthetic", &["--ids"], "bake.toml", "again")
         .city("join", "synthetic", &["--ids"], "bake.toml", "again");
     d

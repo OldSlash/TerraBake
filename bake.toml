@@ -163,10 +163,11 @@ city_wall_m = 6.0
 # Where the tool's source can be found; written into every notice file.
 source = "https://github.com/OldSlash/TerraBake"
 
-# What the joined file of an area corrects in the data, over the whole map: how wide the streets and
+# The data enhancement of the joined file of an area, over the whole map: how wide the streets and
 # decks are and where they lie, what stands over a street, trees in a roadway. The tiles keep the
-# data as they are. The header of a corrected file says so.
-[corrections]
+# data as they are. The header of the file says so.
+# `terrabake enhance <file>` does the same with a map that was baked without it.
+[data_enhancement]
 enabled = true
 
 # Optional fields in per-tile .extras.parquet files. Plain joins contain only city data.

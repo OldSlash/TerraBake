@@ -6,7 +6,7 @@ import { readPacked, tableOf } from './columns.js'
 import { mouthsOf, withOver } from './openings.js'
 import { packInts, StepRunner, unpackLayer } from './prepare.js'
 import { mix32 } from './green.js'
-import { CORRECTED, correctedListError, correctionsError, openCity, readCity } from './reader.js'
+import { CORRECTED, correctedListError, enhancementError, isEnhanced, openCity, readCity } from './reader.js'
 import { apart, asMapped, drawnRoads } from './road-room.js'
 import { listOf } from './lists.js'
 import { edgeStates } from './segments.js'
@@ -17,7 +17,7 @@ const file = path => { const bytes = readFileSync(new URL(`../testdata/${path}.c
 test('the reader gives what the bake has corrected', async () => {
   const { header, layers } = await readCity(file('golden/corrected'))
   const [houses, roads, trees] = ['buildings', 'segments', 'trees'].map(name => layers.find(l => l.name === name))
-  assert.equal(header.corrections, true)
+  assert.deepEqual([header.format_version, header.data_enhancement, isEnhanced(header)], [1, true, true])
   assert.deepEqual(houses.columns.spans, [[1], [0, 2, 0, 30, 11, 0, 1000, 13600, -100, 16400, -100], []])
   assert.deepEqual(trees.columns.spans, [[-9, 31], []])
   // after the spans of the data, and by the vertices a line has with the points along its deck
@@ -40,8 +40,11 @@ test('corrections that are not whole are refused by both ways of reading', async
   // a mouth of one point is none
   for (const list of [[3], [0, 1, 0, 45, 6, 0, 1000, 1, 1], [0, 2, 0, 45, 6, 0, 1000, 1, 1, 2]]) assert.ok(wrong(1, list), String(list))
   assert.ok(wrong(6, [1]))
-  assert.deepEqual([{}, { corrections: false }, { corrections: true }].map(correctionsError), [null, null, null])
-  assert.match(correctionsError({ corrections: 1 }), /corrections/)
+  const of = (format_version, data_enhancement) => ({ format_version, ...(data_enhancement !== undefined && { data_enhancement }) })
+  assert.deepEqual([of(0), of(0, 1), of(1, false), of(1, true)].map(enhancementError), [null, null, null, null])
+  for (const header of [of(1), of(1, 1)]) assert.match(enhancementError(header), /data_enhancement/)
+  // a file of version 0 was made before there was any
+  assert.deepEqual([of(0), of(0, true), of(1, false), of(1, true)].map(isEnhanced), [false, false, false, true])
 })
 
 test('the lines of the data come out of a corrected layer as they were', () => {

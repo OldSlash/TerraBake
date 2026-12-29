@@ -37,6 +37,22 @@ the page as well as in the console.
 - **WHEN** a city file is dropped onto the folder list
 - **THEN** the list is hidden and the file is drawn
 
+### Requirement: Maps without enhanced data
+
+The viewer SHALL draw a joined map of version 0 or 1, or a set of tiles, whose data are not enhanced as its data stand, and SHALL say once, in the page's language, that
+its data are not enhanced and which command does that, with the path of the map or of the set's folder, until the reader closes it. It SHALL say nothing of a map or a set with
+enhanced data, of a single tile, or with `still=1`. Of a line that enhanced tiles have in pieces it SHALL draw the corrections of every piece.
+
+#### Scenario: Old map opened
+
+- **WHEN** `?file=/data/baked/boston.city.parquet` names a file of version 0
+- **THEN** the map is drawn, and the page shows `terrabake enhance data/baked/boston.city.parquet`
+
+#### Scenario: Set opened
+
+- **WHEN** `?file=/data/baked/boston/set.json` names a set whose data are not enhanced
+- **THEN** its tiles are drawn, and the page shows `terrabake enhance data/baked/boston`
+
 ### Requirement: Buildings drawn
 
 The viewer SHALL draw each building as its outline extruded from its lower height to its

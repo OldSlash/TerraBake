@@ -1,22 +1,22 @@
 {
   "files": {
     "joined/synthetic.NOTICE.txt": "1c209512fd8ff990e986e3e81dd3bec65393c6364b3f8e1cade2c0cd3d1a8cdd",
-    "joined/synthetic.city.parquet": "b963bc8e34aa60923bd08d4fe2f67c532b7bcfe599db97dadceb07223be01e21",
+    "joined/synthetic.city.parquet": "a8d7571d7d1ae71450cec431103777a8cf776a1bffe53d57408f7aff5ad8a0b3",
     "tiles/synthetic.NOTICE.txt": "000fadffeac5d32c82aca466788430a5094e2680b6fbc70be0f6ac540dd960a2",
-    "tiles/synthetic.city.parquet": "b963bc8e34aa60923bd08d4fe2f67c532b7bcfe599db97dadceb07223be01e21",
+    "tiles/synthetic.city.parquet": "a8d7571d7d1ae71450cec431103777a8cf776a1bffe53d57408f7aff5ad8a0b3",
     "tiles/synthetic.ids.tsv": "b182c484660f8d74c5894831af7d13c3ebf8572e1ebce3ad5a270932fb8e3b3b",
     "tiles/synthetic/NOTICE.txt": "838b3b097f88ba236639cfd1dacbf5f3a4a196fc76fc62ddc5723476fd648f69",
     "tiles/synthetic/set.json": "e64488e8a84552bf3f4b65fddeadc11f5b852086c956d32eb36cbf53a5718145",
-    "tiles/synthetic/tiles/-1_-1.city.parquet": "7e9dfd8c997918b6ccb9a7aa64eb266bc0914ae28f8988888a33e87eb5aa2d72",
+    "tiles/synthetic/tiles/-1_-1.city.parquet": "c66230a792aadd348f4a3a95b3c1741882d85c1b923c3ef7ee45aa5f6d40d353",
     "tiles/synthetic/tiles/-1_-1.ids.tsv": "d37427f4709c18be84c0a918b9b1d63f777d6774c1f55e74c474f53eed5018fc",
     "tiles/synthetic/tiles/-1_-1.sources.parquet": "237b8ee34fefe81b3a07c4f87d5a6da2028bf65f17fc5f2af1beae3f6fa30561",
-    "tiles/synthetic/tiles/-1_0.city.parquet": "45212419a597529d8947a06ba4b507c487de0100506be7d0f090e5b867ed16b0",
+    "tiles/synthetic/tiles/-1_0.city.parquet": "e06363933d3aba661812aba283dfbd3db922caec430a6f9b58d573266c8a544e",
     "tiles/synthetic/tiles/-1_0.ids.tsv": "9c6d4922da48264ee9ed9cee05ba3e2c917117ced2bdec32ac352cfc5ac694e8",
     "tiles/synthetic/tiles/-1_0.sources.parquet": "f736e6d6cf7a59631881154ea1d4db82cf0adc0a48d75869cd7a39b2b7c672aa",
-    "tiles/synthetic/tiles/0_-1.city.parquet": "2a0694f2d2fa3c1827a5965ef13535e726b77ddac08355883f3650373ba09f35",
+    "tiles/synthetic/tiles/0_-1.city.parquet": "d9d6676749f56061d12299d91027033c5e65677b21d1b023cc0452f1f894155f",
     "tiles/synthetic/tiles/0_-1.ids.tsv": "afca48718fa02e562ceadb71eb180f8d207387f17a91f3c805caca7795ac2f19",
     "tiles/synthetic/tiles/0_-1.sources.parquet": "a066b054f20ca295dba8d1b782ad0ee7349dcb48ad05814685ba625fb832c49d",
-    "tiles/synthetic/tiles/0_0.city.parquet": "1b7bc5863ac9950dcddfc08b1b9afc5866ff6d2c0b9cce8259ccd8425a6bc7ff",
+    "tiles/synthetic/tiles/0_0.city.parquet": "9d72f2f38eb112f1d4fc1d49b63b6f9374a5e67ad9a3be762d0ed652bfdf9158",
     "tiles/synthetic/tiles/0_0.ids.tsv": "6ab6ea13834c66740143a77b046f46b9980661a8d63e886a8b85e900c1c28813",
     "tiles/synthetic/tiles/0_0.sources.parquet": "fd00baa733cfcde14e8ec5c5f9bebb0955c6da973d00aa25edcb104fbea4b26c"
   },
@@ -203,10 +203,10 @@
       "sizes": {
         "bytes_per_building": 542.333,
         "bytes_per_building_vertex": 135.583,
-        "bytes_per_km2": 2177.6,
+        "bytes_per_km2": 2179.2,
         "bytes_per_line_vertex": 175.583,
-        "file_bytes": 34841,
-        "header_bytes": 25130,
+        "file_bytes": 34868,
+        "header_bytes": 25157,
         "layers": {
           "buildings": {
             "columns": {
@@ -1133,10 +1133,10 @@
       "sizes": {
         "bytes_per_building": 542.333,
         "bytes_per_building_vertex": 135.583,
-        "bytes_per_km2": 2177.6,
+        "bytes_per_km2": 2179.2,
         "bytes_per_line_vertex": 175.583,
-        "file_bytes": 34841,
-        "header_bytes": 25130,
+        "file_bytes": 34868,
+        "header_bytes": 25157,
         "layers": {
           "buildings": {
             "columns": {
@@ -2623,10 +2623,10 @@
       "sizes": {
         "bytes_per_building": 530.0,
         "bytes_per_building_vertex": 132.5,
-        "bytes_per_km2": 3205.1,
+        "bytes_per_km2": 3211.9,
         "bytes_per_line_vertex": 109.967,
-        "file_bytes": 51282,
-        "header_bytes": 40865,
+        "file_bytes": 51390,
+        "header_bytes": 40973,
         "layers": {
           "buildings": {
             "columns": {
@@ -3288,9 +3288,9 @@
         "side_files_bytes": 5475,
         "tiles": {
           "count": 4,
-          "largest_bytes": 15172,
-          "median_bytes": 12704.0,
-          "smallest_bytes": 10702,
+          "largest_bytes": 15199,
+          "median_bytes": 12731.0,
+          "smallest_bytes": 10729,
           "without_features": 0
         }
       },

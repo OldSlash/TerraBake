@@ -7,7 +7,7 @@
 // footer of a file that has no others. Whatever is not in order is left to `openCity`, which tells it.
 import { parquetMetadata } from './vendor/hyparquet/src/index.js'
 import { readVarInt } from './vendor/hyparquet/src/thrift.js'
-import { checkRawFooter, checkSchema, footerOf, groupsOf, num, openCity, readHeader, rowsOf } from './reader.js'
+import { checkRawFooter, checkSchema, footerOf, groupsOf, isEnhanced, num, openCity, readHeader, rowsOf } from './reader.js'
 import { chunksOf, columnsOf } from './columns.js'
 
 const AT_ONCE = 4
@@ -103,7 +103,7 @@ function inParts (buffer) {
   if (rows !== num(none.num_rows)) throw new Other()
   const all = new Float64Array(chunks.reduce((n, part) => n + part.length, 0))
   chunks.reduce((at, part) => { all.set(part, at); return at + part.length }, 0)
-  return { buffer, metadata: null, header, groups, table: { corrections: Boolean(header.corrections), columns: columnsOf(none), chunks: all, groups: groups.map(({ layer, block, rows }) => ({ layer, block, rows })) } }
+  return { buffer, metadata: null, header, groups, table: { enhanced: isEnhanced(header), columns: columnsOf(none), chunks: all, groups: groups.map(({ layer, block, rows }) => ({ layer, block, rows })) } }
 }
 
 /** A city file opened as `openCity` does, its rows not yet read, with the table the threads read them by in

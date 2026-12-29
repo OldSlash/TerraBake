@@ -74,7 +74,13 @@ pub const OVER_WAY: u8 = 1;
 /// The same of a station over a street.
 pub const OVER_HALL: u8 = 2;
 /// The header field of a file whose data were corrected.
-pub const CORRECTIONS: &str = "corrections";
+pub const ENHANCEMENT: &str = "data_enhancement";
+/// The versions of a city file: the one written, and the oldest that is read. From 1 on the header says whether the data are enhanced
+/// (`ENHANCEMENT`); of a file of version 0 they never are.
+pub const CITY_VERSION: i64 = 1;
+pub const OLDEST_CITY_VERSION: i64 = 0;
+/// That of a terrain file.
+pub const TERRAIN_VERSION: i64 = 0;
 /// The kinds of the spans that hold corrections of a line, the first of all of them. Their vertices are those the line has
 /// once the long edges of its decks are divided.
 /// What goes on beside an edge of a deck.

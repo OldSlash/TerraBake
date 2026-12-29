@@ -235,7 +235,7 @@ fn segments_city() -> (Value, Vec<Layer>) {
 /// each, two trees. `broken`: a mouth without its last place, a tree with one number, or a span that ends before it begins.
 fn corrected_city(broken: Option<&str>) -> (Value, Vec<Layer>) {
     let mut h = base_header();
-    h["corrections"] = json!(true);
+    h["data_enhancement"] = json!(true);
     let mut houses = layer(
         1,
         vec![

@@ -169,22 +169,7 @@ export function withPoints (layer, unit) {
 function shift (layer, unit, f, shifts, x, y) {
   const { partOffsets, vertexOffsets } = layer
   const v0 = vertexOffsets[partOffsets[f]]
-  const last = vertexOffsets[partOffsets[f + 1]] - 1 - v0
-  if (shifts.length === 1 && shifts[0][2] === 0) shifts[0][2] = last
-  const by = new Float64Array(last + 1)
-  const long = v => Math.hypot(layer.x[v0 + v + 1] - layer.x[v0 + v], layer.y[v0 + v + 1] - layer.y[v0 + v])
-  shifts.forEach(([own, from, to], k) => {
-    by.fill(own, from, to + 1)
-    if (!k) return
-    const [before, , left] = shifts[k - 1]
-    let all = 0
-    for (let v = left; v < from; v++) all += long(v)
-    let gone = 0
-    for (let v = left + 1; v < from; v++) {
-      gone += long(v - 1)
-      by[v] = before + (own - before) * (gone / all)
-    }
-  })
+  const by = offsets(layer, f, shifts)
   for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
     for (let v = vertexOffsets[p]; v < vertexOffsets[p + 1]; v++) {
       const own = by[v - v0]
@@ -199,6 +184,134 @@ function shift (layer, unit, f, shifts, x, y) {
       y[v] = layer.y[v] + dx / length * own / unit
     }
   }
+}
+
+// How many metres each vertex of a line goes to the left by `shifts` (`shift`).
+function offsets ({ x, y, partOffsets, vertexOffsets }, f, shifts) {
+  const v0 = vertexOffsets[partOffsets[f]]
+  const last = vertexOffsets[partOffsets[f + 1]] - 1 - v0
+  if (shifts.length === 1 && shifts[0][2] === 0) shifts[0][2] = last
+  const by = new Float64Array(last + 1)
+  const long = v => Math.hypot(x[v0 + v + 1] - x[v0 + v], y[v0 + v + 1] - y[v0 + v])
+  shifts.forEach(([own, from, to], k) => {
+    by.fill(own, from, to + 1)
+    if (!k) return
+    const [before, , left] = shifts[k - 1]
+    let all = 0
+    for (let v = left; v < from; v++) all += long(v)
+    let gone = 0
+    for (let v = left + 1; v < from; v++) {
+      gone += long(v - 1)
+      by[v] = before + (own - before) * (gone / all)
+    }
+  })
+  return by
+}
+
+/**
+ * What is drawn of a line that tiles have in pieces, for the line as it is joined: the list of the column `DRAWN`. `pieces`, one after the other, and
+ * `line`: { parts: [[xs, ys], ...], spans, zs }, the pieces with `drawn`, their own lists. Every list counts the vertices of its own piece with the points along its
+ * decks, which the joined line has in other places; so each is laid along the way and read off again at the vertices of the line.
+ */
+export function drawnOfPieces (pieces, line, unit) {
+  const list = pieces[0].drawn ?? []
+  // what is said of every piece as a whole, and the same of each, is so of the line
+  if (pieces.every(({ drawn }) => (drawn?.length ?? 0) === list.length && list.every((v, k) => v === drawn[k] && (k % SPAN_FIELDS < 2 || !v)))) return list
+  const { shift: SHIFT, east: EAST, north: NORTH, beside: BESIDE, width: WIDE } = CORRECTED
+  // the line with its points: how far along the way each vertex lies, and where its parts begin
+  const along = ({ parts, spans, zs }) => {
+    if (!spans?.length) {
+      const [begins, at] = [new Set(), []]
+      for (const [xs, ys] of parts) {
+        begins.add(at.length)
+        for (let v = 0; v < xs.length; v++) at.push(at.length ? at[at.length - 1] + (v && Math.hypot(xs[v] - xs[v - 1], ys[v] - ys[v - 1])) : 0)
+      }
+      const x = parts.length > 1 ? parts.flatMap(([xs]) => xs) : parts[0][0]
+      const y = parts.length > 1 ? parts.flatMap(([, ys]) => ys) : parts[0][1]
+      return { layer: { x, y, partOffsets: [0, parts.length], vertexOffsets: [...begins, at.length] }, begins, at }
+    }
+    const layer = withPoints({ featureCount: 1, partOffsets: [0, parts.length], vertexOffsets: parts.reduce((all, [xs]) => [...all, all.at(-1) + xs.length], [0]), x: parts.flatMap(([xs]) => xs), y: parts.flatMap(([, ys]) => ys), columns: { spans: [spans ?? []], zs: [zs ?? []] } }, unit)
+    const begins = new Set(Array.from(layer.vertexOffsets).slice(0, -1))
+    const at = [0]
+    for (let v = 1; v < layer.x.length; v++) at.push(at[v - 1] + (begins.has(v) ? 0 : Math.hypot(layer.x[v] - layer.x[v - 1], layer.y[v] - layer.y[v - 1])))
+    return { layer, begins, at }
+  }
+  const places = [] // of every vertex of the pieces [along the way, metres to the left, east, north]
+  const edges = [] // and of every edge [from, to, width, bits]
+  let from = 0
+  for (const { drawn, ...piece } of pieces) {
+    const { layer, at } = along(piece)
+    const last = at.length - 1
+    const [shifts, widths, bits, east, north] = [[], new Int32Array(last), new Int32Array(last), new Int32Array(last + 1), new Int32Array(last + 1)]
+    for (let i = 0; i < (drawn?.length ?? 0); i += SPAN_FIELDS) {
+      const [kind, value, a, b] = drawn.slice(i, i + SPAN_FIELDS)
+      if (kind === SHIFT) shifts.push([value, a, b])
+      else if (kind === EAST) east[a] = value
+      else if (kind === NORTH) north[a] = value
+      else (kind === WIDE ? widths : bits).fill(value, a, b || last)
+    }
+    const by = offsets(layer, 0, shifts)
+    at.forEach((s, v) => {
+      places.push([from + s, by[v], east[v], north[v]])
+      if (v < last) edges.push([from + s, from + at[v + 1], widths[v], bits[v]])
+    })
+    from += at[last]
+  }
+  const { begins, at } = along(line)
+  const last = at.length - 1
+  // the way of the joined line is a little shorter where a cut had put a point beside it
+  const scale = at[last] ? from / at[last] : 1
+  const out = []
+  const runs = (kind, values) => {
+    for (let k = 0; k < values.length;) {
+      let end = k
+      while (end + 1 < values.length && values[end + 1] === values[k]) end++
+      if (values[k]) out.push(kind, values[k], k, end + 1)
+      k = end + 1
+    }
+  }
+  let e = 0
+  const own = []
+  for (let v = 0; v < last; v++) {
+    const middle = (at[v] + at[v + 1]) / 2 * scale
+    while (e + 1 < edges.length && edges[e][1] < middle) e++
+    own.push(edges[e])
+  }
+  runs(BESIDE, own.map(edge => edge[3]))
+  runs(WIDE, own.map(edge => edge[2]))
+  let p = 0
+  const there = at.map((s, v) => {
+    s *= scale
+    const NEAR = 0.5 // units
+    // of two parts that follow one another the second begins where the first ends
+    if (begins.has(v)) while (p + 1 < places.length && places[p + 1][0] <= s + NEAR) p++
+    else while (p + 1 < places.length && places[p][0] < s - NEAR) p++
+    const [q, before] = [places[p], places[Math.max(0, p - 1)]]
+    if (q[0] <= s + NEAR || q === before) return q
+    const t = (s - before[0]) / (q[0] - before[0])
+    return [s, before[1] + t * (q[1] - before[1]), 0, 0]
+  })
+  const shifts = there.map(([, by]) => Math.round(by))
+  if (shifts.some(Boolean)) {
+    const first = shifts.findIndex(Boolean)
+    const end = shifts.findLastIndex(Boolean)
+    const whole = shifts.every(value => value === shifts[0])
+    if (whole) out.push(SHIFT, shifts[0], 0, 0)
+    else {
+      for (let k = first; k <= end;) {
+        let to = k
+        while (to < end && shifts[to + 1] === shifts[k]) to++
+        out.push(SHIFT, shifts[k], k, to)
+        k = to + 1
+      }
+      // the first vertex by itself, which alone would stand for the whole line
+      if (end === 0) out.push(SHIFT, 0, 1, 1)
+    }
+  }
+  there.forEach(([, , east, north], v) => {
+    if (east || north) out.push(EAST, east, v, v, NORTH, north, v, v)
+  })
+  return out
 }
 
 // The spans of a feature with the widths of the edges that have a new one, in decimetres.

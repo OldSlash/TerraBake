@@ -46,9 +46,9 @@ the set's report.
 - **THEN** the terrain tiles, their notice and report and the terrain part of `set.json`
   stay, and no city tile is left
 
-### Requirement: Data corrected in the joined file
+### Requirement: Data enhanced in the joined file
 
-With `[corrections] enabled = true`, the default, a join SHALL correct the data over the whole
+With `[data_enhancement] enabled = true`, the default, a join SHALL correct the data over the whole
 map before the file is encoded and mark the file ("Corrected data" of the city file format): the
 widths and places of streets and decks, what stands over a street or ends under a deck, the
 mouths of passages, and the mapped trees on ways, in houses and in water. The tiles SHALL keep the
@@ -56,15 +56,51 @@ data as they stand. The result SHALL NOT depend on the number of threads or the 
 SHALL count what was corrected. With `enabled = false` the joined file SHALL hold the data as the
 tiles have them.
 
-#### Scenario: Correction on
+#### Scenario: Enhancement on
 
-- **WHEN** a set is joined with the corrections on, by `terrabake join` or by the bake
-- **THEN** both files are the same, their header holds `corrections` true, and no tile changed
+- **WHEN** a set is joined with the enhancement on, by `terrabake join` or by the bake
+- **THEN** both files are the same, their header holds `data_enhancement` true, and no tile changed
 
-#### Scenario: Correction off
+#### Scenario: Enhancement off
 
 - **WHEN** the same set is joined with `enabled = false`
-- **THEN** the header holds no `corrections`, and lines, buildings and points are those of the tiles
+- **THEN** the header holds `data_enhancement` false, and lines, buildings and points are those of the tiles
+
+### Requirement: Older maps enhanced afterwards
+
+`terrabake enhance <file>...` SHALL take joined city files of any version that is read whose data are not enhanced and write each under its
+own name into another folder, `enhanced` beside it or that of `--out`: the same bytes a join with the enhancement on gives
+from the same rows, with copies of the map's terrain, notices and reports, the notice and the report saying what was done. The
+given file SHALL stay as it is. It SHALL refuse a tile by itself, a file whose data are enhanced already, and a file that is there already
+unless `--force` is given, and SHALL never write over the given one. It SHALL need neither the fetched data nor the tiles.
+
+#### Scenario: Old map
+
+- **WHEN** a map joined without the enhancement is given
+- **THEN** the written city file is the one a join of the same tiles with it writes, byte for byte
+
+#### Scenario: Second time
+
+- **WHEN** a map with enhanced data is given
+- **THEN** the command fails, saying that they are enhanced already
+
+### Requirement: Sets of tiles enhanced
+
+`terrabake enhance <folder>...` SHALL take the folder of a point set or of the grid and write the set, with the data of every city tile
+enhanced, into a folder of the same name in another folder, `enhanced` beside it or that of `--out`, with copies of its terrain tiles and notices; its
+`set.json` SHALL hold `data_enhancement` true. The set itself SHALL stay as it is. A line that tiles have in pieces SHALL be corrected as a whole,
+so that its pieces meet at the border of two tiles. A set wider than 14 km SHALL be done in windows of 8 km, each with what lies 3 km around it. A set that is enhanced, and one that is there already unless `--force` is
+given, SHALL be refused, and so SHALL a join of enhanced tiles.
+
+#### Scenario: Set of an area
+
+- **WHEN** the set of an area is enhanced whose joined map is enhanced too
+- **THEN** both have the same houses and trees
+
+#### Scenario: Road across a border
+
+- **WHEN** a road moved to its left is cut by the border of two tiles of one window
+- **THEN** both pieces have the same place there
 
 ### Requirement: One system only
 

@@ -8,12 +8,13 @@ header box.0 10
 header box.1 50
 header box.2 f64:4024333333333333
 header box.3 f64:40490ccccccccccd
+header data_enhancement false
 header extent_m.0 0
 header extent_m.1 0
 header extent_m.2 2000
 header extent_m.3 2000
 header format "citymap"
-header format_version 0
+header format_version 1
 header layers.walls 7
 header license "ODbL-1.0"
 header release "2099-01-01.0"

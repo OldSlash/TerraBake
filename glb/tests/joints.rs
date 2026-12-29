@@ -136,7 +136,9 @@ fn flag(yes: bool) -> f64 {
 /// Rows of numbers, the least first.
 fn in_order(rows: impl Iterator<Item = Vec<f64>>) -> Vec<f64> {
     let mut rows: Vec<Vec<f64>> = rows.collect();
-    rows.sort_by(|a, b| a.partial_cmp(b).expect("numbers"));
+    // (the last bits of a place are another's in the viewer)
+    let rough = |row: &[f64]| row.iter().map(|v| (v * 1e6).round()).collect::<Vec<_>>();
+    rows.sort_by(|a, b| rough(a).partial_cmp(&rough(b)).expect("numbers"));
     rows.concat()
 }
 

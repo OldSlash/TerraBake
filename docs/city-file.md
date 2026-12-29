@@ -37,8 +37,8 @@
   memory by the `parquet` crate's writer (`Writer` of `native/arrow_writer.rs`), and as each
   row group is flushed `Encoder::push` takes the CRC-32 of the bytes it added, from its
   first column chunk over the total stored size of its chunks. `city` adds `layers` and
-  `settings.zstd_level` to the header, `Encoder::finish` adds `row_groups`, `format` and
-  `format_version` and stores the header as JSON with sorted keys (`header` of
+  `settings.zstd_level` to the header, `Encoder::finish` adds `row_groups`, `format`,
+  `format_version` and, where it is missing, `data_enhancement` false, and stores the header as JSON with sorted keys (`header` of
   `native/canonical.rs`). `verify_file` of `reader/src/select.rs` checks every stored
   group's range and CRC-32 against a file on disk. `rewrite_header` sets header fields of a
   written file and writes only the key-value pairs of its footer and the footer's length
@@ -102,7 +102,7 @@
   spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered, 7 what a bridge
   is built as: 1 arch, 2 humpback, 3 beam, 4 truss, 5 suspension, 6 cable-stayed, 7 an arch of stone or from before 1860, 8 an arch of
   steel or concrete or from after 1920; a file
-  without it says nothing of its bridges; 8 to 12 in a file with corrections, below), the height of
+  without it says nothing of its bridges; 8 to 12 in a file with enhanced data, below), the height of
   every vertex in decimetres (`zs`, empty when every height is 0) and a one-way flag
   (`oneway`). With the road graph they also carry `node_vertex` and `node` (lists of
   integers, both or neither): the vertex of each node of the row, counted over its vertices
@@ -117,9 +117,12 @@
   unique; not by its height, since the rows meeting at a node may hold it at different
   heights (a footway on the ground beside a deck's ramp, a portal). The viewer reads the
   columns, draws nothing from them and leaves them out when it merges tiles.
-- Corrected data. A joined file whose data the bake has corrected ([bake-layers.md](bake-layers.md#corrections-of-the-whole-map))
-  holds `corrections: true` in its header, and what was corrected in lists of the column `spans`; a tile, a grid strip and a
-  file joined without the corrections hold neither. No column is added, for each costs a city some 20 KB in the footer, which names it in
+- Versions. The bake writes city files of version 1 (`CITY_VERSION` of `reader/src/lib.rs`), and both readers read version 0 too (`OLDEST_CITY_VERSION`,
+  `OLDEST_VERSION` of `viewer/reader.js`). From 1 on the header says in `data_enhancement` whether the data are enhanced; those of a file of version 0
+  never are. Rows and columns are else the same. Terrain files have version 0.
+- Corrected data. A joined file whose data are enhanced ([bake-layers.md](bake-layers.md#corrections-of-the-whole-map)), and a tile of a set that
+  `terrabake enhance` wrote, holds `data_enhancement: true` in its header, and what was corrected in lists of the column `spans`; a tile as it is baked and a
+  file joined without the enhancement say false and hold none. No column is added, for each costs a city some 20 KB in the footer, which names it in
   every row group.
   - **Segments.** Everything else of a row stays as the data have it: the places, by which lines meet, the heights, and the spans of
     kinds 1 to 7, among them the width the data state (4). By these goes what must not change with a house or a tree beside the
@@ -141,6 +144,8 @@
     last there is none. A vertex goes square to the way from the vertex before it to the one behind it in its part, all in their places of the data; of a
     vertex in two stretches the later span counts, and kinds 11 and 12 are added after it. `road_room::corrected` of `glb/` and `drawnRoads` of
     `viewer/road-room.js` read them so. The bake reckons with whole centimetres, so nothing is lost in the file.
+    A piece of a line in a tile counts its own vertices, with the points of its own divided edges. A reader that joins the pieces lays the spans of each along
+    the way and reads them off again at the vertices of the whole line (`drawnOfPieces` of `viewer/road-room.js`).
   - **Buildings.** `height_dm` and `min_height_dm` hold the corrected top and foot. `spans` holds nothing for a building of which there is nothing to
     say, else a number, 1 for one that stands over a street or ends under a deck (foot 0) by a correction, 2 for a station over a
     street, 0 for any other, and then the mouths of passages in its walls, one after the other: the number of points n, the height of the foot over the
@@ -150,7 +155,7 @@
   - **Trees.** A tree lies at its corrected place. `spans` holds nothing for one that was not moved, else two integers: how far east and north from there, in units, the
     place lies it is mapped at, from which its shape comes.
 
-  Measured on this machine, against the same files without corrections: Bangkok +196 KB (4.2 %), Tokyo +241 (4.0), Osaka +253 (3.9), Kamikōchi
+  Measured on this machine, against the same files without the enhancement: Bangkok +196 KB (4.2 %), Tokyo +241 (4.0), Osaka +253 (3.9), Kamikōchi
   +0.1 (0.0), Boston +138 (3.8), the five together 21.14 to 21.97 MB (3.9 %). The corrected widths take 1.06 of these, houses and mouths 0.36, trees 0.16,
   kind 8 0.06 and the shifts the rest; two numbers a vertex in place of a shift a stretch would have cost
   some 5 % more, and the points of divided edges 0.4.

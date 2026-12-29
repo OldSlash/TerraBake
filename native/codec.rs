@@ -125,7 +125,12 @@ impl Encoder {
     pub fn finish(self, mut h: Value, kind: &str) -> Result<Vec<u8>> {
         h["row_groups"] = Value::Array(self.groups);
         h["format"] = json!(kind);
-        h["format_version"] = json!(0);
+        let city = kind == "citymap";
+        h["format_version"] = json!(if city { CITY_VERSION } else { TERRAIN_VERSION });
+        // every city file says whether its data are enhanced
+        if city && !h[ENHANCEMENT].is_boolean() {
+            h[ENHANCEMENT] = json!(false);
+        }
         self.writer
             .finish(Some((kind, &canonical::header(&h)?)), |data| {
                 Ok(data.to_vec())
@@ -133,7 +138,7 @@ impl Encoder {
     }
 }
 pub fn city(rows: &[Row], mut h: Value, graph: bool, level: i32) -> Result<Vec<u8>> {
-    let corrected = h[CORRECTIONS] == true;
+    let corrected = h[ENHANCEMENT] == true;
     let s = schema(rows, graph, corrected);
     let mut enc = Encoder::new(s.clone(), level)?;
     h["layers"] = json!({});

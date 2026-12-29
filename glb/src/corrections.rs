@@ -21,7 +21,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use terrabake_reader::{CORRECTIONS, OVER_HALL, OVER_WAY, Row};
+use terrabake_reader::{ENHANCEMENT, OVER_HALL, OVER_WAY, Row};
 
 /// How many things were corrected, for the report of a bake.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,7 +147,7 @@ pub fn correct(
         }
         out.push(row);
     }
-    header[CORRECTIONS] = true.into();
+    header[ENHANCEMENT] = true.into();
     Ok((out, counts))
 }
 

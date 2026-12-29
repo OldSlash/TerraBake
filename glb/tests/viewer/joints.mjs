@@ -42,7 +42,7 @@ const [viewer, cityFile, terrainFile, east, north, ...lists] = process.argv.slic
 const load = name => import(pathToFileURL(join(resolve(viewer), name)))
 const { deckGround } = await load('deck-ground.js')
 const { deckFloors } = await load('deck-floor.js')
-const [{ Pool }, { openCity, readCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { apart, asMapped, drawnRoads }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { LEVEL, carriedBases, levelLine, segmentBases }, { shapedGround, streetsOf }, { readTerrain }, { waterTest }, { junctionsOf, withStreets, openingsOf: surfacesOver }, { mouthsOf }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'shape.js', 'terrain.js', 'water.js', 'junctions.js', 'openings.js'].map(load))
+const [{ Pool }, { isEnhanced, openCity, readCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { apart, asMapped, drawnRoads }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { LEVEL, carriedBases, levelLine, segmentBases }, { shapedGround, streetsOf }, { readTerrain }, { waterTest }, { junctionsOf, withStreets, openingsOf: surfacesOver }, { mouthsOf }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'shape.js', 'terrain.js', 'water.js', 'junctions.js', 'openings.js'].map(load))
 
 const bytes = path => {
   const data = readFileSync(path)
@@ -75,7 +75,7 @@ async function layerOfFile () {
   const [built, wet, known] = [1, 3, 9].map(code => groups.some(g => g.layer === code)) // the codes of houses, areas of water and points of roads
   await held.want([...(wet ? ['layer:water_areas'] : []), ...(built ? ['layer:buildings'] : []), ...(known ? ['layer:road_points'] : [])])
   const read = await readCity(city)
-  const all = mergeLayers([header.corrections ? { ...read, layers: read.layers.map(l => (l.code === 2 ? asMapped(l) : l)) } : read], origin)
+  const all = mergeLayers([isEnhanced(header) ? { ...read, layers: read.layers.map(l => (l.code === 2 ? asMapped(l) : l)) } : read], origin)
   const [layer, drawn] = apart(all.find(l => l.code === 2))
   const [water, lines] = [3, 4].map(code => all.find(l => l.code === code) ?? null)
   const points = known && unpackLayer(held.get('layer:road_points'))
@@ -166,7 +166,8 @@ const every = l => Array.from({ length: l.featureCount }, (_, f) => f)
 const told = h => houses?.columns?.spans?.[h] ?? houses?.columns?.spans?.get?.(h) ?? []
 const over = houses?.columns?.spans ? every(houses).filter(h => told(h)[0] > 0) : []
 const open = once('open', () => ({ halls: over.filter(h => told(h)[0] === 2), mouths: houses?.columns?.spans ? mouthsOf(houses, unit) : [] }))
-const inOrder = rows => rows.sort((a, b) => { const k = a.findIndex((v, n) => v !== b[n]); return k < 0 ? 0 : a[k] - b[k] }).flat()
+const rough = v => Math.round(v * 1e6) // the last bits of a place are another's in the export
+const inOrder = rows => rows.sort((a, b) => { const k = a.findIndex((v, n) => rough(v) !== rough(b[n])); return k < 0 ? 0 : a[k] - b[k] }).flat()
 const stood = once('stood', () => {
   const { own, base } = standing()
   const groundAt = surface && ((x, y) => surface.heightAt(x, y))

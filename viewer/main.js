@@ -22,7 +22,7 @@
 import * as THREE from 'three'
 import { MapControls } from './vendor/three/controls/MapControls.js'
 import { SOURCE_COLOURS } from './mesh.js'
-import { HEIGHT_SOURCES } from './reader.js'
+import { HEIGHT_SOURCES, isEnhanced } from './reader.js'
 import { CityLighting, dropMaps } from './lighting.js'
 import { ViewMotion } from './motion.js'
 import { landscapeSky } from './landscape.js'
@@ -133,6 +133,27 @@ const lightThreads = () => (navigator.deviceMemory > 4 ? 3 : 2)
 const LIGHT_PIXELS = 1e6
 // How long a map begun for a card the pointer rested on is kept while nobody opens it.
 const AHEAD_MS = 15000
+
+// A map or a set of tiles whose data are not enhanced is drawn as they stand: what to do about that, until it is closed.
+function showHint ({ header, set, name }, { file }) {
+  if (set ? set.enhanced : !header || header.tile || isEnhanced(header)) return
+  const box = $('hint')
+  const text = document.createElement('p')
+  const command = document.createElement('code')
+  command.textContent = ['terrabake', 'enhance', file?.startsWith('/') ? decodeURI(file).slice(1).replace(/\/set\.json$/, '') : name].join(' ')
+  const close = document.createElement('button')
+  close.type = 'button'
+  close.textContent = '×'
+  close.addEventListener('click', () => { box.hidden = true })
+  const tell = () => {
+    text.textContent = say('page.enhance')
+    close.ariaLabel = close.title = say('page.enhance.close')
+  }
+  tell()
+  onLanguage(tell)
+  box.replaceChildren(text, command, close)
+  box.hidden = false
+}
 
 function makeRenderer ({ still }, light) {
   // without an alpha of its own: the soft edges of the trees would let the page shine through
@@ -665,7 +686,7 @@ async function main () {
   pool ??= new Pool(threads)
   const [{ source, forward, cam, now: first }] = await Promise.all([ahead?.begun ?? begin(window.location.search, { params, light, pool, viewsRead, dropped }), named])
   state.file = source.name
-  state.corrections = Boolean(source.header?.corrections) // whether the bake has corrected its data
+  state.enhanced = source.set ? source.set.enhanced : Boolean(source.header && isEnhanced(source.header)) // whether its data are enhanced
   const hashed = sha256(source.bytes).then(hash => { state.sha256 = hash })
   if (source.glb) {
     pool.close()
@@ -1509,6 +1530,7 @@ async function main () {
       root.dataset.state = 'ready'
       loading.done()
       showNewArea(params, targetNow, system).catch(fail)
+      if (!params.still) showHint(source, params)
       if (params.still) pool.rest()
       else makeReady().catch(fail)
     })

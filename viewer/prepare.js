@@ -12,7 +12,7 @@
 
 import { Few, Flags, lengthOf, listOf, Lists, mostly, Nulls, pickRows, Some } from './lists.js'
 import { THREE } from './three-of-page.js'
-import { LAYER_NAMES, ROAD_CLASSES, WATER_LINE_KINDS, asCityFileError, finishCity, joinLayers, openCity, readCityGroups } from './reader.js'
+import { LAYER_NAMES, ROAD_CLASSES, WATER_LINE_KINDS, asCityFileError, finishCity, isEnhanced, joinLayers, openCity, readCityGroups } from './reader.js'
 import { readPacked, tableOf } from './columns.js'
 import { joinTerrain, openTerrain, readTerrainBlocks, terrainAnchorProblem } from './terrain.js'
 import { SetError, mergeLayers } from './tiles.js'
@@ -703,7 +703,7 @@ export function planSteps (task) {
           }
         }
         read.push(...layers)
-        cities.push({ header: { unit_m: unit }, layers: checked && headerOf(k).corrections ? layers.map(asMapped) : layers })
+        cities.push({ header: { unit_m: unit }, layers: checked && isEnhanced(headerOf(k)) ? layers.map(asMapped) : layers })
       })
       const [merged] = mergeLayers(cities, origin)
       const out = merged ? packLayer(merged) : null
@@ -742,7 +742,7 @@ export function planSteps (task) {
 
   // the roads as the pieces of the files have them, for what is not to wait for their layer and all that is made of it
   const lines = pieces.get(SEGMENTS) ?? []
-  const roadsOf = get => mergeLayers(lines.map(names => ({ header: { unit_m: unit }, layers: names.length ? [asMapped(joinLayers(names.map(name => unpackLayer(get(name)))))] : [] })), origin)[0]
+  const roadsOf = get => mergeLayers(lines.map(names => ({ header: { unit_m: unit }, layers: names.length ? [apart(asMapped(joinLayers(names.map(name => unpackLayer(get(name))))))[0]] : [] })), origin)[0]
   // (nine megabytes, which would lie in the thread until its collector comes)
   const dropRoads = (get, roads, out) => {
     const given = lines.flat().map(get)

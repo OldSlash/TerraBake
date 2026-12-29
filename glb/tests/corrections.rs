@@ -25,7 +25,7 @@ fn corrected(mut rows: Vec<Row>) -> (Vec<Row>, Counts) {
     rows.sort_by_key(|row| row.layer);
     let mut header = header();
     let out = correct(&mut header, rows, 1, &Cancel::new()).expect("the corrections");
-    assert_eq!(header["corrections"], true);
+    assert_eq!(header["data_enhancement"], true);
     out
 }
 
@@ -101,7 +101,7 @@ fn a_street_ends_at_the_walks_beside_it_and_lies_in_their_middle() {
 /// The roads of corrected rows as they are drawn: their places in metres and heights, by line.
 fn drawn(rows: Vec<Row>) -> Roads {
     let mut header = header();
-    header["corrections"] = true.into();
+    header["data_enhancement"] = true.into();
     let city = City::of_rows(header, rows, None).expect("a map");
     Roads::new(&city, &Ground::new(&city), &Cancel::new()).expect("roads")
 }

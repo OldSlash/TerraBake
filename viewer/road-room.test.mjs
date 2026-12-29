@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { apart, asMapped, drawnRoads } from './road-room.js'
 import { CORRECTED } from './reader.js'
+import { drawnOfPieces } from './road-room.js'
 import { KERB_M, PARAPET_M, SUNK_M, edgeStates, segmentGeometry } from './segments.js'
 
 const UNIT = 0.1
@@ -50,6 +51,25 @@ test('between two stretches a line goes over from the shift of the one to that o
   // along a straight way with a vertex at 10, 40 and 60 m of 100; over the two points along a deck of 80 m; and a whole line
   const drawn = drawnOf(layerOf([{ points: along(0, 0, 10, 40, 60, 100), more: [[SHIFT, metres(2), 0, 0], [SHIFT, metres(1), 3, 3], [SHIFT, 0, 4, 4]] }, { points: along(50, 0, 80), more: [[SHIFT, metres(-1), 0, 0], [SHIFT, metres(1), 3, 3]] }, { points: along(90, 0, 40, 80), more: [[SHIFT, metres(3), 0, 0]] }]))
   assert.deepEqual(Array.from(drawn.y, v => +v.toFixed(3)), [20, 18.333, 13.333, 10, 0, 490, 496.667, 503.333, 510, 930, 930, 930])
+})
+
+test('the pieces a line has in tiles are drawn as the whole of it', () => {
+  // a line of 80 m, a point at 30 m; cut at 50 m, where the cut puts a point into the first piece and the second begins
+  const line = { parts: [[[0, 300, 800], [0, 0, 0]]], spans: [], zs: [] }
+  const first = { parts: [[[0, 300, 500], [0, 0, 0]]], spans: [], zs: [], drawn: [CORRECT, 90, 0, 0, SHIFT, 100, 0, 0, SHIFT, 40, 1, 1, SHIFT, 24, 2, 2] }
+  const second = { parts: [[[500, 800], [0, 0]]], spans: [], zs: [], drawn: [CORRECT, 90, 0, 0, SHIFT, 24, 0, 0] }
+  assert.deepEqual(drawnOfPieces([first, second], line, UNIT), [CORRECT, 90, 0, 2, SHIFT, 100, 0, 0, SHIFT, 40, 1, 1, SHIFT, 24, 2, 2])
+  // the same on a deck of 80 m in three parts of its own, whose pieces have two and one
+  const deck = [BRIDGE, 0, 0, 1]
+  const whole = { parts: [[[0, 800], [0, 0]]], spans: deck, zs: [65, 65] }
+  const pieces = [{ parts: [[[0, 533], [0, 0]]], spans: deck, zs: [65, 65], drawn: [BESIDE, 1, 0, 0, SHIFT, 30, 0, 0] }, { parts: [[[533, 800], [0, 0]]], spans: deck, zs: [65, 65], drawn: [SHIFT, 30, 0, 0] }]
+  assert.deepEqual(drawnOfPieces(pieces, whole, UNIT), [BESIDE, 1, 0, 2, SHIFT, 30, 0, 0])
+  // what is said of each piece as a whole is said of the line; but not where one has more to say
+  const all = [CORRECT, 90, 0, 0, SHIFT, 24, 0, 0]
+  assert.deepEqual(drawnOfPieces([{ ...first, drawn: all }, second], line, UNIT), all)
+  assert.deepEqual(drawnOfPieces([{ ...first, drawn: all }, { ...second, drawn: [CORRECT, 90, 0, 0] }], line, UNIT), [CORRECT, 90, 0, 2, SHIFT, 24, 0, 1])
+  // nothing is drawn otherwise of a line of which nothing is said
+  assert.deepEqual(drawnOfPieces([{ ...first, drawn: null }, { ...second, drawn: [] }], line, UNIT), [])
 })
 
 test('no line, width or edge is made otherwise where the file has corrected nothing', () => {

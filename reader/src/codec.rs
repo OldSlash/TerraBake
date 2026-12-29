@@ -268,10 +268,10 @@ fn validate_header(h: &Value, actual: &Schema) -> Result<()> {
         tile(h)?;
         cut_anchors(h)?;
         anchorless_rows(h)?;
-        // Version zero allows optional columns and future layer codes.
+        // A file may have optional columns and future layer codes.
         ensure!(
-            h.get(CORRECTIONS).is_none_or(Value::is_boolean),
-            "corrections is neither true nor false"
+            h["format_version"] == 0 || h[ENHANCEMENT].is_boolean(),
+            "data_enhancement is neither true nor false"
         );
         schema(&[], false, false)
     } else {
@@ -320,9 +320,17 @@ pub(crate) fn directory<T: parquet::file::reader::ChunkReader + 'static>(
     let meta = reader.metadata();
     let (key, txt) = header_text(meta)?;
     let h: Value = serde_json::from_str(txt)?;
+    ensure!(h["format"] == key, "unsupported format");
+    let versions = if key == "citymap" {
+        OLDEST_CITY_VERSION..=CITY_VERSION
+    } else {
+        TERRAIN_VERSION..=TERRAIN_VERSION
+    };
+    let version = h["format_version"].as_i64();
     ensure!(
-        h["format"] == key && h["format_version"] == 0,
-        "unsupported format"
+        version.is_some_and(|v| versions.contains(&v)),
+        "format version {} is not supported",
+        h["format_version"]
     );
     validate_header(&h, reader.schema())?;
     let groups = h["row_groups"].as_array().context("row_groups")?;

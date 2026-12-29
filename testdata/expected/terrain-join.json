@@ -1,7 +1,7 @@
 {
   "files": {
     "joined.NOTICE.txt": "d2f73097fb61a480238c8b6f8c86bb3b7668a3c0cac2203f9d7d7493550ee2a9",
-    "joined.city.parquet": "007395c057442ac56fc04193036b6f269a951d67548c29c7457f0e75299bc3cb",
+    "joined.city.parquet": "38ffd2dba29cac89d161e085216118880407f74242bb7c3b8aee926cfc41f430",
     "joined.terrain.NOTICE.txt": "9657802996a47ab123658273d7ce10cd6dcee79687c9bd5f79fccbe3bf409412",
     "joined.terrain.parquet": "86e97e2dc7b4532a6977f30c18041de447849fac3273216069cd9719a81d490a"
   },
@@ -158,10 +158,10 @@
       "sizes": {
         "bytes_per_building": null,
         "bytes_per_building_vertex": null,
-        "bytes_per_km2": 218800.0,
+        "bytes_per_km2": 219475.0,
         "bytes_per_line_vertex": 329.5,
-        "file_bytes": 8752,
-        "header_bytes": 7463,
+        "file_bytes": 8779,
+        "header_bytes": 7490,
         "layers": {
           "segments": {
             "columns": {

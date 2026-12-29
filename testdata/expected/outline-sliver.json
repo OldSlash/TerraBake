@@ -1,15 +1,15 @@
 {
   "files": {
-    "grid/8/37_5206.city.parquet": "5b0beda9b08d6aea0c3ee553186acf0efd50269174e1b7ade4a1e84d1bce0a4f",
+    "grid/8/37_5206.city.parquet": "ac849b5d30f5b776205d9c792855aec9763c9d96a24d029c1fd38684aa3b51bb",
     "grid/8/37_5206.ids.tsv": "9e3e607872e86e93db75ee323ece75e0031504854586051c5e3b58ca27ffdac4",
     "grid/8/37_5206.sources.parquet": "9c7bb36eccb856b5404595d562e0ec039d293ec25c3b55f76cd864ac45a108cb",
-    "grid/8/37_5207.city.parquet": "720b8a4fb5d0fb0f09e2f27b7601dd865d71283f0faaa39a686f9c64225cba25",
+    "grid/8/37_5207.city.parquet": "862627a467ab77143d08815374744ca02f95ce23a1751ad16bc6ffbeda7fc596",
     "grid/8/37_5207.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "grid/8/37_5207.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/8/38_5206.city.parquet": "e96d4d5cfc8473f9368fa15080cff4ab9f1e8751dd238a5c542efc7ee593115c",
+    "grid/8/38_5206.city.parquet": "d035fba95c25811988c3218683e72398a23fd3da7006dbfca90e4f9b520b4bc7",
     "grid/8/38_5206.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "grid/8/38_5206.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
-    "grid/8/38_5207.city.parquet": "0dbaa59fc1386dafb89c2ab07d9f4d9928f88f755c23ce23f6c91ff12fbce06b",
+    "grid/8/38_5207.city.parquet": "d0851bdeb27b42e75c101e79dafdf92dffaf1d9c60cffadd6d0e7ba577b8cdb7",
     "grid/8/38_5207.ids.tsv": "bad7aa00691e6e0f203538db40c12332b70cbbca142b9b4f92d339921c6b06f7",
     "grid/8/38_5207.sources.parquet": "fb98446380b79483551a60d767c8d3c98ca9993de1a43b93f9936992e82e92a6",
     "grid/NOTICE.txt": "6cfde0327f263e5ba13a6267d2061ad1698685eb1b49e5efd76e9c750cae2fba",
@@ -670,10 +670,10 @@
       "sizes": {
         "bytes_per_building": 467.0,
         "bytes_per_building_vertex": 116.75,
-        "bytes_per_km2": 4067.2,
+        "bytes_per_km2": 4094.2,
         "bytes_per_line_vertex": null,
-        "file_bytes": 16269,
-        "header_bytes": 15802,
+        "file_bytes": 16377,
+        "header_bytes": 15910,
         "layers": {
           "buildings": {
             "columns": {
@@ -739,9 +739,9 @@
         "side_files_bytes": 3342,
         "tiles": {
           "count": 4,
-          "largest_bytes": 5591,
-          "median_bytes": 3559.5,
-          "smallest_bytes": 3559,
+          "largest_bytes": 5618,
+          "median_bytes": 3586.5,
+          "smallest_bytes": 3586,
           "without_features": 3
         }
       },

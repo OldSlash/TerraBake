@@ -14,9 +14,9 @@ tables are starting values, judged from pictures.
   (`segmentStyle`: motorway 20 m down to path 1.5 m, rail 3 to 4 m), half that width where the segment is one-way
   (`halfWidth`), because two carriageways are two one-way segments, which overlapped at full width (336 of Tokyo's 339
   motorway segments are one-way).
-- What the bake has corrected (the header's `corrections`) the viewer draws and works nothing out of its own: how wide a road is, where
+- What the bake has corrected (the header's `data_enhancement`) the viewer draws and works nothing out of its own: how wide a road is, where
   its line runs, which edges of a deck another goes on beside, where a mapped tree stands, on which level a house. A file without it is drawn as its data
-  stand. The rules are in [road-construction-rules.md](road-construction-rules.md#on-the-ground-in-the-drawing).
+  stand. Of a line that enhanced tiles have in pieces the corrections are put together as its pieces are (`drawnOfPieces`). The rules are in [road-construction-rules.md](road-construction-rules.md#on-the-ground-in-the-drawing).
 - The lines of the data and those that are drawn (`road-room.js`). The spans of the corrections (`CORRECTED` of `reader.js`) are taken off the layer
   (`asMapped`): where lines meet, which go on into one another, how wide the ground is made level beneath a street and on what ground a deck stands
   is asked of the lines as the data have them, the layer `layer:segments`, so that none of it changes with a house or a tree beside a road. From both comes the layer `fitted`

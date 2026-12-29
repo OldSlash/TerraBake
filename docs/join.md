@@ -89,11 +89,12 @@
   the tile of its box centre or vertex, so features of equal centres come from one tile,
   whose order breaks ties by Overture id.
 
-  With `[corrections] enabled` the rows are then corrected, once over the whole map (`correct` of `glb/src/corrections.rs`,
+  With `[data_enhancement] enabled` the rows are then corrected, once over the whole map (`rows` of `native/enhance.rs`, `correct` of `glb/src/corrections.rs`,
   [bake-layers.md](bake-layers.md#corrections-of-the-whole-map)). Lines and buildings keep their order and blocks, a moved
   tree gets the block and the order of its new place, and one without room is left out of the file, its id file and its credits. The report
-  counts under `corrections` the lines with other widths and other places, the houses, stations, mouths and
-  trees.
+  counts under `data_enhancement` the lines with other widths and other places, the houses, stations, mouths and
+  trees. `terrabake enhance` does the same with a joined file that was written without it, and with the tiles of a set ([packages.md](packages.md)); such
+  tiles are not joined, for a join corrects the data as they stand.
 
   Credits come from the tiles' side files of sources: a joined feature credits every
   dataset its pieces credit and is counted under the first source of its piece of smallest

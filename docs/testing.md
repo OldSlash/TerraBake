@@ -44,7 +44,8 @@
 - `corrected.city.parquet` in `testdata/golden/`, with its dump: a file whose data were corrected, with the spans of kinds 8 to 12
   and the lists of buildings and trees; in `testdata/damaged/` `corrected-mouth` and `corrected-tree` lack a number of
   their list, and `corrected-span` has a span of a correction that ends before it begins. The corrections themselves are tested on small maps in `glb/tests/corrections.rs`, each for itself and with
-  several threads, and once from fetched rows to the joined file in the bake case `corrections`; every other case joins without them.
+  several threads, and once from fetched rows to the joined file in the bake case `corrections`; every other case joins without them. The same case enhances a map that was
+  baked without, which gives the same bytes, and the set of its tiles, which gives the houses, trees and widths of the joined map.
 - `former_tool.city.parquet` in `testdata/golden/`, with its dump: the file of the buildings as
   a baker of another name wrote it, the name this project's had before. The readers take it as
   they take the file beside it.

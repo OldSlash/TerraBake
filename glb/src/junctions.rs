@@ -342,6 +342,16 @@ fn arms(roads: &Roads, point: usize, high: bool) -> Option<Vec<Arm>> {
     Some(out)
 }
 
+/// A piece of a needle between its four places: one that bends in at a corner is the two triangles the viewer draws.
+fn pieces<T: Copy>([a, b, c, d]: [(P, T); 4]) -> Vec<Vec<(P, T)>> {
+    let turn = |[p, q, r]: [P; 3]| (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]);
+    if turn([a.0, b.0, c.0]) * turn([a.0, c.0, d.0]) > 0. {
+        vec![vec![a, b, c, d]]
+    } else {
+        vec![vec![a, b, c], vec![a, c, d]]
+    }
+}
+
 impl Junctions<'_> {
     /// How far an arm goes straight on, how far it is to the next junction if that comes before, and the way.
     fn follow(&self, arm: &mut Arm, point: usize) {
@@ -759,9 +769,8 @@ impl Junctions<'_> {
             })
             .flat_map(|places| {
                 let at = |k: usize| (places[k].0, ground.surface_at(places[k].1));
-                let pieces = (0..NOSE_ACROSS).map(|n| [2 * n + 2, 2 * n + 3, 2 * n + 1, 2 * n]);
-                pieces
-                    .map(|piece| piece.map(at).to_vec())
+                (0..NOSE_ACROSS)
+                    .flat_map(|n| pieces([2 * n + 2, 2 * n + 3, 2 * n + 1, 2 * n].map(at)))
                     .collect::<Vec<_>>()
             });
         let areas = fan.chain(noses.collect::<Vec<_>>()).map(|points| {
@@ -1006,4 +1015,18 @@ pub fn areas(roads: &Roads, ground: &Ground) -> Vec<Area> {
         .iter()
         .filter_map(|&point| junctions.surface(point, ground));
     areas.flatten().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_needle_that_bends_in_is_two_triangles() {
+        let [a, b, c] = [[0., 0.], [4., 0.], [4., 4.]].map(|p| (p, ()));
+        assert_eq!(pieces([a, b, c, ([0., 4.], ())]).len(), 1);
+        // its last corner lies on the other side of the line from the first to the third
+        let bent = pieces([a, b, c, ([3., 1.], ())]);
+        assert_eq!(bent, [vec![a, b, c], vec![a, c, ([3., 1.], ())]]);
+    }
 }

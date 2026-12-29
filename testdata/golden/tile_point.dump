@@ -8,12 +8,13 @@ header box.0 f64:4023f1b906218c46
 header box.1 f64:4048fc8c17234aa3
 header box.2 f64:4023f8dcda359c59
 header box.3 f64:4048fdb2c5ea83d4
+header data_enhancement false
 header extent_m.0 -2000
 header extent_m.1 -3000
 header extent_m.2 -1000
 header extent_m.3 -2000
 header format "citymap"
-header format_version 0
+header format_version 1
 header layers.buildings 1
 header layers.segments 2
 header layers.walls 7

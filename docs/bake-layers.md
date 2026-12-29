@@ -438,8 +438,8 @@ one bridge one height, so that a reader can draw one deck. What is told apart, a
 ## Corrections of the whole map
 
 What the data give of a street, a deck, a house or a tree is often wrong beside what else they give of the same place. The
-joined file of an area holds it corrected (`[corrections] enabled`; `correct` of `glb/src/corrections.rs`, called by the join): every
-rule needs the whole map with its neighbours, so a tile and a grid strip keep the data as they stand. The code is in the crate
+joined file of an area holds it corrected, which the settings and the header call the data enhancement (`[data_enhancement] enabled`; `correct` of `glb/src/corrections.rs`, called by the join and by `terrabake enhance`): every
+rule needs the map with its neighbours, so a bake leaves the data of a tile and of a grid strip as they stand, and `terrabake enhance` takes a set of them as a whole. The code is in the crate
 of the GLB export, whose net of lines (`net.rs`) and joints it works on; the viewer and the export correct nothing. How it is stored is
 in [city-file.md](city-file.md). The work is shared by the threads of the bake and gives the same bytes for any number of them; angles come from
 `native/math.rs`.

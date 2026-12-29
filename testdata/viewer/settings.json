@@ -1072,7 +1072,7 @@
     "value": 0.5
    },
    {
-    "path": "bake.corrections.enabled",
+    "path": "bake.data_enhancement.enabled",
     "kind": "bool",
     "help": "correct widths and places of roads, houses over streets and trees in the joined file",
     "unit": "",

@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail, ensure};
 use arrow_array::types::{Int8Type, Int32Type};
 use serde_json::Value;
 use std::{collections::BTreeMap, ops::Range, sync::atomic::AtomicBool};
-use terrabake_reader::{CORRECTIONS, LAYERS, Q, Row, codec};
+use terrabake_reader::{ENHANCEMENT, LAYERS, Q, Row, codec};
 
 /// The origin lies on a whole multiple of this from the system's origin, so that the squares
 /// begin on the ground's lines.
@@ -22,7 +22,7 @@ pub struct City {
     /// The rows in file order: layer by layer, block by block.
     pub rows: Vec<Row>,
     pub terrain: Option<Terrain>,
-    /// Whether the bake has corrected its data (`corrections`).
+    /// Whether the bake has corrected its data (`data_enhancement`).
     pub corrected: bool,
     /// How many threads a layer may use for its squares.
     pub threads: usize,
@@ -97,7 +97,7 @@ impl City {
         }
         ensure!(from == rows.len(), "rows out of the order of their layers");
         Ok(City {
-            corrected: header[CORRECTIONS] == true,
+            corrected: header[ENHANCEMENT] == true,
             unit,
             origin,
             extent: [place[0] - ox, place[1] - oy, place[2] - ox, place[3] - oy],

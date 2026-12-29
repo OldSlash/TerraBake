@@ -13,6 +13,126 @@ use terrabake_devkit::{
     runner,
 };
 
+/// A map baked without the data enhancement and enhanced afterwards (`terrabake enhance`) is the one baked with it, `wanted`; what cannot be
+/// enhanced is refused, and nothing is written over.
+fn enhanced_afterwards(plain: &Path, name: &str, wanted: &[u8]) -> Result<()> {
+    let file = plain.join(name);
+    let before = fs::read(&file)?;
+    let (h, _) = terrabake_native::read_city(before.clone())?;
+    ensure!(
+        h["data_enhancement"] == false,
+        "it is enhanced from the first"
+    );
+    let folder = plain.with_file_name("enhanced");
+    let run = |file: &Path, out: &Path| -> Result<()> {
+        let argv = [
+            Path::new("terrabake"),
+            Path::new("enhance"),
+            file,
+            Path::new("--out"),
+            out,
+        ];
+        let args = terrabake_native::Args::read(argv.map(Path::as_os_str))?;
+        terrabake_native::run(&args, &false.into()).map(|_| ())
+    };
+    run(&file, &folder)?;
+    ensure!(
+        fs::read(folder.join(name))? == wanted,
+        "it differs from the map baked enhanced"
+    );
+    ensure!(fs::read(&file)? == before, "the map itself was changed");
+    ensure!(folder.join("synthetic.NOTICE.txt").is_file(), "no notice");
+    let refused = |file: &Path, out: &Path, why: &str| -> Result<()> {
+        let e = run(file, out).err().context("it was not refused")?;
+        ensure!(format!("{e:#}").contains(why), "{e:#}");
+        Ok(())
+    };
+    refused(&file, &folder, "--force")?;
+    refused(&file, plain, "there already")?;
+    refused(
+        &folder.join(name),
+        &folder.join("twice"),
+        "enhanced already",
+    )
+}
+
+/// The tiles of a set enhanced (`terrabake enhance <folder>`) hold the houses and the trees of the map joined and enhanced, `wanted`, and say something of
+/// every road that says it.
+fn enhanced_tiles(set: &Path, wanted: &[terrabake_native::Row]) -> Result<()> {
+    let out = set.with_file_name("sets");
+    let run = |argv: &[&std::ffi::OsStr]| -> Result<()> {
+        let args = terrabake_native::Args::read(argv)?;
+        terrabake_native::run(&args, &false.into()).map(|_| ())
+    };
+    let argv = [
+        "terrabake".as_ref(),
+        "enhance".as_ref(),
+        set.as_os_str(),
+        "--out".as_ref(),
+        out.as_os_str(),
+    ];
+    run(&argv)?;
+    let made = out.join("synthetic");
+    let mut rows = vec![];
+    for tile in files_ending(&made, ".city.parquet")? {
+        let (h, own) = terrabake_native::read_city(fs::read(&tile)?)?;
+        ensure!(h["data_enhancement"] == true, "a tile does not say it");
+        rows.extend(own);
+    }
+    for layer in [1, 6] {
+        let told = |rows: &[terrabake_native::Row]| {
+            let of = rows.iter().filter(|r| r.layer == layer);
+            let mut of: Vec<_> = of
+                .map(|r| {
+                    (
+                        r.points().collect::<Vec<_>>(),
+                        r.min,
+                        r.height,
+                        r.over,
+                        r.mouths.clone(),
+                        r.mapped,
+                    )
+                })
+                .collect();
+            of.sort();
+            of
+        };
+        ensure!(
+            told(&rows) == told(wanted),
+            "layer {layer} differs from the joined map"
+        );
+    }
+    let widths = |rows: &[terrabake_native::Row]| -> std::collections::BTreeSet<i32> {
+        let roads = rows.iter().filter_map(|r| r.road.as_ref());
+        roads
+            .flat_map(|road| road.spans.as_chunks::<4>().0)
+            .filter(|s| s[0] == terrabake_reader::SPAN_WIDTH)
+            .map(|s| s[1])
+            .collect()
+    };
+    ensure!(
+        widths(&rows) == widths(wanted),
+        "other widths: {:?}, {:?}",
+        widths(&rows),
+        widths(wanted)
+    );
+    // twice is refused, and what is there is not written over
+    ensure!(run(&argv).is_err(), "it wrote over the set");
+    let twice = out.join("twice");
+    let again = [
+        "terrabake".as_ref(),
+        "enhance".as_ref(),
+        made.as_os_str(),
+        "--out".as_ref(),
+        twice.as_os_str(),
+    ];
+    let e = run(&again)
+        .err()
+        .context("an enhanced set was not refused")?;
+    ensure!(format!("{e:#}").contains("enhanced already"), "{e:#}");
+    Ok(())
+}
+
 /// The checks of a case beyond its files.
 fn checks(name: &str, case: &Case) -> Result<()> {
     let baked = case.path("baked");
@@ -34,13 +154,15 @@ fn checks(name: &str, case: &Case) -> Result<()> {
             let name = "synthetic.city.parquet";
             let data = fs::read(baked.join(name))?;
             let (h, rows) = terrabake_native::read_city(data.clone())?;
-            ensure!(h["corrections"] == true, "the header does not say it");
+            ensure!(h["data_enhancement"] == true, "the header does not say it");
             ensure!(
                 data == fs::read(case.path("again").join(name))?,
                 "the join of the tiles differs from the bake that joins"
             );
             let ids = fs::read_to_string(baked.join("synthetic.ids.tsv"))?;
             ensure!(ids.lines().count() == rows.len() + 1, "an id per feature");
+            enhanced_afterwards(&case.path("plain"), name, &data)?;
+            enhanced_tiles(&case.path("again/synthetic"), &rows)?;
             let some = [
                 (rows.iter()).any(|r| {
                     r.road.as_ref().is_some_and(|road| {
@@ -55,7 +177,7 @@ fn checks(name: &str, case: &Case) -> Result<()> {
             ensure!(some == [true; 4], "line, roof, passage, tree: {some:?}");
             for tile in files_ending(&baked.join("synthetic"), ".city.parquet")? {
                 let (h, _) = terrabake_native::read_city(fs::read(&tile)?)?;
-                ensure!(h["corrections"].is_null(), "a tile holds corrections");
+                ensure!(h["data_enhancement"] == false, "a tile holds corrections");
             }
         }
         "wide-chunk" => {
