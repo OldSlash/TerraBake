@@ -746,6 +746,12 @@ export function planSteps (task) {
   // the roads as the pieces of the files have them, for what is not to wait for their layer and all that is made of it
   const lines = pieces.get(SEGMENTS) ?? []
   const roadsOf = get => mergeLayers(lines.map(names => ({ header: { unit_m: unit }, layers: names.length ? [joinLayers(names.map(name => unpackLayer(get(name))))] : [] })), origin)[0]
+  // (nine megabytes, which would lie in the thread until its collector comes)
+  const dropRoads = (get, roads, out) => {
+    const given = lines.flat().map(get)
+    freeBut([out, given], roads)
+    given.forEach(repacked)
+  }
 
   // --- the ground
 
@@ -767,10 +773,11 @@ export function planSteps (task) {
         const roads = task.fitted ? unpackLayer(get('layer:segments'))
           : roadsOf(get)
         const streets = roads ? streetsOf(roads, unit) : null
-        if (task.fitted) return { streets, 'streets/roads': null }
-        lines.flat().map(get).forEach(repacked)
-        return { streets, 'streets/roads': roads ? packLayer(roads) : null }
-      }, { cost: 100, gives: ['streets', 'streets/roads'], once: /roads$/ })
+        // the water asks for the low bridges alone: the rest, ten megabytes, goes to one thread and does not stay on the page
+        const out = { streets, 'streets/lows': streets && copied(streets.lows).sent }
+        if (!task.fitted) dropRoads(get, roads, out)
+        return out
+      }, { cost: 100, gives: ['streets', 'streets/lows'], once: /^streets/ })
     }
     // the grid of the whole, and what is known of it before it is shaped: whether it is high ground, and its snow
     add('terrain', [...parts, ...task.files.map((_, k) => `terrain:${k}`)], (get, context) => {
@@ -796,9 +803,9 @@ export function planSteps (task) {
     }, { cost: 60, gives: ['terrain', 'high'], once: /^terrain$/ })
     // shaped for its water and for its streets side by side, and the mesh laid through both
     const metres = origin.map(v => v * unit)
-    add('waters', ['terrain', ...needs('water_areas', 'water_lines'), giver.has('streets') && 'streets'], get => {
+    add('waters', ['terrain', ...needs('water_areas', 'water_lines'), giver.has('streets') && 'streets/lows'], get => {
       const layer = name => (has(name) && unpackLayer(get(`layer:${name}`))) || null
-      return watersOf(gridOf(get('terrain'), metres), layer('water_areas'), layer('water_lines'), unit, giver.has('streets') ? get('streets').lows : null)
+      return watersOf(gridOf(get('terrain'), metres), layer('water_areas'), layer('water_lines'), unit, giver.has('streets') ? get('streets/lows') : null)
     }, { cost: 150, once: true })
     add('ways', ['terrain', giver.has('streets') && 'streets'], get => {
       const { heights, ...rest } = get('terrain')
@@ -873,14 +880,14 @@ export function planSteps (task) {
     const whole = withStreets(layer, table, unit)
     out.joints.onDecks = decksOf(whole)
     // the two looks that share their bridges have one floor, the plain one its own (`plain/floors`)
-    const floors = deckFloors(layer, unit, whole, looks.slice(0, 1), under.baseOf)
+    const floors = light && deckFloors(layer, unit, whole, looks.slice(0, 1), under.baseOf)
     if (planted) out['fitted/streets'] = { streets: whole.streets, ahead: whole.ahead }
     const tables = tablesOfParts(whole, layer, bounds)
     cuts.forEach((name, k) => {
       const [from, to] = [bounds[k], bounds[k + 1]]
       const { list, ...own } = tables[k]
       const cut = cutPacked({ ...packed, carried }, from, to, list.subarray(to - from))
-      own.floors = floorsOf(floors, layer, from, to)
+      if (light) own.floors = floorsOf(floors, layer, from, to)
       out[name] = { layer: cut, own: to - from, table: own, classes, grid: surface && cutGrid(surface, unpackLayer(cut), unit) }
     })
     freeBut([out, meets], table)
@@ -889,14 +896,13 @@ export function planSteps (task) {
   if (has('segments')) {
     // How wide the streets are, by the lines beside them and then by the houses (street-widths.js): by the time their layer is there.
     const houses = task.fitted ? (has('buildings') ? ['layer:buildings'] : []) : (pieces.get(BUILDINGS) ?? []).flat()
-    // (the roads that were put together for the ground, in the same thread, or else the pieces of them)
-    const from = task.fitted ? ['layer:segments'] : giver.has('streets/roads') ? ['streets/roads'] : lines.flat()
-    add('streets/kerbs', from, async get => {
-      const roads = from[0] === lines.flat()[0] ? roadsOf(get) : unpackLayer(get(from[0]))
+    // (From the pieces of the roads, put together once more: that is short, and the fitting of the roads, which waits for it, is on the longest way.)
+    add('streets/kerbs', task.fitted ? ['layer:segments'] : lines.flat(), async get => {
+      const roads = task.fitted ? unpackLayer(get('layer:segments')) : roadsOf(get)
       const out = roads ? (await lookCode.widths()).besideLines(roads, unit) : null
-      if (!task.fitted) from.map(get).forEach(repacked)
+      if (!task.fitted) dropRoads(get, roads, out)
       return out
-    }, { cost: 170, once: true, follows: from[0] === 'streets/roads' ? 'streets' : null })
+    }, { cost: 200, once: true })
     add('streets/widths', ['streets/kerbs', ...houses], async get => {
       const kerbs = get('streets/kerbs')
       const out = kerbs && (await lookCode.widths()).besideHouses(kerbs, unit, houses.map(name => unpackLayer(get(name))), task.fitted ? [0, 0] : origin)
@@ -983,10 +989,10 @@ export function planSteps (task) {
     return layer
   }
   // the k-th of n parts of a layer of roads and what it is laid by, cut already or cut here
-  // (`floors`: with those of the plain look, which what stands of it is laid by)
+  // (`floors`: with the surfaces up on decks, of the plain look or of the two others, which what stands is laid by)
   const partOf = (get, source, k, n, floors = false) => {
     const held = get(source)
-    if (held?.classes) return { layer: unpackLayer(held.layer), features: new Uint32Array(held.own).map((_, f) => f), table: held.table, classes: held.classes, exact: held.grid ?? true, leads: true }
+    if (held?.classes) return { layer: unpackLayer(held.layer), features: new Uint32Array(held.own).map((_, f) => f), table: floors && !light ? { ...held.table, floors: get(`city/floors:${k}`) } : held.table, classes: held.classes, exact: held.grid ?? true, leads: true }
     const layer = carriedOn(get, unpackLayer(held))
     if (!layer) return null
     const all = every(layer)
@@ -1079,11 +1085,25 @@ export function planSteps (task) {
       freeBut(out, bodies)
       return out
     }
+    // The surfaces up on decks are worked out by themselves, for the ribbons do not ask for them and are made meanwhile. Drawn
+    // light they come with the cuts, or one more thread would hold all the roads.
+    const floors = light ? [] : cutsFor('city/floors', lanes)
+    if (floors.length) {
+      add('city/floors', ['fitted', 'joints', ground.surface, ground.heights], async get => {
+        const layer = carriedOn(get, unpackLayer(get('fitted')))
+        if (!layer) return nothing(floors)
+        const surface = surfaceOf(get, { exact: true })
+        const { onDecks, ...joints } = get('joints')
+        const all = deckFloors(layer, unit, withDecks(withAdded(joints, layer), onDecks), (await fittedLooks(layer, surface)).slice(0, 1), groundUnder(layer, surface).baseOf)
+        return Object.fromEntries(floors.map((name, k) => [name, floorsOf(all, layer, ...[k, k + 1].map(part => Math.floor(layer.featureCount * part / lanes)))]))
+        // (by the thread that has cut the roads, which holds all this reads)
+      }, { cost: 200, gives: floors, once: true, follows: 'fitted/cuts' })
+    }
     // Ahead of the houses, so that what they are given does not lie beside it. Drawn light each part is made in one
     // go with that of the ribbons (`city/roads`): else what both are made of, some ten megabytes a part, would lie
     // on the page as well until the second begins.
     const both = Array.from({ length: lanes }, (_, k) => {
-      const [name, after] = [`city/bridges:${k}`, [`fitted/part:${k}`, ground.surface]]
+      const [name, after] = [`city/bridges:${k}`, [`fitted/part:${k}`, floors[k], ground.surface]]
       return light ? add(`city/roads:${k}`, after, async get => ({ [`city/segments:${k}`]: await ribbonsOf(get, k), [name]: await bridgesOf(get, k) }), { cost: 5200 / lanes, once: true, gives: [`city/segments:${k}`, name] }) && name
         : add(name, after, get => bridgesOf(get, k), { cost: 2000 / lanes, once: true })
     })
@@ -1143,7 +1163,7 @@ export function planSteps (task) {
     const n = ribbonParts(level)
     const parts = Array.from({ length: n }, (_, k) => {
       const name = `city/segments${level}:${k}`
-      return giver.has(name) ? name : add(name, [sourceOf(level, k), level && 'joints', ground.surface, level && 'surface' + level, level && ground.heights], get => ribbonsOf(get, k, level), { cost: (level ? 1500 : 3200) / n, once: true, follows: level || k ? null : 'fitted/cuts' })
+      return giver.has(name) ? name : add(name, [sourceOf(level, k), level && 'joints', ground.surface, level && 'surface' + level, level && ground.heights], get => ribbonsOf(get, k, level), { cost: (level ? 1500 : 3200) / n, once: true, follows: light && !level && !k ? 'fitted/cuts' : null })
     })
     add('city/segments' + level, [...parts, ground.surface], get => {
       const all = parts.map(get)
@@ -1555,6 +1575,17 @@ export function lookNeeds (plan, { style = null, flow = 0, markings = false, tun
   const lies = /\/(ground|segments|tracks|water_areas|water_lines|land:\w+|green:\w+|cliffs|works)$/
   return list.flatMap(name => (name && lies.test(name) ? onGround(name) : [name])).filter(name => name && plan.giver.has(name))
 }
+
+// What only one look is drawn from, but for the pixels it takes once and keeps, and the markings, which are drawn when asked for alone.
+export const OWN = /^((plain|natural|model)\/(?!noise|canopy|leaves|material)[^:]*|fitted\/markings)$/
+// What all looks draw alike as geometry and goes to the graphics card as it comes (scene.js `keep`).
+export const ON_CARD = /^(city\/(?!skyline)|model\/(roofs|tracks)|plain\/standing|natural\/edge)/
+
+/** Whether the page keeps a result once a look is drawn (`release` of pool.js): the layers, for the tiles of a set are assembled from them, and all
+ * that a step of another look reads, for worked out again it would need the roads cut a second time. The places of the trees and what is open
+ * under the houses, of which that is easily forgotten, are two megabytes. `onCard`: whether the graphics card has it. */
+export const stays = (name, onCard = () => false) => /^(layer:|city:|houses\/order|terrain:|surface|flow)/.test(name) ||
+  /^(heights|fitted|meets|joints|decks|openings|trees|trees\/rings)$/.test(name) || (OWN.test(name) && !onCard(name))
 
 // ------------------------------------------------------------------ running a step
 

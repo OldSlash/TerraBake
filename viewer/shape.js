@@ -9,6 +9,7 @@
 // functions over arrays, without three.js, tested under Node.
 
 import { Ground } from './drape.js'
+import { free } from './free.js'
 import { Grow } from './grow.js'
 import { lengthOf } from './lists.js'
 import { edgeStates, halfWidth, roomInTurns, segmentStyle, vertexHeights } from './segments.js'
@@ -83,6 +84,7 @@ class Sheet {
       if (this.list.length < this.size * this.made) {
         const more = filled(this.list.constructor, 4 * this.list.length, this.start)
         more.set(this.list)
+        free(this.list)
         this.list = more
       }
     }
@@ -98,6 +100,8 @@ class Sheet {
       for (let n = 0; n < 256; n++) each(i0 + (n & 15), j0 + (n >> 4), from + this.each * n)
     })
   }
+
+  letGo () { free(this.list, this.blocks) }
 }
 
 /** A sheet as it comes out of another thread. */
@@ -743,7 +747,8 @@ export function layStreets (grid, { x, y, halves, ends }, flat) {
   return places.take()
 }
 
-// set (point of the grid, height) for every point a street lies over.
+// set (point of the grid, height) for every point a street lies over. The sheet is let go of: a city's are fifty megabytes, which would lie in the
+// thread until its collector comes.
 const settled = ({ heights, pointsX, unit }, sheet, set) => {
   const sums = sheet.list
   sheet.visit((i, j, at) => {
@@ -751,6 +756,7 @@ const settled = ({ heights, pointsX, unit }, sheet, set) => {
     const k = j * pointsX + i
     set(k, Math.round(heights[k] + sums[at + 2] * (sums[at + 1] / sums[at] / unit - heights[k]) + TIE))
   })
+  sheet.letGo()
 }
 
 /**
@@ -997,6 +1003,7 @@ function holdBrinks (grid, { x, y, halves, ends, brinks, feet, lows, ramps, walk
   for (const [k, height] of lowered) grid.heights[k] = height
   const held = new Grow(Uint32Array)
   if (banks.made) banks.visit((i, j, at) => { if (banks.list[at + 2] === 1) held.push(j * grid.pointsX + i) })
+  banks.letGo()
   return { places: places.take(), held: held.take() }
 }
 

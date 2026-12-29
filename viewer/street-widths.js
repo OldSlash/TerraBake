@@ -160,6 +160,7 @@ export function besideLines (layer, unit) {
   const ends = new Ends(layer, codes, looked)
   ends.leaveBrief(kerbs, longs)
   ends.tellOn(kerbs, limits)
+  ends.letGo()
   // what is only assumed gives way to houses
   for (let f = 0; f < count; f++) if (looked[f] && !sidesOf(classes[codes[f]], stated[f], kerbs, limits, twins[f], 2 * f, out)) looked[f] = 0
   evenSides(ends, out, looked, longs)
@@ -511,7 +512,10 @@ class Ends {
     const heads = new Set()
     for (let f = 0; f < featureCount; f++) if (first[f] >> 1 !== f) { some.push(f); heads.add(first[f] >> 1) }
     some.push(...heads)
+    free(places.places, places.keys, last.list, before.list, features.list, ways.list)
   }
+
+  letGo () { free(this.pairs.list) }
 
   /** What the walks beside short stretches say does not count where a longer one goes straight on from there. */
   leaveBrief (kerbs, longs) {

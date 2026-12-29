@@ -12,7 +12,7 @@ import { hiddenIds, packPiers, piersOf, CONCRETE, TRENCH } from './segments.js'
 import { landscapeMaterial, ReliefGrid } from './landscape.js'
 import { boxesOf, dropSpares, layMatrices, leaveOut, lendInstances, resetInstances, usePrepared, usePreparedInstances, usePreparedPlaces } from './visibility.js'
 import { Skyline, TREE_M } from './skyline.js'
-import { FAR, siteCell, treeTemplate } from './prepare.js'
+import { FAR, ON_CARD, siteCell, treeTemplate } from './prepare.js'
 import { Shapes, blockMeshes, cityOf, housesText, joinBlocks, paintHouses, roofsFromAbove, selectBlocks, selectRoofs, cutRoofs } from './blocks.js'
 import { plainHouses } from './mesh.js'
 import { Pictures, TALL_M, deepPicture, edgePictures, siteAhead, sitePictures } from './card-pictures.js'
@@ -160,7 +160,7 @@ function send (renderer, meshes) {
  * was taken.
  */
 export function keep (held, kept, name, renderer) {
-  if (!/^(city\/(?!skyline)|model\/(roofs|tracks)|plain\/standing|natural\/edge)/.test(name)) return false
+  if (!ON_CARD.test(name)) return false
   if (kept.has(name)) return true
   lean(renderer.getContext())
   const data = shape(kept, name, held.get(name))

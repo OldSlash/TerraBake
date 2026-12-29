@@ -6,6 +6,8 @@
 // nearest edge: it is exact along straight edges. Pure functions over numbers, used by deck-floor.js; the GLB export does the
 // same (deck_plate.rs).
 
+import { freeBut } from './free.js'
+
 export const PLATE = {
   whole: 30, // m: a piece between two places where streets join is part of the surface up to this length
   far: 45, // and no farther from the junction than this
@@ -36,28 +38,38 @@ const TIE = 1e-6 // of two pieces as far from a place the first counts, whatever
 
 /** How far a place lies from the edge of a piece, below 0 within it, and how high the piece is there. A flat end is cut `over`
  * beyond it, another one is round; `cuts`: x, y and a direction where its line leaves the surface, beyond which it is not. */
-export function pieceAt (piece, x, y) {
-  const out = freeAt(piece, x, y)
-  if (piece.cuts) for (const [cx, cy, dx, dy] of piece.cuts) out[0] = Math.max(out[0], (x - cx) * dx + (y - cy) * dy - PLATE.over)
+export const pieceAt = (piece, x, y) => [awayFrom(piece, longOf(piece), x, y), topThere]
+const longOf = ({ ax, ay, bx, by }) => Math.hypot(bx - ax, by - ay) || 1e-9
+// The first of the two alone, for a hundred thousand places without a list for each; how high the piece is there lies in `topThere`.
+// `long`: `longOf` it.
+let topThere = 0
+function awayFrom (piece, long, x, y) {
+  let out = freeFrom(piece, long, x, y)
+  const { cuts } = piece
+  if (cuts) for (let k = 0; k < cuts.length; k++) out = Math.max(out, (x - cuts[k][0]) * cuts[k][2] + (y - cuts[k][1]) * cuts[k][3] - PLATE.over)
   return out
 }
-function freeAt ({ ax, ay, bx, by, half, ha, hb, flatA, flatB }, x, y) {
-  const [dx, dy] = [bx - ax, by - ay]
-  const long = Math.hypot(dx, dy) || 1e-9
+function freeFrom ({ ax, ay, bx, by, half, ha, hb, flatA, flatB }, long, x, y) {
+  const dx = bx - ax
+  const dy = by - ay
   const s = ((x - ax) * dx + (y - ay) * dy) / long
   const side = Math.abs((x - ax) * dy - (y - ay) * dx) / long - half
-  const h = ha + Math.max(0, Math.min(1, s / long)) * (hb - ha)
-  if (s < 0) return [flatA ? Math.max(side, -s - PLATE.over) : Math.hypot(x - ax, y - ay) - half, h]
-  if (s > long) return [flatB ? Math.max(side, s - long - PLATE.over) : Math.hypot(x - bx, y - by) - half, h]
-  return [side, h]
+  topThere = ha + Math.max(0, Math.min(1, s / long)) * (hb - ha)
+  if (s < 0) return flatA ? Math.max(side, -s - PLATE.over) : Math.hypot(x - ax, y - ay) - half
+  if (s > long) return flatB ? Math.max(side, s - long - PLATE.over) : Math.hypot(x - bx, y - by) - half
+  return side
 }
 
 /** The same for an outline [x, y, ...]. */
 export function outlineAt (ring, x, y) {
   let [least, inside] = [FAR, false]
   for (let i = 0, n = ring.length / 2, j = n - 1; i < n; j = i++) {
-    const [ax, ay, bx, by] = [ring[2 * j], ring[2 * j + 1], ring[2 * i], ring[2 * i + 1]]
-    const [dx, dy] = [bx - ax, by - ay]
+    const ax = ring[2 * j]
+    const ay = ring[2 * j + 1]
+    const bx = ring[2 * i]
+    const by = ring[2 * i + 1]
+    const dx = bx - ax
+    const dy = by - ay
     const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)))
     least = Math.min(least, Math.hypot(x - ax - t * dx, y - ay - t * dy))
     if (ay > y !== by > y && x < ax + (y - ay) / (by - ay) * dx) inside = !inside
@@ -79,9 +91,10 @@ export class Plate {
     const near = (list, d, put = null, pad = PAD) => {
       for (const piece of list) {
         const more = piece.half + pad
+        const long = longOf(piece)
         this.nodes(Math.min(piece.ax, piece.bx) - more, Math.min(piece.ay, piece.by) - more, Math.max(piece.ax, piece.bx) + more, Math.max(piece.ay, piece.by) + more, (n, x, y) => {
-          const [own, h] = pieceAt(piece, x, y)
-          if (put) put(n, own, h, piece, x, y)
+          const own = awayFrom(piece, long, x, y)
+          if (put) put(n, own, topThere)
           if (own < d[n]) d[n] = own
         })
       }
@@ -166,7 +179,11 @@ export class Plate {
         if (h[n] > under[n]) h[n] = under[n]
       }
     }
+    freeBut(this, walk, other, walkTop, under, all, closed, fixed, beside)
   }
+
+  /** Gives back the fields of the grid, two megabytes a surface: those of a city would lie in the thread until its collector comes. */
+  letGo () { freeBut(null, this) }
 
   // put (node, x, y) for the corners of the grid in a box
   nodes (x0, y0, x1, y1, put) {
@@ -181,6 +198,8 @@ export class Plate {
     const { cell, wide, tall, size } = this
     const out = new Float64Array(size)
     const reach = Math.ceil((PLATE.slit + 1) / cell)
+    const row = 2 * reach + 1
+    const away = Float64Array.from({ length: row * row }, (_, k) => Math.hypot(k % row - reach, Math.floor(k / row) - reach) * cell)
     for (let n = 0; n < size; n++) {
       out[n] = Math.min(1, all[n])
       if (all[n] <= 0 || all[n] >= 2 * PLATE.slit) continue
@@ -190,7 +209,7 @@ export class Plate {
         for (let u = Math.max(0, i - reach); u <= Math.min(wide - 1, i + reach); u++) {
           const m = v * wide + u
           const d = all[m]
-          if (d >= PLATE.slit) far = Math.min(far, Math.hypot(u - i, v - j) * cell - (d - PLATE.slit))
+          if (d >= PLATE.slit) far = Math.min(far, away[(v - j + reach) * row + u - i + reach] - (d - PLATE.slit))
         }
       }
       out[n] = Math.min(1, PLATE.slit - far + PLATE.sure)

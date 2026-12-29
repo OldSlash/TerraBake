@@ -42,7 +42,7 @@ import { tableOf } from './columns.js'
 import { screenOf } from './screen.js'
 import { Ground } from './drape.js'
 import { Pool, workerCount } from './pool.js'
-import { FAR, LAID, lookNeeds } from './prepare.js'
+import { FAR, LAID, OWN, lookNeeds, stays } from './prepare.js'
 import { RELIEF, buildMap, disposeGroup, disposeKept, deepAhead, edgesAhead, keep, keepOwn, rehearse, shadersAhead } from './scene.js'
 import { focalOf } from './detail.js'
 import { FULL, farPlane, fogOf } from './fog.js'
@@ -502,9 +502,7 @@ async function begin (search, { params, light, pool, viewsRead, dropped = null }
   return { source, forward, cam, now }
 }
 
-// What only one look is drawn from, but for the pixels it takes once and keeps.
-const OWN = /^(plain|natural|model)\/(?!noise|canopy|leaves|material)[^:]*$/
-// Of these the page keeps what the threads made, some thirty megabytes for a city, so that no thread has
+// Of what only one look is drawn from the page keeps what the threads made, some thirty megabytes for a city, so that no thread has
 // to be woken when the look is chosen again: a look is given copies, which go to the graphics card and
 // are let go of there. The woods are only read.
 const copiesOf = held => ({
@@ -736,8 +734,9 @@ async function main () {
     shadersAhead({ code, renderer }, next)
     const early = [part.terrain && 'surface', ...(next.style === 'natural' ? ['natural/noise', 'natural/canopy', 'natural/leaves', 'natural/material'] : []), ...(next.flow ? ['flow/pattern'] : [])].filter(Boolean)
     // The page will stand still for these shaders: by then the threads are to have the longest ways to the picture in hand, and
-    // what they read is to be there of as many steps as may be: the layers, and the ground, for which these shaders wait too.
-    if (!shown) held.hasten(name => name.startsWith('layer:') || name === 'ground', urgent + 1)
+    // what they read is to be there of as many steps as may be: the layers, and all that the cuts of the roads wait for. That is the ground, for which
+    // these shaders wait too, and how wide the streets are.
+    if (!shown) held.hasten(name => name.startsWith('layer:') || name === 'fitted/cuts', urgent + 1)
     await held.want(early, urgent)
     const flow = await flowOf(held, next.flow)
     if (gone || trials.has(next.style) || looks.get(next.style)?.map) return
@@ -873,9 +872,8 @@ async function main () {
   tryOut(now, params, 3).catch(() => {}) // the map is built without it
   shown = await makeLook(now, params, 2, { tell: share => loading.progress(share, say('page.building')) })
   if (now.terrain) source.matched = params.terrain // the terrain that is known to belong to the city file
-  // What stands on the graphics card is let go of here; the layers stay, for another look, and
-  // what a set's tiles are assembled from.
-  const release = part => part.held.release(name => /^(layer:|city:|houses\/order|terrain:|surface|flow)/.test(name) || /^(heights|fitted|meets|joints)$/.test(name) || (OWN.test(name) && !part.at.kept.has(name)))
+  // what stands on the graphics card is let go of here, and what another look reads stays
+  const release = part => part.held.release(name => stays(name, drawn => part.at.kept.has(drawn)))
   const others = [...Object.keys(STYLES), null]
   release(now)
   // every shader is given to the driver before the first is waited for: it builds them side by side

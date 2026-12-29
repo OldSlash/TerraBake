@@ -601,6 +601,11 @@ One opened map keeps the page's process and the browser's graphics process small
   `grow.js`): what lives past two of the browser's young collections makes the heap of the thread grow a size
   further, and one thread does the roads. A Map whose oldest entry is taken out for every new one does not do:
   what it leaves behind when it is laid out anew keeps the next alive.
+- **What a step leaves behind** lies in its thread until the collector comes, which waits for some 64 megabytes in every
+  thread. So a step that is through with a large list of its own gives it back at once (`free.js`): the sheets the streets
+  and the water are laid in (`settled` of `shape.js`), the grids of the surfaces on decks (`letGo` of `deck-plate.js`), the
+  fields of the moving water, the roads put together for one step alone. Nobody may read it after that: an array given back
+  is empty and says so to nobody.
 - **What ended threads leave** the browser gives back by itself, some seconds later.
 - **What the page and the threads hand one another** drawn light: the results come as copies made in one go
   (`copied` of `prepare.js`), so that neither the page nor the browser holds a large layer besides. The thread that has
@@ -612,26 +617,38 @@ One opened map keeps the page's process and the browser's graphics process small
 - **Work ahead and a look being made.** While a look is being made nothing is made ahead (`choosing` of
   `main.js`), and letting go of results (`release` of `pool.js`) leaves what a step still to run reads or
   somebody waits for: nothing works it out twice.
+- **What stays once a look is drawn** (`stays` of `prepare.js`) is all that a step of another look reads, however small: the
+  places of the trees and what is open under the houses are two megabytes, but worked out again they ask for the parts
+  of the roads, so that the whole way from the files to the cuts would be gone once more, in two threads, at every change
+  of the look. No step runs twice from the opening through all looks and back; a test of `prepare.test.mjs` goes through them
+  and counts, and whoever adds a result that a second look reads adds it there. What only one look is drawn from (`OWN`),
+  and the markings, stay as well, and a look is given copies.
 - **Steps given ahead.** A worker has steps for a moment ahead, for the page stands still while the driver builds
   shaders and hands out none. None goes ahead to the worker that has in hand the last thing a weightier step
-  waits for (`#awaited` of `pool.js`): that step, mostly one of the roads, begins as soon as it can.
+  waits for (`#awaited` of `pool.js`), nor to one that has in hand what a weightier step follows, whose other inputs are being
+  made elsewhere: that step, mostly one of the roads, begins as soon as it can.
 - **Steps that go on by themselves.** A step that `follows` another (the cuts of the roads after their layer, the
-  first part of the houses after theirs, in full the first part of the roads after the cuts) is sent to the thread that
+  first part of the houses after theirs, in full the surfaces up on decks after the cuts, drawn light the first part of the roads) is sent to the thread that
   has that one in hand before its results are on the page (`#follow` of `pool.js`): the thread keeps what is read of them
   (`keep`), and begins at once, though the page may stand still by then. What nobody else reads is not kept by the page
   when it comes (`early`). Steps may follow one another in a chain, and each reads what any before it kept (`before` of `Preparation`).
-- **The widths of the streets** are worked out beside the layer of the roads, not in its thread: `streets/kerbs` follows `streets`, which has the lines in one
-  piece already, and `streets/widths`, for which the houses have to be there, follows that. `fitted` waits for both the layer and the widths.
+- **The widths of the streets** are worked out beside the layer of the roads, not in its thread: `streets/kerbs` puts the pieces of the roads together for itself,
+  which is short, and does not wait for `streets`, and `streets/widths`, for which the houses have to be there, follows it. `fitted` waits for both the layer
+  and the widths.
+- **What the ground is shaped for** goes to the one step that lays the streets and does not stay on the page: the water, which asks for the bridges
+  as low as their road alone, has them by themselves (`streets/lows`).
 - **The layers and the ground first.** The page stands still longest for the shaders of the first look, as soon as the
-  small pictures and the ground are there. So the layers of the city and the ground, for which the roads are not cut
-  before, are made before those pictures (`hasten`), and before it stands still every thread
+  small pictures and the ground are there. So the layers of the city and all that the cuts of the roads wait for, the
+  ground and the widths of the streets, are made before those pictures (`hasten`), and before it stands still every thread
   is given steps for `STILL_MS` of `main.js`, counted in the costs of the steps, several times their real time.
 - **The city goes to the graphics card as it comes** (`keep` of `scene.js`, `offer` of `pool.js`), and
   the page lets go of it. What puts parts together is worked out before anything else (`JOINS`).
 - **The longest way to the picture** goes from the ground over the cuts of the roads to the ribbons and the bridges, in
   four parts each. One thread alone joins the bridges and stands them on their piers, which takes nearly as long as a
   part of the ribbons: so the parts of the bridges come before those of the ribbons (`PIERS_COST` of `prepare.js`),
-  at which the other threads work meanwhile.
+  at which the other threads work meanwhile. The surfaces up on decks (`city/floors`) are read by the bridges alone, so they are
+  a step of their own behind the cuts, and the ribbons begin beside it; drawn light they come with the cuts, or one more
+  thread would hold all the roads.
 - **Worked out once.** In a part the surfaces of the junctions are made before its ribbons, whose lanes and edges ask how
   far they reach (`tell` of `junctions.js`), and are laid where the drawing order says when the parts are joined
   (`joinRibbons`). What is the same in the natural and in the model look is asked for once: where the edges of a deck

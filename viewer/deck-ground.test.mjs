@@ -73,3 +73,11 @@ test('the pieces of a crossing have one ground, whatever lies beneath their own 
   const all = [at(0, 4), at(1, 4), at(2, 4), at(3, 4), at(0, 3), at(4, 0), at(4, 1), at(4, 2)]
   assert.ok(Math.max(...all) - Math.min(...all) < 0.1 && Math.abs(all[0] - 10) < 0.1, all.join(' '))
 })
+
+test('a raised line that crosses the edge by which a bridge comes down is no part of that bridge', () => {
+  // it lies at the height of the edge there, 0.8 m, so that the two meet in the middle of both
+  const aside = { points: [[50, -60], [50, -20, 0.8], [50, 20, 0.8], [50, 60]] }
+  const alone = heights([over, beneath], cut())
+  const at = heights([over, beneath, aside], cut())
+  for (const v of [2, 3, 4]) assert.ok(Math.abs(at(0, v) - alone(0, v)) < 1e-6, `${at(0, v)}`)
+})

@@ -120,6 +120,7 @@ export function deckFloors (layer, unit, table, looks, baseOf = null) {
       open.get(p)[side].push(span)
     })
   }
+  for (const { plate } of grids) plate?.letGo()
   for (const [p, both] of [...open].sort((p, q) => p[0] - q[0])) {
     both.forEach((list, side) => {
       for (const [from, to] of withoutStubs(list)) {

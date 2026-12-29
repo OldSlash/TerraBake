@@ -252,14 +252,16 @@ export class Pool {
     }
   }
 
-  // Whether a step that matters more than `rank` waits for nothing but what this worker has in hand: it is to begin
-  // as soon as that is there, not behind what the worker was given ahead.
+  // Whether a step that matters more than `rank` waits for nothing but what this worker has in hand, or follows that and waits for what others
+  // have in hand besides: it is to begin as soon as that is there, not behind what the worker was given ahead.
   #awaited (seat, rank) {
     for (const map of this.maps.values()) {
       for (const entry of map.wanted.values()) {
         if (entry.rank <= rank) continue
         const missing = entry.after.filter(name => !map.results.has(name))
-        if (missing.length && missing.every(name => seat.steps.has(map.plan.giver.get(name)))) return true
+        if (!missing.length) continue
+        const held = seat.steps.has(entry.step.follows) ? map.running : seat.steps
+        if (missing.every(name => held.has(map.plan.giver.get(name)))) return true
       }
     }
     return false
