@@ -2926,12 +2926,17 @@ On terrain, decks that hang together and lie for the greater part over land lowe
 
 ### Requirement: Feet of ramps lie on the ground
 
-Beside the foot of a ramp the ground SHALL be no higher on either side than in its middle, and a deck that leaves a street SHALL not lie in the ground before that falls away. The GLB export SHALL draw the same.
+Beside the foot of a ramp the ground SHALL be no higher on either side than in its middle, and a deck that leaves a street SHALL not lie in the ground before that falls away. A ramp SHALL not lie beneath the land it runs through. The GLB export SHALL draw the same.
 
 #### Scenario: Ramp on a slope
 
 - **WHEN** a ramp comes down to a junction and the land rises by half a metre across it
 - **THEN** the ramp is seen over its whole width down to the junction
+
+#### Scenario: Embankment under a ramp
+
+- **WHEN** the elevation data have an embankment that lies a metre over the straight way from the foot of a ramp to its deck
+- **THEN** the ramp goes over the embankment and is seen all the way
 
 ### Requirement: Banks reach the deck
 
@@ -2984,6 +2989,11 @@ Where the width of a road is only assumed, the road SHALL give way to the houses
 - **WHEN** the outline of a house reaches over the middle line of a road by more than a metre on both sides
 - **THEN** neither the house nor the road is changed
 
+#### Scenario: Stairs of an underpass beside a street
+
+- **WHEN** a mapped walk goes below the ground 6 m from the middle line of a street that could be 8 m wide on that side
+- **THEN** the street ends before the stairs, as before a house
+
 ### Requirement: Kerbs told by what lies beside a street
 
 Where a road on the ground states no width, each of its sides SHALL reach up to the kerb that a mapped walk beside it, or beside the same street
@@ -3027,9 +3037,9 @@ SHALL be paved; the island of a roundabout SHALL stay.
 
 ### Requirement: Lanes of a one-way road
 
-In the natural look a road of one direction SHALL have dashes between its lanes and no line along its middle, with as many lanes as its drawn width holds.
+In the natural look a road of one direction SHALL have dashes between its lanes and no line along its middle, with as many lanes of 3.25 m as its drawn width holds between two edges of half a metre.
 
 #### Scenario: Three lanes in one direction
 
-- **WHEN** a one-way carriageway is drawn 10 m wide
+- **WHEN** a one-way carriageway is drawn 11 m wide
 - **THEN** it has two rows of dashes and no whole line

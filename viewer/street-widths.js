@@ -40,6 +40,7 @@ export const STREET = {
   hops: 3, // streets on from here a walk may tell of the kerb
   straight: 0.95, // the cosine of the turn up to which a street goes on in another
   house: 0.4, // m between a roadway and a house
+  stairs: 1.5, // m, what the way down to an underpass takes on either side of where it begins
   over: 1, // m, a house that reaches farther over the middle line than this is none beside the street
   least: [0.43, 0.3], // of its class's width a street keeps between houses, one of one direction,
   narrow: 2.5 // m, and any
@@ -100,7 +101,8 @@ export const streetWidths = (layer, unit, houses = []) => besideHouses(besideLin
 
 /**
  * The same by all but the houses (`sides`), and what `besideHouses` takes: which roads are to give way to them (`assumed`), how wide each stays in any
- * case (`least`), which lines are one street between two junctions (`Ends`), and the edges of those roads, five numbers each and `owner`, its road.
+ * case (`least`), which lines are one street between two junctions (`Ends`), where walks go down to an underpass (`stairs`), and the edges of those roads,
+ * five numbers each and `owner`, its road.
  */
 export function besideLines (layer, unit) {
   const { featureCount: count, kind, columns } = layer
@@ -167,7 +169,7 @@ export function besideLines (layer, unit) {
   pave(f => looked[f] > 0 && stated[f] > 0 && classes[codes[f]].name === 'motorway', stated, nextTo, aparts, out)
   free(kerbs, limits, stated, longs, nextTo, ...aparts)
   const least = Float64Array.from(looked, (is, f) => (is ? classes[codes[f]].least : 0))
-  return { sides: out, assumed: looked, least, first: ends.first, some: Int32Array.from(ends.some), ...edgesOf(layer, unit, looked) }
+  return { sides: out, assumed: looked, least, first: ends.first, some: Int32Array.from(ends.some), stairs: stairsOf(layer, unit), ...edgesOf(layer, unit, looked) }
 }
 
 /** The two sides of one street, as far as walks, other roads and a stated width tell them, into `out` from `at` on. Gives whether they are only
@@ -607,6 +609,49 @@ function evenSides ({ first, some }, sides, which, longs = null) {
   }
 }
 
+// Where walks go down to an underpass, each as a small house of its own, which no roadway runs over: a layer of squares.
+function stairsOf (layer, unit) {
+  const { featureCount, kind, x, y, partOffsets, vertexOffsets, columns } = layer
+  const places = []
+  const ends = new Map() // of the tunnels that end with their line: whether it goes on in the open is known by the others there
+  const isWalk = f => kind[f] !== 2 && segmentStyle(kind[f], columns.class ? columns.class[f] : 0).light
+  const placeAt = v => x[v] * 4194304 + y[v]
+  const under = new Map() // which edges of a walk with spans are
+  for (let f = 0; f < featureCount; f++) {
+    if (!lengthOf(columns.spans, f) || !isWalk(f)) continue
+    const states = edgeStates(layer, f)
+    if (!states.some(state => state.tunnel)) continue
+    under.set(f, states)
+    const v0 = vertexOffsets[partOffsets[f]]
+    for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
+      const from = vertexOffsets[p]
+      const to = vertexOffsets[p + 1] - 1
+      for (let v = from + 1; v < to; v++) if (states[v - 1 - v0].tunnel !== states[v - v0].tunnel) places.push(x[v], y[v])
+      if (states[from - v0]?.tunnel) ends.set(placeAt(from), from)
+      if (states[to - 1 - v0]?.tunnel) ends.set(placeAt(to), to)
+    }
+  }
+  for (let f = 0; ends.size && f < featureCount; f++) {
+    if (!isWalk(f)) continue
+    const states = under.get(f)
+    const v0 = vertexOffsets[partOffsets[f]]
+    for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
+      const from = vertexOffsets[p]
+      const to = vertexOffsets[p + 1] - 1
+      for (let end = 0; end < 2; end++) {
+        const v = end ? to : from
+        if (states?.[(end ? to - 1 : from) - v0]?.tunnel || !ends.delete(placeAt(v))) continue
+        places.push(x[v], y[v])
+      }
+    }
+  }
+  const count = places.length / 2
+  const half = STREET.stairs / unit
+  const corners = k => [places[2 * (k >> 2)] + ((k + 1) & 2 ? half : -half), places[2 * (k >> 2) + 1] + (k & 2 ? half : -half)]
+  const upTo = n => Uint32Array.from({ length: count + 1 }, (_, k) => n * k)
+  return { featureCount: count, kind: new Uint8Array(count), partOffsets: upTo(1), vertexOffsets: upTo(4), x: Float64Array.from({ length: 4 * count }, (_, k) => corners(k)[0]), y: Float64Array.from({ length: 4 * count }, (_, k) => corners(k)[1]), columns: {} }
+}
+
 // The edges on the ground of the roads `which`: x and y of the beginning, direction and length; and whose each is.
 function edgesOf ({ featureCount, x, y, partOffsets, vertexOffsets, columns, ...layer }, unit, which) {
   const edges = new Grow(Float64Array, 4096)
@@ -640,9 +685,9 @@ function edgesOf ({ featureCount, x, y, partOffsets, vertexOffsets, columns, ...
  * The sides of the roads (`streetWidths`) between the houses, from what `besideLines` gives: every street whose width is only assumed ends before
  * them, all of it, and moves over where that leaves it less than the least of its class. `origin`: what is still to be taken from the coordinates of the houses.
  */
-export function besideHouses ({ sides, assumed, least, first, some, lines, owner }, unit, houses, origin = [0, 0]) {
+export function besideHouses ({ sides, assumed, least, first, some, stairs, lines, owner }, unit, houses, origin = [0, 0]) {
   const out = sides.slice()
-  if (!houses.length) return out
+  if (!houses.length && !stairs.featureCount) return out
   // the squares each edge may reach, row by row
   const grid = new Squares(2 * owner.length, take => {
     for (let k = 0; k < owner.length; k++) {
@@ -676,7 +721,7 @@ export function besideHouses ({ sides, assumed, least, first, some, lines, owner
   const room = out.slice() // how far each side may reach
   const asked = new Int32Array(owner.length).fill(NONE) // of every edge the house it was asked for last
   const beside = new Rooms(room)
-  let house = 0
+  let house = houseRooms(stairs, unit, [0, 0], lines, owner, grid, asked, beside, 0)
   for (const layer of houses) house = houseRooms(layer, unit, origin, lines, owner, grid, asked, beside, house)
   grid.letGo()
   evenSides({ first, some }, room, assumed)

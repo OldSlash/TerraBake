@@ -8,7 +8,7 @@ import { edgeStates, halfWidth, segmentStyle } from './segments.js'
 const UNIT = 0.1
 // codes of the class table in reader.js
 const [MOTORWAY, TRUNK, PRIMARY, RESIDENTIAL, SERVICE, FOOTWAY] = [1, 2, 3, 6, 8, 11]
-const [BRIDGE, WIDTH] = [1, 4] // kinds of spans
+const [BRIDGE, TUNNEL, WIDTH] = [1, 2, 4] // kinds of spans
 const LINK = 1
 const wide = code => segmentStyle(1, code).width
 
@@ -254,4 +254,18 @@ test('the widths do not depend on the order of the lines and the houses', () => 
   const some = sidesOf(lines, houses)
   const turned = sidesOf([...lines].reverse(), [...houses].reverse()).reverse()
   some.forEach((sides, f) => sides.forEach((v, k) => near(v, turned[f][k], 1e-9)))
+})
+
+test('a street ends before the stairs of an underpass, in its line or where another goes on, and not at a tunnel beneath', () => {
+  const street = { code: RESIDENTIAL, oneway: false }
+  const [free] = sidesOf([street])
+  // stairs at 3.4 m on the left, whose walk begins a tunnel in the middle of its line
+  const down = { points: [[100, 12], [100, 3.4], [100, -20]], code: FOOTWAY, spans: [TUNNEL, 1, 1, 2] }
+  const [within] = sidesOf([street, down])
+  near(within[0], 3.4 - STREET.stairs - STREET.house, 0.051)
+  near(within[1], free[1])
+  // the same in two lines, and two tunnels that meet there
+  const parts = [{ points: [[100, 3.4], [100, -20]], code: FOOTWAY, spans: [TUNNEL, 1, 0, 1] }, { points: [[100, 12], [100, 3.4]], code: FOOTWAY }]
+  near(sidesOf([street, ...parts])[0][0], within[0])
+  near(sidesOf([street, parts[0], { ...parts[1], spans: [TUNNEL, 1, 0, 1] }])[0][0], free[0])
 })

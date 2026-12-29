@@ -1,5 +1,5 @@
 // Tests of viewer/segments.js: node --test "viewer/**/*.test.mjs"
-import { packPiers, piersOf } from './segments.js'
+import { liftOver, packPiers, piersOf } from './segments.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -395,4 +395,24 @@ test('piers held as arrays are the same piers', () => {
   const back = Array.from(piersOf(packPiers(piers)), pier => ({ ...pier }))
   const round = Math.fround
   assert.deepEqual(back, piers.map(p => ({ ...p, x: round(p.x), y: round(p.y), height: round(p.height), bottom: round(p.bottom) })))
+})
+
+test('a ramp is lifted over the land that would cover it, gently, and its ends stay', () => {
+  const [xs, ys, heights, bases] = [[0, 100], [0, 0], [0, 5], [0, 0]]
+  const ends = () => [0, 100].map((s, k) => ({ lx: s, lz: -4, ly: heights[k], rx: s, rz: 4, ry: heights[k], b: 0, s }))
+  const line = s => s / 20
+  // an embankment a metre over the line between 40 and 60 m
+  const land = (x, y) => (x > 40 && x < 60 && y > 0 ? line(x) + 1 : -1)
+  const points = ends()
+  liftOver(points, xs, ys, 0, 1, heights, bases, 0, 4, land)
+  assert.ok(points.length > 10)
+  points.forEach((p, k) => {
+    assert.ok(p.ly >= line(p.s) - 1e-9 && p.ly === p.ry)
+    if (p.s > 40 && p.s < 60) assert.ok(p.ly > line(p.s) + 1, `${p.s}: ${p.ly}`)
+    if (k) assert.ok(Math.abs(p.ly - points[k - 1].ly) <= 0.16 * (p.s - points[k - 1].s) + 1e-9 && p.s > points[k - 1].s)
+  })
+  assert.deepEqual([points[0].ly, points.at(-1).ly], [0, 5])
+  const free = ends()
+  liftOver(free, xs, ys, 0, 1, heights, bases, 0, 4, () => -1)
+  assert.deepEqual(free, ends())
 })

@@ -738,6 +738,75 @@ export function ghostStrips (tunnels) {
 // A point of a line with its edges: x, y in metres, y north, its height, and the way to its left edge.
 const pointAt = (x, y, h, ox, oy, b = 0, s = 0) => ({ lx: x + ox, lz: -(y + oy), ly: h, rx: x - ox, rz: -(y - oy), ry: h, b, s })
 
+// How a ramp is lifted where the land lies over it (`liftOver`): so far apart it is looked, on so many lines beside one another up to so many half widths from its middle,
+// so far over the land it lies then, so steeply it comes up to that, how far its two ends stay, where it is cut for what it meets, and how steeply they let it.
+const LIFT = { step: 2, lines: 5, off: 0.9, over: 0.08, grade: 0.1, stay: 4, end: 0.3 }
+
+/**
+ * Lifts the `points` of a ramp to over the land it runs through: between the ground at its foot and the deck it leads to the data have
+ * a straight line, and the terrain an embankment or a wall that would cover it. `xs`, `ys`: the vertices of the part, `from` to `to` of
+ * them those of the ramp, whose heights and bases begin at `first`; more points are put between the given ones where it is lifted.
+ */
+export function liftOver (points, xs, ys, from, to, heights, bases, first, half, groundAt) {
+  const places = [] // how far along, and how far the land there lies over the line
+  let at = 0
+  let most = 0
+  for (let k = from; k < to; k++) {
+    const dx = xs[k + 1] - xs[k]
+    const dy = ys[k + 1] - ys[k]
+    const long = Math.hypot(dx, dy)
+    if (!long) continue
+    const low = heights[first + k] + bases[first + k]
+    const rise = heights[first + k + 1] + bases[first + k + 1] - low
+    const n = Math.ceil(long / LIFT.step)
+    for (let i = places.length ? 1 : 0; i <= n; i++) {
+      const t = i / n
+      const x = xs[k] + t * dx
+      const y = ys[k] + t * dy
+      let land = -Infinity
+      for (let line = 0; line < LIFT.lines; line++) {
+        const off = LIFT.off * half * (2 * line / (LIFT.lines - 1) - 1) / long
+        land = Math.max(land, groundAt(x - off * dy, y + off * dx))
+      }
+      const over = Math.max(0, land + LIFT.over - low - t * rise)
+      most = Math.max(most, over)
+      places.push([at + t * long, over])
+    }
+    at += long
+  }
+  if (most <= LIFT.over) return
+  const lifts = places.map(([s]) => {
+    let more = 0
+    // (no steeper within a step: what lies highest between two places is seen at one of them alone)
+    for (const [other, over] of places) more = Math.max(more, over - LIFT.grade * Math.max(0, Math.abs(other - s) - LIFT.step))
+    return Math.max(0, Math.min(more, LIFT.end * (s - LIFT.stay), LIFT.end * (at - s - LIFT.stay)))
+  })
+  const liftAt = s => {
+    let k = 1
+    while (k < places.length - 1 && places[k][0] < s) k++
+    const t = Math.max(0, Math.min(1, (s - places[k - 1][0]) / (places[k][0] - places[k - 1][0])))
+    return lifts[k - 1] + t * (lifts[k] - lifts[k - 1])
+  }
+  const given = points.splice(0)
+  given.forEach((q, i) => {
+    const p = given[i - 1]
+    if (p) {
+      for (let k = 0; k < places.length; k++) {
+        const s = places[k][0]
+        if (s <= p.s + 0.5 || s >= q.s - 0.5 || !(lifts[k] || lifts[k - 1] || lifts[k + 1])) continue
+        const t = (s - p.s) / (q.s - p.s)
+        points.push(Object.fromEntries(['lx', 'lz', 'ly', 'rx', 'rz', 'ry', 'b', 's'].map(key => [key, p[key] + t * (q[key] - p[key])])))
+      }
+    }
+    points.push(q)
+  })
+  for (const p of points) {
+    const more = liftAt(p.s)
+    p.ly += more
+    p.ry += more
+  }
+}
+
 /** The ribbons `name` of parts in one drawing order, by the runs of equal order
  * each part lists. */
 export function joinRibbons (parts, name, pulled = name === 'level', spent = false) {
@@ -1070,6 +1139,8 @@ export function segmentPart (layer, features, unit, options = {}) {
         const bare = [0, length(e, last + 1)].map(s => taken.some(([p, q]) => s > p - 0.01 && s < q + 0.01))
         bare.forEach((is, k) => { if (is) cuts[k] = null })
         const points = hidden(e) || (md === 'ground' && !s.enclosed) ? null : pointsOf(e, last + 1, half, sunk, cuts)
+        // (as wide as the file has it: both looks that share their bridges are lifted alike)
+        if (points && md === 'raised' && !s.bridge && !s.enclosed && style.group !== 'rail' && options.groundAt && bases) liftOver(points, xs, ys, e - a, last + 1 - a, heights, bases, a, halfWidth(style, s, oneway), options.groundAt)
         if (points && s.bridge && style.light && joints?.table?.floors) draped(points, joints.table.floors.drapes.filter(({ part }) => part === p), at)
         // where its edges are open for others that come in
         const gaps = { left: null, right: null }

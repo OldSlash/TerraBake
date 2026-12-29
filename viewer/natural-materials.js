@@ -558,7 +558,7 @@ vec3 laid(vec3 tint, float grit) {
   #endif
     float long_ = max(length(vec2(dot(vec2(dx.x, dz.x), way), dot(vec2(dx.y, dz.y), way))) / 10., .01);
     float dash = mix(clamp((.26 - abs(fract(along) - .5)) / long_ + .5, 0., 1.), .52, smoothstep(.2, .6, long_));
-    // a wide road is parted by a whole line and its lanes, of 3 m and more, by dashes, one in one direction and a narrow one
+    // a wide road is parted by a whole line and its lanes, of 3.25 m and more within its edges, by dashes, one in one direction and a narrow one
     // by dashes alone; asked of the ribbon itself, since what the pixels make of it wavers
     #ifdef THIN
     float wide = vRibbon.x;
@@ -568,7 +568,7 @@ vec3 laid(vec3 tint, float grit) {
     bool single = vMark < .9;
     float line = band(x, 0., .17, w) * (wide > 5.4 ? 1. : dash);
     if (single || wide > 5.4) {
-      float lanes = single ? clamp(floor(wide / 1.5), 2., 6.) : 2. * clamp(floor(wide / 3.), 2., 4.);
+      float lanes = single ? clamp(floor((2. * wide - 1.) / 3.25), 2., 6.) : 2. * clamp(floor((wide - .5) / 3.25), 1., 4.);
       float lane = 2. * half_ / lanes;
       float between = min(x, half_ - .5 * lane);
       float dashes = dash * band(abs(mod(between + (mod(lanes, 2.) < .5 ? .5 * lane : 0.), lane) - .5 * lane), 0., .15, w);

@@ -64,6 +64,7 @@ little, and most roads state none. So a width is worked out from what lies besid
 | rails along it | it ends before their bed | those nearer than most of its class's half width lie in it |
 | a viaduct along it, over 4.5 m higher | it ends 1.8 m before the middle line, where the columns stand | none where the viaduct stands over the lanes |
 | a house | it ends 0.4 m before the wall | only where the width is assumed |
+| the stairs of an underpass, where a walk goes below | it ends 0.4 m before them, 1.5 m to either side of their beginning | as a house |
 | a row of mapped trees | it ends before the trunks | only where it is wider than its class |
 
 - **A stated width no wider than the class is believed,** that of an expressway up to a quarter over it, unless the walks leave one and a half
@@ -159,7 +160,8 @@ narrower: 42 lines in Boston, 61 in Tokyo, 67 in Osaka, 15 in Bangkok.
   surface, not the pieces of road the data have: the whole is drawn as one, its walks lie on it, tracks run through it, what it encloses is
   paved, lane lines begin on the arms, and the railing stands along the outer edge alone.
 - **Beside the foot of a ramp the ground is no higher than the ramp,** as beside a street, and a deck does not dip into the ground
-  right behind the street it leaves.
+  right behind the street it leaves. Where the land lies over the straight way of a ramp all the same, an embankment, a wall or a tree in the elevation
+  data, the ramp is lifted over it, one in ten steep, but for its first and last 4 m.
 
 ### Edges
 
@@ -272,7 +274,7 @@ median.
 - They end at the edge of the junction with a whole dash or a whole gap, never with a stub.
 - The way between two carriageways and a road of one lane have none.
 - A road of both directions has a line along its middle, whole where it has several lanes a side; one of a single direction has dashes alone,
-  between as many lanes as its width holds at 3 m.
+  between as many lanes as its width holds at 3.25 m between two edges of half a metre, as in section 2, two at least.
 
 ### Clusters
 

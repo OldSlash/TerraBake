@@ -12,7 +12,7 @@ use crate::{
     City,
     net::{Line, Net, P, State, hypot},
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// So far off a walk is one of this street, in metres.
 const WALK_M: [f64; 2] = [2., 16.];
@@ -63,6 +63,8 @@ const HOPS: usize = 3;
 const STRAIGHT: f64 = 0.95;
 /// Between a roadway and a house; and one that reaches farther over the middle line is none beside the street.
 const HOUSE_M: f64 = 0.4;
+/// What the way down to an underpass takes on either side of where it begins.
+const STAIRS_M: f64 = 1.5;
 const OVER_M: f64 = 1.;
 /// Of its class's width a street keeps between houses, and one of one direction; and any.
 const LEAST: [f64; 2] = [0.43, 0.3];
@@ -866,17 +868,16 @@ fn beside_houses(
     }
     // how far each side may reach
     let mut room = out.to_vec();
-    for house in city.layer("buildings") {
+    let houses = city.layer("buildings").filter_map(|house| {
         // a roof stands over the street, and so does what begins higher up
-        let Some(ring) = house.parts.first().filter(|part| !part.pts.is_empty()) else {
-            continue;
-        };
-        if house.kind == ROOF || house.min > 0 {
-            continue;
-        }
-        let walls: Vec<P> = (ring.pts.iter())
-            .map(|&q| city.units(q).map(|v| v * net.unit))
-            .collect();
+        let ring = (house.parts.first()).filter(|part| !part.pts.is_empty())?;
+        (house.kind != ROOF && house.min == 0).then(|| -> Vec<P> {
+            (ring.pts.iter())
+                .map(|&q| city.units(q).map(|v| v * net.unit))
+                .collect()
+        })
+    });
+    for walls in stairs(net).into_iter().chain(houses) {
         let low = walls.iter().fold([f64::INFINITY; 2], |low, p| {
             [0, 1].map(|k| low[k].min(p[k]))
         });
@@ -936,6 +937,52 @@ fn beside_houses(
             out[f] = fit_between(room[f], classes[f].least, out[f]);
         }
     }
+}
+
+/// Where walks go down to an underpass, each as the walls of a small house of its own, which no roadway runs over.
+fn stairs(net: &Net) -> Vec<Vec<P>> {
+    let key = |v: usize| net.units[v].map(f64::to_bits);
+    let mut mouths = vec![];
+    // of the tunnels that end with their line: whether it goes on in the open is known by the others there
+    let mut ends = HashSet::new();
+    let walks = || {
+        net.lines
+            .iter()
+            .filter(|line| line.way.light && !line.rail())
+    };
+    let parts = |line: &Line| {
+        net.parts[line.parts.clone()]
+            .iter()
+            .map(|part| part.vertices.clone())
+    };
+    for own in walks().flat_map(parts).filter(|own| own.len() > 1) {
+        let last = own.end - 1;
+        mouths.extend(
+            (own.start + 1..last).filter(|&v| net.edges[v - 1].tunnel != net.edges[v].tunnel),
+        );
+        if net.edges[own.start].tunnel {
+            ends.insert(key(own.start));
+        }
+        if net.edges[last - 1].tunnel {
+            ends.insert(key(last));
+        }
+    }
+    for own in walks().flat_map(parts).filter(|own| own.len() > 1) {
+        let last = own.end - 1;
+        for (v, edge) in [(own.start, own.start), (last, last - 1)] {
+            if !net.edges[edge].tunnel && ends.remove(&key(v)) {
+                mouths.push(v);
+            }
+        }
+    }
+    let half = STAIRS_M / net.unit;
+    let square = |v: usize| {
+        let [x, y] = net.units[v];
+        [[-half, -half], [half, -half], [half, half], [-half, half]]
+            .map(|[dx, dy]| [(x + dx) * net.unit, (y + dy) * net.unit])
+            .to_vec()
+    };
+    mouths.into_iter().map(square).collect()
 }
 
 /// How far to the left of a line, at least and at most, the walls of a house reach along one edge of it.

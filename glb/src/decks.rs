@@ -556,7 +556,96 @@ fn strip(
     out
 }
 
+/// How a ramp is lifted where the land lies over it (`Strip::lift`): so far apart it is looked, on so many lines beside one
+/// another up to so many half widths from its middle, so far over the land it lies then, so steeply it comes up to that,
+/// how far its two ends stay, where it is cut for what it meets, and how steeply they let it.
+const LIFT_STEP_M: f64 = 2.;
+const LIFT_LINES: usize = 5;
+const LIFT_OFF: f64 = 0.9;
+const LIFT_OVER_M: f64 = 0.08;
+const LIFT_GRADE: f64 = 0.1;
+const LIFT_STAY_M: f64 = 4.;
+const LIFT_END: f64 = 0.3;
+
 impl Strip {
+    /// Lifts a ramp to over the land it runs through: between the ground at its foot and the deck it leads to the data have a
+    /// straight line, and the terrain an embankment or a wall that would cover it.
+    fn lift(&mut self, net: &Net, stretch: &Stretch, bases: &[f64], half: f64, ground: &Ground) {
+        // how far along, and how far the land there lies over the line
+        let mut places: Vec<(f64, f64)> = vec![];
+        let mut at = 0.;
+        for (k, v) in (stretch.from..stretch.to).enumerate() {
+            let (a, b) = (net.places[v], net.places[v + 1]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let long = crate::net::hypot(dx, dy);
+            if long == 0. {
+                continue;
+            }
+            let low = net.heights[v] + bases[k];
+            let rise = net.heights[v + 1] + bases[k + 1] - low;
+            let n = (long / LIFT_STEP_M).ceil();
+            for i in usize::from(!places.is_empty())..=n as usize {
+                let t = i as f64 / n;
+                let (x, y) = (a[0] + t * dx, a[1] + t * dy);
+                let land = (0..LIFT_LINES)
+                    .map(|line| {
+                        let across = 2. * line as f64 / (LIFT_LINES - 1) as f64 - 1.;
+                        let off = LIFT_OFF * half * across / long;
+                        ground.height_at([x - off * dy, y + off * dx])
+                    })
+                    .fold(f64::NEG_INFINITY, f64::max);
+                places.push((at + t * long, (land + LIFT_OVER_M - low - t * rise).max(0.)));
+            }
+            at += long;
+        }
+        if places.iter().all(|&(_, over)| over <= LIFT_OVER_M) {
+            return;
+        }
+        let lifts: Vec<f64> = (places.iter())
+            .map(|&(s, _)| {
+                // (no steeper within a step: what lies highest between two places is seen at one of them alone)
+                let more = |&(other, over): &(f64, f64)| {
+                    over - LIFT_GRADE * ((other - s).abs() - LIFT_STEP_M).max(0.)
+                };
+                let more = places.iter().map(more).fold(0., f64::max);
+                let end = LIFT_END * (s.min(at - s) - LIFT_STAY_M);
+                more.min(end).max(0.)
+            })
+            .collect();
+        let lift_at = |s: f64| {
+            let k = (1..places.len() - 1)
+                .find(|&k| places[k].0 >= s)
+                .unwrap_or(places.len() - 1);
+            let (from, to) = (places[k - 1].0, places[k].0);
+            between(
+                lifts[k - 1],
+                lifts[k],
+                ((s - from) / (to - from)).clamp(0., 1.),
+            )
+        };
+        let lifted = |k: usize| {
+            lifts[k.saturating_sub(1)..(k + 2).min(lifts.len())]
+                .iter()
+                .any(|&l| l > 0.)
+        };
+        let mut sections: Vec<Section> = vec![];
+        for (i, &q) in self.sections.iter().enumerate() {
+            if let Some(p) = i.checked_sub(1).map(|i| self.sections[i]) {
+                for (k, &(s, _)) in places.iter().enumerate() {
+                    if s > p.s + 0.5 && s < q.s - 0.5 && lifted(k) {
+                        sections.push(p.toward(&q, (s - p.s) / (q.s - p.s)));
+                    }
+                }
+            }
+            sections.push(q);
+        }
+        for own in &mut sections {
+            let more = lift_at(own.s);
+            own.up = own.up.map(|up| up + more);
+        }
+        self.sections = sections;
+    }
+
     /// Lets a walk follow the surface of a crossing on a bridge: `drapes`: the way along the part and the heights of its edges there,
     /// `at`: how far along that the strip begins.
     fn drape(&mut self, drapes: &[Vec<[f64; 3]>], at: f64) {
@@ -1062,6 +1151,10 @@ impl Drawer<'_> {
                 bases,
                 &cuts,
             );
+            let ramp = stretch.mode == Mode::Raised && !stretch.state.bridge && !rail;
+            if let Some(bases) = bases.filter(|_| ramp) {
+                strip.lift(net, stretch, bases, own.half(&stretch.state), self.ground);
+            }
             if own.way.light && stretch.state.bridge {
                 strip.drape(self.floors.drapes(part), at);
             }
