@@ -44,7 +44,7 @@ export function deckGround (layer, unit, ground, table) {
   const parent = Int32Array.from(runs.list, (_, k) => k)
   const root = k => { while (parent[k] !== k) k = parent[k] = parent[parent[k]]; return k }
   const { starts, vertices, along } = table
-  const points = [] // those of raised lines
+  const points = [] // those of raised lines, with a run that meets there
   const meets = new Uint8Array(runs.list.length) // which ends of a run lie at such a point
   for (let k = 0; k + 1 < starts.length; k++) {
     let first = -1
@@ -59,7 +59,7 @@ export function deckGround (layer, unit, ground, table) {
       if (v === runs.list[run].from) meets[run] |= 1
       if (v === runs.list[run].to) meets[run] |= 2
     }
-    if (first >= 0) points.push(k)
+    if (first >= 0) points.push([k, first])
   }
   const groups = new Map()
   runs.list.forEach((run, k) => {
@@ -78,11 +78,8 @@ export function deckGround (layer, unit, ground, table) {
     }
     run.meets = meets[k]
   })
-  for (const k of points) {
-    let m = starts[k]
-    while (runs.of[vertices[m]] < 0) m++
-    runs.list[runs.of[vertices[m]]].group.points.push(k)
-  }
+  // (not the first raised line at the point: one that comes down on the edge the point lies on does not meet the others there)
+  for (const [k, run] of points) runs.list[run].group.points.push(k)
 
   const place = v => [x[v] * unit, y[v] * unit]
   const surface = v => ground.surfaceAt(...place(v))
