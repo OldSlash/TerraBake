@@ -1024,13 +1024,16 @@ export function planSteps (task) {
     const surface = surfaceOf(get)
     const stands = surface && houses?.over ? buildingStands(houses, unit, surface, beneathOf(get), [...houses.over.keys()]) : null
     const over = new Set(open?.halls)
+    const inHouse = (x, y) => (test ??= waterTest(unpackLayer(get('layer:buildings')), unit, HOUSES_M))(x, y, over)
+    inHouse.around = (x, y, reach) => (test ??= waterTest(unpackLayer(get('layer:buildings')), unit, HOUSES_M)).around(x, y, reach, over)
+    inHouse.all = waterTest.all
     return {
       supports,
       mouths: open?.mouths,
       portal,
       undersides: houses && undersidesOf(houses, unit, stands),
       slab: body?.(CONCRETE, { group: 'road', light: false }),
-      inHouse: (x, y) => (test ??= waterTest(unpackLayer(get('layer:buildings')), unit, HOUSES_M))(x, y, over)
+      inHouse
     }
   }
   const joinStanding = (get, all, given = null, kinds = undefined) => {

@@ -34,6 +34,8 @@ export const KERB_M = 0.2 // where a deck goes on beyond the edge (road-room.js)
 export const SUNK_M = 0.12 // a carriageway on such a deck lies this far below its walks and rails
 export const RAIL_M = 0.09 // and tracks that run in streets, over the surface of a crossing (junctions.js), as on the ground
 export const IN_STREETS = new Set(['tram', 'light_rail'])
+const OUTLINE_M = 0.1 // half as wide as the railing of a surface piers keep off, which count as lying so far down in its slab:
+const OUTLINE_LOW_M = 1.05 // the end of no deck, and at no height the decimetres of the file give anything else
 export const WALK_M = 0.03 // a walk on a deck lies over tracks and lanes at its height
 export const PIER_MIN_M = 3 // the lowest underside that gets piers
 export const PIER_SPACING_M = { road: 30, rail: 12, light: 15 }
@@ -1024,6 +1026,8 @@ export function segmentPart (layer, features, unit, options = {}) {
         if (s.tunnel) {
           // Keep the part's original miters at the joins with adjacent stretches.
           if (!lying && options.ghosts !== false) tunnels.push({ xs, ys, m: own(), start: e - a, end: last + 1 - a, half, colour, cls })
+          // (piers.js asks where the trench of a street goes on as one)
+          if (forPiers && options.only === 'standing' && !style.light && style.group !== 'rail') packDeck(candidates, { points: heights.slice(e, last + 2).map(y => ({ y })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing: -1, rail: false, bare: [0, 0], structure: 0, tone: [0, 0, 0], lanes: half })
           counts.tunnels++
           e = last + 1
           continue
@@ -1201,7 +1205,7 @@ export function segmentPart (layer, features, unit, options = {}) {
     }
   }
   // the surfaces of the crossings up on bridges (deck-plate.js), in the colour of their widest road, and the floor between their walks in that of these: every place twice, of which one
-  // is in a triangle, so that no shader draws lines there
+  // is in a triangle, so that no shader draws lines there. The piers of other decks keep off its outline as off a track beneath them.
   const layPlates = () => {
     const own = new Set(features)
     for (const { owner, paved, places, index, lines } of joints.table.floors.plates) {
@@ -1222,6 +1226,13 @@ export function segmentPart (layer, features, unit, options = {}) {
       }
       for (const { at, bare } of lines) {
         const place = n => [places[3 * at[n]], places[3 * at[n] + 2], -places[3 * at[n] + 1], 0]
+        if (forPiers) {
+          const [xs, ys] = [0, 1].map(k => Array.from(at, n => places[3 * n + k]))
+          const points = Array.from(at, n => ({ y: places[3 * n + 2] - OUTLINE_LOW_M, b: 0 }))
+          const line = { points, xs, ys, deckThickness: thickness, half: OUTLINE_M, cls, spacing: 0, rail: true, structure: 0, tone: [0, 0, 0], bare: [0, 0], lanes: 0 }
+          if (options.only === 'standing') packDeck(candidates, line)
+          else candidates.push(line)
+        }
         for (let from = 0; from < bare.length;) {
           let to = from + 1
           while (to < bare.length && bare[to] === bare[from]) to++
@@ -1638,7 +1649,7 @@ class PierLists {
     this.places.push2(x, y)
     this.places.push2(height, bottom)
     this.turns.push2(angle, across)
-    this.kinds.push(2 * cls + way)
+    this.kinds.push(4 * cls + way)
   }
 
   take () { return { length: this.kinds.length, places: this.places.take(), turns: this.turns.take(), kinds: this.kinds.take() } }
@@ -1654,8 +1665,8 @@ export function * piersOf ({ length, places, turns, kinds }) {
     pier.bottom = places[4 * k + 3]
     pier.angle = turns[2 * k]
     pier.across = turns[2 * k + 1]
-    pier.along = PIER_ALONG[kinds[k] & 1]
-    pier.cls = kinds[k] >> 1
+    pier.along = PIER_ALONG[kinds[k] & 3]
+    pier.cls = kinds[k] >> 2
     yield pier
   }
 }

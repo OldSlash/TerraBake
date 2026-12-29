@@ -74,24 +74,61 @@ export function waterTest (areas, unit, square = SQUARE_M) {
     tests.set(areas, known = { boxes, list: [], squares, size })
   }
   const { boxes, list, squares, size } = known
-  return (x, y, but = null) => {
+  const area = f => (list[f] ??= new WaterArea(areas, f, boxes[4 * f + 1], boxes[4 * f + 3]))
+  const test = (x, y, but = null) => {
     const u = x / unit
     const v = y / unit
     if (!squares.at(Math.floor(u / size) * 1000003 + Math.floor(v / size))) return false
     for (let i = squares.from; i < squares.to; i++) {
       const f = squares.values[i]
-      if (u >= boxes[4 * f] && u <= boxes[4 * f + 2] && v >= boxes[4 * f + 1] && v <= boxes[4 * f + 3] && !but?.has(f) && (list[f] ??= new WaterArea(areas, f, boxes[4 * f + 1], boxes[4 * f + 3])).holds(u, v)) return true
+      if (u >= boxes[4 * f] && u <= boxes[4 * f + 2] && v >= boxes[4 * f + 1] && v <= boxes[4 * f + 3] && !but?.has(f) && area(f).holds(u, v)) return true
     }
     return false
   }
+  // The same test for the places up to `reach` from one, which looks up once what lies there; null where nothing does.
+  test.around = (x, y, reach, but = null) => {
+    const u0 = (x - reach) / unit
+    const v0 = (y - reach) / unit
+    const u1 = (x + reach) / unit
+    const v1 = (y + reach) / unit
+    const u = x / unit
+    const v = y / unit
+    const [gx0, gx1, gy1] = [Math.floor(u0 / size), Math.floor(u1 / size), Math.floor(v1 / size)]
+    let cut = null
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gy = Math.floor(v0 / size); gy <= gy1; gy++) {
+        if (!squares.at(gx * 1000003 + gy)) continue
+        for (let i = squares.from; i < squares.to; i++) {
+          const f = squares.values[i]
+          if (boxes[4 * f] > u1 || boxes[4 * f + 2] < u0 || boxes[4 * f + 1] > v1 || boxes[4 * f + 3] < v0 || but?.has(f) || cut?.includes(f)) continue
+          // an area none of whose edges comes near holds all of these places or none
+          if (area(f).meets(u0, v0, u1, v1)) (cut ??= []).push(f)
+          else if (u >= boxes[4 * f] && u <= boxes[4 * f + 2] && v >= boxes[4 * f + 1] && v <= boxes[4 * f + 3] && area(f).holds(u, v)) return ALL
+        }
+      }
+    }
+    if (!cut) return null
+    return (x, y) => {
+      const u = x / unit
+      const v = y / unit
+      for (let i = 0; i < cut.length; i++) {
+        const f = cut[i]
+        if (u >= boxes[4 * f] && u <= boxes[4 * f + 2] && v >= boxes[4 * f + 1] && v <= boxes[4 * f + 3] && area(f).holds(u, v)) return true
+      }
+      return false
+    }
+  }
+  return test
 }
 export const SQUARE_M = 200
+const ALL = () => true
+waterTest.all = ALL // what `around` gives where all lies within an area
 const tests = new WeakMap() // the areas of a layer, whose edges are sorted once
 
 // One area of water from `y1` to `y2`: its edges by the bands of it from south to north they lie in, once a place in it is asked
 // for: a bay has a hundred thousand edges, and a line across it meets a few.
 class WaterArea {
-  constructor (areas, f, y1, y2) { Object.assign(this, { areas, f, y1, y2, bands: 0, starts: null, edges: null }) }
+  constructor (areas, f, y1, y2) { Object.assign(this, { areas, f, y1, y2, bands: 0, starts: null, edges: null, level: null }) }
 
   band (y) { return Math.max(0, Math.min(this.bands - 1, Math.floor((y - this.y1) / (this.y2 - this.y1) * this.bands))) }
 
@@ -99,6 +136,11 @@ class WaterArea {
     const { areas: { x, y, partOffsets, vertexOffsets }, f } = this
     const count = vertexOffsets[partOffsets[f + 1]] - vertexOffsets[partOffsets[f]]
     this.bands = Math.max(1, Math.min(1024, count >> 3))
+    this.level = [] // the edges that are: from, to, and where
+    for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
+      const to = vertexOffsets[p + 1]
+      for (let v = vertexOffsets[p], w = to - 1; v < to; w = v++) if (y[v] === y[w]) this.level.push(x[v], x[w], y[v])
+    }
     // counted, then put in: the two ends of every edge that is not level
     const each = put => {
       for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
@@ -122,6 +164,21 @@ class WaterArea {
       edges[k + 2] = bx
       edges[k + 3] = by
     })
+  }
+
+  /** Whether the box around one of the edges meets a square. */
+  meets (x0, y0, x1, y1) {
+    if (!this.edges) this.sort()
+    const { starts, edges, level } = this
+    for (let k = 0; k < level.length; k += 3) if (level[k + 2] >= y0 && level[k + 2] <= y1 && Math.min(level[k], level[k + 1]) <= x1 && Math.max(level[k], level[k + 1]) >= x0) return true
+    for (let k = 4 * starts[this.band(y0)], end = 4 * starts[this.band(y1) + 1]; k < end; k += 4) {
+      const ax = edges[k]
+      const ay = edges[k + 1]
+      const bx = edges[k + 2]
+      const by = edges[k + 3]
+      if ((ax < bx ? ax : bx) <= x1 && (ax < bx ? bx : ax) >= x0 && (ay < by ? ay : by) <= y1 && (ay < by ? by : ay) >= y0) return true
+    }
+    return false
   }
 
   holds (x, y) {

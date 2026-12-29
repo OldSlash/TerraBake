@@ -6,7 +6,7 @@ import { PLATE, outlineAt, pieceAt } from './deck-plate.js'
 import { Joints, STATED, withChosen } from './joints.js'
 import { withStreets } from './junctions.js'
 import { meetingPoints } from './meets.js'
-import { segmentPart, segmentStyle } from './segments.js'
+import { joinSegmentParts, segmentPart, segmentStyle } from './segments.js'
 
 const UNIT = 0.1
 const [PRIMARY, FOOTWAY] = ['primary', 'footway'].map(name => Array.from({ length: 20 }, (_, code) => code).find(code => segmentStyle(1, code).name === name))
@@ -184,6 +184,28 @@ test('a walk that crosses the lanes of a bridge lies beneath them, without a ker
   // (up to the edge of the road, at 7 m, or a little beneath it)
   assert.ok(reach[1] > 6.65 && reach[1] < 7.05, JSON.stringify(reach))
   assert.ok(reach[3] > 6.65, JSON.stringify(reach))
+})
+
+test('no pier of a deck above stands in a crossing on a bridge, in its round corners neither', () => {
+  let [corners, all] = [0, 0]
+  for (const y of [9, 10, 11, 12]) {
+    for (let from = -84; from > -114; from -= 3) {
+      const layer = layerOf([...roads, { points: [[from, y], [from + 180, y]], high: 20 }])
+      const table = tableOf(layer)
+      const floors = floorsIn(layer)
+      const part = segmentPart(layer, [0, 1, 2], UNIT, { joints: new Joints(layer, UNIT, { ...table, floors }, STATED, { only: 'standing' }), only: 'standing', ghosts: false })
+      for (const p of joinSegmentParts([part], UNIT).piers.filter(p => p.bottom + p.height > 12)) {
+        all++
+        for (const [u, v] of [[-1, -1], [-1, 1], [1, -1], [1, 1], [0, 0]]) {
+          const [x, z] = [p.x + u * (Math.abs(Math.cos(p.angle)) > 0.5 ? p.along : p.across) / 2, p.y + v * (Math.abs(Math.cos(p.angle)) > 0.5 ? p.across : p.along) / 2]
+          // (asked a little beside lines on which corners of triangles lie in a row)
+          if (p.bottom < HIGH && covers(floors.plates, x + 0.013, z + 0.017)) assert.fail(`a pier at ${p.x}, ${p.y}, ${p.across} wide`)
+          if (Math.hypot(x, z) < 20) corners++
+        }
+      }
+    }
+  }
+  assert.ok(all > 100 && corners > 5, `${all} ${corners}`)
 })
 
 test('tracks that run in streets lie over the surface of a crossing on a bridge, those of a railway at the height of the file', () => {

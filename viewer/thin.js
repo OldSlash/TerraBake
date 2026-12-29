@@ -76,6 +76,8 @@ export const SCREEN = { value: THREE && new THREE.Vector2(800, 450) }
 export const LEAST_PX = 1.5
 // How much paler: less than by its width alone, so that the streets of a city seen whole stay.
 const PALER = 0.7
+// How far to either side at most, of its distance: this is enough down to 0.8 degrees over the ribbon.
+const MOST = 0.05
 // How far a ribbon made wider is moved toward the eye, of what it grew: the ground beside it may rise.
 const RISE = 0.25
 
@@ -158,7 +160,8 @@ void placeThin () {
   // as wide as it is seen from beside
   vec2 along = thinWay(from, vec3(-across.z, 0., across.x));
   float wide = 2. * abs(way.x * along.y - way.y * along.x) / max(length(along), 1e-6);
-  float wider = clamp(${number(LEAST_PX)} / max(wide, 1e-6), 1., 100.);
+  // (but not so far that one at the height of the eye, seen from its edge, covers the picture)
+  float wider = clamp(${number(LEAST_PX)} / max(wide, 1e-6), 1., clamp(${number(MOST)} * -from.z / vRibbon.x, 1., 100.));
   thinPlace = middle + across * wider;
   thinMore = ${number(RISE)} * vRibbon.x * (wider - 1.);
   vThin = max(wide / ${number(LEAST_PX)}, .01);

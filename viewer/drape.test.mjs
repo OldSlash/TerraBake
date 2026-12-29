@@ -247,10 +247,12 @@ test('bridge over a valley runs straight between its ends', () => {
   let top = -Infinity
   for (let v = 1; v < data.bodies.positions.length; v += 3) top = Math.max(top, data.bodies.positions[v])
   assert.ok(Math.abs(top - (20 + 6 + 1)) < 1e-3) // deck 6 m above its base, parapet 1 m
-  assert.equal(data.piers.length, 3)
-  for (const pier of data.piers) {
-    assert.ok(Math.abs(pier.bottom - ground.heightAt(pier.x, pier.y)) < 1e-6)
-    assert.ok(pier.height > 3) // the piers' rule: only under an underside more than 3 m up
+  const columns = data.piers.filter(pier => Math.abs(pier.bottom - ground.heightAt(pier.x, pier.y)) < 1e-6)
+  assert.equal(columns.length, 3)
+  assert.ok(data.piers.length > 3) // the heads under the deck
+  for (const pier of columns) {
+    const head = data.piers.find(other => other.x === pier.x && other.bottom > pier.bottom + 1)
+    assert.ok(pier.height + (head?.height ?? 0) > 3) // the piers' rule: only under an underside more than 3 m up
   }
 })
 

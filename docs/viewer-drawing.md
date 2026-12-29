@@ -64,24 +64,52 @@ tables are starting values, judged from pictures.
   more than 3 m up. The decks that touch at one height are one; the widest of its lines places them, of two alike always
   the same. Over water they stand at the banks and on islands, and a longer way is divided into equal spans of at most
   90 m (roads), 60 m (rail) or 45 m (walks), over water wider than 300 m of 45 m (`PIER_SPAN_M`); on land every 30, 12
-  or 15 m along the line, counted on where its width changes. None stands on a road, walk or rail beneath, on the ground
-  (`ribbonClearance`), on a lower deck, on a ramp or in a trench, over the full width of each and 0.8 m beyond it: the
-  free places across the deck are looked for, and the pier stands beside what is there, is narrower or becomes two
-  columns. Ramps and trenches come with the decks (`spacing` 0: no piers of their own), so that their heights count: one
-  that lies over the deck takes nothing away. Under a deck that runs along above a ramp or a trench a pier without room
-  is looked for up to 8 m farther along (4 m where the step is shorter), and where two in a row have none a frame stands
-  there (`FRAME`): a column on either side, at the nearest free place up to 14 m beyond the edge of the deck, or on one
-  side where the other has none, and a beam on them at the height of the slab, with 4 m of room below it; walks have
-  none. All other piers without room are left out, unless a road or rails would hang over 60 m from one support to the
-  next above a ramp or a trench (`hold`, along the deck and on where a line goes on). Then the width beneath is held in
-  doubt, for the file often gives a ramp that of the whole street: where a pier would stand if nothing ran beneath, a
-  frame is tried, a pier clear of the lanes of the class of the ramp alone, up to 8 m farther along too, and last that
-  pier itself. The place farthest from any support comes first, and no more of them than it takes. One instanced box, as
-  tall as the underside, 1.5 m along the deck (1.2 m on rail) and 40 % of the deck wide on land, 70 % in water, at least
-  2 m. The rule uses the file alone, so every load places the same piers; it stays in the viewer and is not stored,
-  since a game builds its own structures from the heights and widths. It stands in no building either and touches the
-  wall of none with a corner (`inHouse`, asked at its middle and at both ends of it along the deck), but it does in the
-  street beneath a station that stands above that ([Streets and buildings](#streets-and-buildings-in-one-place)).
+  or 15 m along the line, counted on where its width changes, rails above a street every 30 m too (below). None stands
+  on a road, walk or rail beneath, on the ground (`ribbonsAt`), on a lower deck, on a ramp or in a trench, over the full
+  width of each and 0.8 m beyond it (0.2 m beside a raised walk): the free places across the deck are looked for, and
+  the pier stands beside what is there, is narrower or becomes two columns. Where two carriageways of 6 m or more run
+  along beneath and their drawn edges leave no strip or overlap by up to 1.5 m, it stands on the line between them, 1.5
+  m wide (`SEAM`). Ramps and trenches come with the decks (`spacing` 0: no piers of their own), so that their heights
+  count: one that lies over the deck takes nothing away. So do the outlines of the surfaces of crossings on decks (no
+  `lanes`), for these fill corners and slits between the lines: columns keep off them, and heads end at lanes alone.
+  Above a ramp or a trench a pier without room is looked for up to 8 m farther along too (4 m where the step is shorter).
+  - **Rails above a street** (`railStep`): where a carriageway of 6 m or more that runs along reaches beneath the whole deck at
+    most of the five places 30 m apart around one, the piers stand every 30 m, the first of a line 15 m in. Each stands
+    where that of a track beside it does, up to 15 m along and 10 m across, a little off the middle of its own deck if
+    need be, else at its own place or up to 12 m farther along, and none with roads that cross beneath within 15 m both
+    before and behind it. Such rails count as hanging from 50 m on, for one column missing in a row is seen.
+  - **Head** (`HEAD`): a pier on land under a road or rails wider than itself ends 1.2 m lower, and a box as long as the
+    deck is wide lies on it, its top at the lowest underside of the deck's lines; two columns carry one together. It
+    keeps 4.5 m of room above roadways, ramps and lower decks: there it is lower, 0.5 m at least, or ends before them,
+    and where neither is possible there is none. Walks, piers in the water and those at mapped supports have none.
+  - **Rows of frames** (`ROW`, `frames`), the exception for rails that follow a street whose very middle is a trench
+    with lanes: along each trench a metre deep and more the cut across the street is asked every 5 m (`streetAt`). A
+    frame may stand where a track runs along above the trench, or tracks on both sides of its middle, a carriageway of 4
+    to 16 m lies beside it on both sides, the trench is the middle of the street within an eighth of its width, and a
+    column of 2.2 m has room 0.8 m behind either outer kerb: in no house and 2 m off any, in no side street and 3 m off
+    its edge, with 4.5 m below the beam for all that crosses. Where that holds for 60 m and more they stand every 30 m,
+    and on along the tunnel a trench goes on as (such lines come with a negative `spacing` for this alone). A walk at
+    the kerb takes no room away. The beam is an eighth as high as the street is wide, reaches 0.4 m past the columns and
+    ends at the underside of the lowest track; tracks up to 6 m higher stand on blocks upon it. Between the frames of a
+    row and 30 m around them the rails have no other support.
+  - **Hanging decks** (`hold`, along the deck and on where a line goes on): all other piers without room are left out,
+    unless a road or rails would hang over 60 m from one support to the next. Then a place up to 12 m farther along is
+    taken, one with roads that cross beneath the deck within 15 m both before and behind it (`AMID`) only after all
+    others, or a pier off the middle of the deck, 2 m from any house. Above a ramp or a trench the width beneath is held
+    in doubt after that, for the file often gives a ramp that of the whole street: a pier stands clear of the lanes of
+    its class or up to 0.8 m into their edge, and last where it would if nothing ran beneath, under rails above a street
+    only from 90 m on. The place farthest from any support comes first, and no more of them than it takes, 12 m (rails)
+    or 15 m from the next at least. Within a house none is looked for.
+  - What lies around a place is looked up once for all that is asked across the deck: the ribbons and the decks by
+    squares of 40 m, houses and water by `waterTest(...).around`. A gap is measured again only when its turn comes and a
+    pier has come near since.
+
+  One instanced box each, 1.5 m along the deck (1.2 m on rail, 2.2 m in a row) and 40 % of the deck wide on land, 70 %
+  in water, at least 2 m. The rule uses the file alone, so every load places the same piers; it stays in the viewer and
+  is not stored, since a game builds its own structures from the heights and widths. A pier stands in no building either
+  and touches the wall of none with a corner (`inHouse`, asked at its middle and at both ends of it along the deck), but
+  it does in the street beneath a station that stands above that ([Streets and
+  buildings](#streets-and-buildings-in-one-place)).
 - Bridges the data say something of (`bridgesOf` of `arches.js`, the span kind `structure` and the road points
   `bridge_support`): the decks that go on from one another are one chain, and what lies beside it at its height is a
   part of it. A bridge of arches gets one body, as wide as its whole deck, in the buffer of the decks: piers at the
@@ -490,7 +518,8 @@ are recorded and looked through.
   kind. The vertices of a ribbon lie in pairs, and a vertex reads the one beside it from the same
   buffer, a vertex aside. A wall of a house in the natural look of which less than a pixel shows
   takes the colour of its roof. The vertices hand on how wide a ribbon is, and every pixel works out
-  how pale it is: a deck that is cut to a wedge fades at its tip alone.
+  how pale it is: a deck that is cut to a wedge fades at its tip alone. None grows farther than a twentieth of its
+  distance to either side (`MOST`), or a deck at the height of the eye, seen from its edge, would cover the picture.
 - **Houses smaller than a pixel.** From 5 to 16 m a pixel their colours and light draw nearer to the
   mean of the city around them (`calmAt` of `thin.js`), in the natural look the shade between them
   as well. The template trees of the plain look shrink away from 3 to 6 m a pixel.

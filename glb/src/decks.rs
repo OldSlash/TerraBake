@@ -11,7 +11,7 @@ use crate::{
     lines::{self, Clearance, Stretch, along_line, measured, miters, stations, stretches},
     mesh::{Mesh, Paint, Patch, Square, square_of},
     net::{Line, Mode, Net, P, State, between, midway},
-    piers::{self, Around, Pier},
+    piers::{self, Around, Pier, Shape},
     roads::Roads,
     rules,
     water::Areas,
@@ -21,6 +21,11 @@ use std::{
     collections::{BTreeMap, HashMap},
     rc::Rc,
 };
+
+/// Half as wide as the railing of a surface piers keep off, which count as lying so far down in its slab: the end of no deck, and
+/// at no height the decimetres of the file give anything else.
+const OUTLINE_M: f64 = 0.1;
+const OUTLINE_LOW_M: f64 = 1.05;
 
 /// Triangles by the square of the map and the colour, points of one place once.
 #[derive(Default)]
@@ -441,7 +446,8 @@ impl Thickness {
     }
 }
 
-/// The four sides of a pier; its top lies in the deck and its foot on the ground.
+/// The four sides of a pier; its top lies at the deck and its foot on the ground. What hangs, a head or a beam, is seen from
+/// beneath too, and a beam from above.
 fn stand(pier: &Pier, sheets: &mut Sheets) {
     let [x, y] = pier.along;
     let corner = |along: f64, across: f64| {
@@ -454,6 +460,21 @@ fn stand(pier: &Pier, sheets: &mut Sheets) {
         let ends = [corners[k], corners[(k + 1) % 4]];
         let ends = ends.map(|(a, c)| (corner(a, c), [pier.bottom, pier.top]));
         sheets.wall(square_of(pier.at), rules::PIER_COLOUR, ends, out);
+    }
+    let seen: &[(f64, f64)] = match pier.shape {
+        Shape::Column => &[],
+        Shape::Head => &[(pier.bottom, -1.)],
+        Shape::Beam => &[(pier.bottom, -1.), (pier.top, 1.)],
+    };
+    for &(up, out) in seen {
+        let [a, b, c, d] = corners.map(|(a, c)| {
+            let [east, north] = corner(a, c);
+            [east, north, up]
+        });
+        for face in [[a, b, c], [a, c, d]] {
+            let square = square_of(pier.at);
+            sheets.seen(square, rules::PIER_COLOUR, face, [0., 0., out]);
+        }
     }
 }
 
@@ -923,7 +944,7 @@ struct Drawer<'a> {
 
 impl Drawer<'_> {
     /// The surfaces of the crossings up on bridges, in the colour of their widest road, and the floor between their walks in that
-    /// of these.
+    /// of these. The piers of other decks keep off their outlines as off a track beneath them.
     fn floor(&mut self) {
         let thick = self.thickness.deck;
         for Laid {
@@ -950,6 +971,22 @@ impl Drawer<'_> {
                 sheets.floor(square, rules::CONCRETE, under, Seen::Below);
             }
             for (line, bare) in &surface.sides {
+                self.decks.push(piers::Deck {
+                    ramp: true,
+                    covered: false,
+                    places: line
+                        .iter()
+                        .map(|&n| [place(n, 0.)[0], place(n, 0.)[1]])
+                        .collect(),
+                    tops: line.iter().map(|&n| place(n, -OUTLINE_LOW_M)[2]).collect(),
+                    thick,
+                    half: OUTLINE_M,
+                    lanes: 0.,
+                    rail: true,
+                    light: false,
+                    bare: [0.; 2],
+                    structure: 0,
+                });
                 for (ends, _) in line.windows(2).zip(bare).filter(|(_, bare)| **bare) {
                     let [a, b] = [ends[0], ends[1]].map(|n| place(n, 0.));
                     let square = square_of([a[0], a[1]]);
@@ -976,6 +1013,9 @@ impl Drawer<'_> {
         let mut mouths = None;
         let mut within = None;
         for (number, stretch) in stretches.iter().enumerate() {
+            if stretch.state.tunnel && !rail && !own.way.light {
+                self.tunnel(own, stretch);
+            }
             if stretch.state.hidden() || stretch.mode == Mode::Ground {
                 continue;
             }
@@ -1315,6 +1355,7 @@ impl Drawer<'_> {
         let base = |v: usize| bases.map_or(0., |bases| bases[v - stretch.from]);
         self.decks.push(piers::Deck {
             ramp: !(stretch.state.bridge && stretch.mode == Mode::Raised),
+            covered: false,
             places: net.places[vertices.clone()].to_vec(),
             tops: vertices.map(|v| net.heights[v] - sunk + base(v)).collect(),
             thick: self.thickness.of(line),
@@ -1324,6 +1365,25 @@ impl Drawer<'_> {
             light: line.way.light,
             bare,
             structure: stretch.state.structure,
+        });
+    }
+
+    /// Where a road is a tunnel, which a row of frames may go on above.
+    fn tunnel(&mut self, line: &Line, stretch: &Stretch) {
+        let vertices = stretch.from..=stretch.to;
+        let half = line.half(&stretch.state);
+        self.decks.push(piers::Deck {
+            ramp: true,
+            covered: true,
+            places: self.net.places[vertices.clone()].to_vec(),
+            tops: self.net.heights[vertices].to_vec(),
+            thick: self.thickness.of(line),
+            half,
+            lanes: half,
+            rail: false,
+            light: false,
+            bare: [0.; 2],
+            structure: 0,
         });
     }
 }
@@ -1399,10 +1459,14 @@ pub fn layers(
     } = drawer;
     if !decks.is_empty() {
         let ways = Clearance::new(lines::pieces(net, piers::CLEAR_M), 50.);
+        let ribbons = lines::pieces(net, 0.);
         let boxes = decks.iter().flat_map(|deck| {
             deck.places.windows(2).map(|ends| {
-                [f64::min as fn(f64, f64) -> f64, f64::max]
-                    .map(|f| [0, 1].map(|k| f(ends[0][k], ends[1][k])))
+                [
+                    (f64::min as fn(f64, f64) -> f64, -piers::AROUND_M),
+                    (f64::max, piers::AROUND_M),
+                ]
+                .map(|(f, more)| [0, 1].map(|k| f(ends[0][k], ends[1][k]) + more))
             })
         });
         let supports = city
@@ -1416,6 +1480,7 @@ pub fn layers(
             &decks,
             &Around {
                 ways: &ways,
+                ribbons: &ribbons,
                 ground,
                 water: Areas::water(city).as_ref(),
                 houses: Areas::houses(city, boxes, &roads.openings.halls).as_ref(),

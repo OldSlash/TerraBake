@@ -292,8 +292,8 @@ rail deck SHALL have none: the tracks of a viaduct are separate lines side by si
 ### Requirement: Piers under decks
 
 Under each deck whose underside lies more than 3 m above the ground, the viewer SHALL place one row of piers for all lines of the deck: on
-land every 30 m for roads, 12 m for rail and 15 m for light ways. None SHALL stand on a drawn road, walk or railway beneath, on the
-ground or on a lower deck: a pier SHALL stand beside it, be narrower, two columns, or left out. Piers SHALL depend on the file alone.
+land every 30 m for roads, 12 m for rail on its own ground and 15 m for light ways. None SHALL stand on a drawn road, walk or railway
+beneath, on the ground or on a lower deck, nor in the surface of a crossing on one: a pier SHALL stand beside it, be narrower, two columns, or left out. Piers SHALL depend on the file alone.
 
 #### Scenario: Same piers on reload
 
@@ -304,6 +304,11 @@ ground or on a lower deck: a pier SHALL stand beside it, be narrower, two column
 
 - **WHEN** a pier position falls on a street that runs under the deck
 - **THEN** no pier stands on the street
+
+#### Scenario: Corner of a crossing on a lower deck
+
+- **WHEN** a pier position falls into the round corner of a crossing whose roads lie on a deck beneath
+- **THEN** the pier stands clear of the corner and its railing
 
 #### Scenario: Pier of a sidewalk
 
@@ -2682,12 +2687,12 @@ Where routes are separated in height, the visible space for the lower route SHAL
 
 ### Requirement: Supports above a ramp or an underpass
 
-Above a ramp or an underpass that runs along beneath a deck, supports SHALL stand beside it, a little farther along or as a frame across it. Where these find no room and a road or a railway would hang long between two supports, the stated width of the lower route SHALL give way: a support stands clear of the lanes its class has, or else where it would stand without the lower route.
+Above a ramp or an underpass that runs along beneath a deck, supports SHALL stand beside it or a little farther along, and under a railway above the underpass in the very middle of its street as frames over the whole of that. Where these find no room and a road or a railway would hang long between two supports, the stated width of the lower route SHALL give way: a support stands clear of the lanes its class has, or else where it would stand without the lower route.
 
 #### Scenario: Underpass along beneath a railway
 
-- **WHEN** an elevated railway runs along above the lanes of an underpass
-- **THEN** no column stands in the lanes, and frames with their columns beside them carry the railway
+- **WHEN** an elevated railway runs along above the lanes of an underpass in the middle of a street, with a carriageway on either side
+- **THEN** no column stands in the lanes, and frames with their columns behind both kerbs carry the railway
 
 #### Scenario: Ramp as wide as the whole street beneath an overpass
 
@@ -2821,6 +2826,75 @@ Where land, vegetation, paving and water meet, their visible boundaries SHALL re
 
 - **WHEN** the same shore crosses two loaded tiles
 - **THEN** the shore continues without a bright slit or duplicate strip and matches the joined view
+
+### Requirement: Columns carry a head
+
+An inferred column under a road or railway deck wider than itself SHALL carry a head that reaches to the edges of the deck, its top at the underside of the deck. Over a roadway the head SHALL leave the room traffic needs.
+
+#### Scenario: Railway above a strip
+
+- **WHEN** an elevated railway runs above the strip between two carriageways
+- **THEN** single columns stand on the strip, each with a head beneath the deck, and none on the walks
+
+#### Scenario: Deck too low for a head
+
+- **WHEN** the head would leave a lane beneath less room than traffic needs
+- **THEN** the head is lower, ends before the lane or is missing, and the column stands
+
+### Requirement: Columns between carriageways without a strip
+
+Where two carriageways run along beneath a deck and their drawn edges leave no strip or overlap a little, inferred columns SHALL stand on the line between them.
+
+#### Scenario: Two carriageways edge to edge
+
+- **WHEN** an elevated railway runs above two carriageways whose drawn edges touch
+- **THEN** its columns stand on the line between them and none stands farther in a lane
+
+### Requirement: Step of the columns under a railway above a street
+
+Under a railway that runs along above a street, with a carriageway of that street reaching beneath the deck, inferred columns on land SHALL stand 30 m apart, and those of tracks side by side at the same places. Under a railway on its own ground they SHALL stand 12 m apart.
+
+#### Scenario: Railway above the strip of a street
+
+- **WHEN** an elevated railway runs above the strip of a street and a carriageway reaches beneath its deck
+- **THEN** its columns stand 30 m apart, and one that finds no room stands a little farther along
+
+#### Scenario: Viaduct on its own ground
+
+- **WHEN** an elevated railway runs beside a street that does not reach beneath its deck, or across one
+- **THEN** its columns stand 12 m apart
+
+### Requirement: Supports of a deck that would hang long
+
+Where a road or a railway would hang over 60 m between two supports, or a railway above a street over 50 m, a support SHALL be looked for a little farther along and then off the middle of the deck. An island in the middle of a crossing SHALL be taken only after the places before and behind the crossing. Beneath a deck above a ramp a column SHALL stand beside the lanes of the ramp or at their edge before it stands in them.
+
+#### Scenario: Crossing beneath a long span
+
+- **WHEN** a deck would hang long over a crossing with an island in its middle and there is room right behind the crossing
+- **THEN** the column stands behind the crossing and the island stays free
+
+### Requirement: Frames only over a street whose middle is a trench
+
+A frame SHALL stand only under a railway that follows a street whose very middle is a trench or an underpass with lanes over a long way, with a carriageway on either side of it and room for a column right behind both kerbs. Such frames SHALL stand in a row at even steps. Under road decks, at ramps beside a deck and at single crossings there SHALL be none.
+
+#### Scenario: Railway above an underpass
+
+- **WHEN** an elevated railway runs along above an underpass with a carriageway on either side
+- **THEN** a row of frames stands over the whole street, its columns behind the kerbs and none in a lane or in the underpass, and a higher track stands on blocks upon the beams
+
+#### Scenario: Ramp beside a deck
+
+- **WHEN** a ramp runs beneath a road deck or along one side of a railway
+- **THEN** no frame stands there, and the deck is no longer without a support than it was
+
+### Requirement: A frame carries its deck
+
+A frame SHALL have a column on either side and one unbroken beam over both, whose top is the underside of the deck.
+
+#### Scenario: No room on one side
+
+- **WHEN** a house reaches to the kerb on one side of such a street
+- **THEN** no frame stands there and none with a column on the other side alone
 
 ### Requirement: Junctions on a deck drawn as one surface
 
