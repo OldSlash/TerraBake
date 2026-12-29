@@ -120,6 +120,8 @@ tiles cut and place features in [tiles.md](tiles.md).
 
 ## Steps
 
+- **Corrections** of the data need the whole map and are made in the join, not in the tiles
+  ([bake-layers.md](bake-layers.md#corrections-of-the-whole-map)).
 - **Order of steps** (the read, then the steps of `native/pipeline.rs`; the report times
   four of them over the whole set, under `steps_seconds`: `verify` of the inputs,
   `transform`, `encode` and `validate_output`): read, decode, densify long edges, project, place span boundaries (segments),

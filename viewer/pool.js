@@ -208,7 +208,8 @@ export class Pool {
           const { follows } = entry.step
           if (!follows || !map.running.has(follows)) continue
           const seat = this.workers.find(({ keeps }) => keeps.has(`${map.id} ${follows}`))
-          const own = seat?.keeps.get(`${map.id} ${follows}`)
+          // what this one follows may follow another itself
+          const own = seat && map.before(entry.name).flatMap(name => seat.keeps.get(`${map.id} ${name}`) ?? [])
           if (own && !seat.relief && entry.after.every(name => map.results.has(name) || own.includes(name))) return [seat, entry]
         }
         return null
@@ -251,14 +252,16 @@ export class Pool {
     }
   }
 
-  // Whether a step that matters more than `rank` waits for nothing but what this worker has in hand: it is to begin
-  // as soon as that is there, not behind what the worker was given ahead.
+  // Whether a step that matters more than `rank` waits for nothing but what this worker has in hand, or follows that and waits for what others
+  // have in hand besides: it is to begin as soon as that is there, not behind what the worker was given ahead.
   #awaited (seat, rank) {
     for (const map of this.maps.values()) {
       for (const entry of map.wanted.values()) {
         if (entry.rank <= rank) continue
         const missing = entry.after.filter(name => !map.results.has(name))
-        if (missing.length && missing.every(name => seat.steps.has(map.plan.giver.get(name)))) return true
+        if (!missing.length) continue
+        const held = seat.steps.has(entry.step.follows) ? map.running : seat.steps
+        if (missing.every(name => held.has(map.plan.giver.get(name)))) return true
       }
     }
     return false
@@ -310,7 +313,7 @@ export class Pool {
       for (const name of knows) if (map.results.has(name) && !read.has(name)) message.drop.push(name)
     }
     for (const name of message.drop) knows.delete(name)
-    const keep = this.here ? [] : [...map.wanted.values()].flatMap(other => (other.step.follows === step.name ? other.after : [])).filter(name => (step.step.gives ?? [step.name]).includes(name))
+    const keep = this.here ? [] : [...map.wanted.values()].flatMap(other => (map.before(other.name).includes(step.name) ? other.after : [])).filter(name => (step.step.gives ?? [step.name]).includes(name))
     if (keep.length) {
       message.keep = [...new Set(keep)]
       seat.keeps.set(`${map.id} ${step.name}`, message.keep)
@@ -447,6 +450,13 @@ export class Preparation {
     if (this.kept.has(name)) return false
     const giver = this.plan.steps.get(this.plan.giver.get(name))
     return readOnce(giver, name) && !this.readers(name, step.name).length
+  }
+
+  /** The steps a step follows in their thread: the one before it, the one that follows, and so on. */
+  before (name) {
+    const out = []
+    for (let on = this.plan.steps.get(name)?.follows; on; on = this.plan.steps.get(on)?.follows) out.push(on)
+    return out
   }
 
   /** The steps still to be sent that read a result, but for the one named. */

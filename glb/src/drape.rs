@@ -23,6 +23,8 @@ struct Drawn {
     /// The shade of every point of the mesh, `shade_at` there.
     shades: Vec<f64>,
     grid: Grid,
+    /// The points of the grid that the streets have changed under decks, as they were.
+    before: shape::Before,
     anchors: BTreeMap<[i64; 2], Option<[f64; 4]>>,
 }
 
@@ -39,11 +41,12 @@ impl Drawn {
             corner: [0, 1].map(|k| terrain.first[k] as f64 * cell - origin[k]),
             origin,
         };
-        let (mesh, grid) = shape::shaped(city, grid, step);
+        let (mesh, grid, before) = shape::shaped(city, grid, step);
         let mut out = Drawn {
             mesh,
             shades: vec![],
             grid,
+            before,
             anchors: terrain.anchors.clone(),
         };
         let [nx, ny] = out.mesh.points;
@@ -70,6 +73,11 @@ impl Drawn {
 }
 
 impl Ground {
+    /// The ground of a map without terrain.
+    pub(crate) fn level() -> Ground {
+        Ground { mesh: None }
+    }
+
     pub fn new(city: &City) -> Ground {
         Ground {
             mesh: city
@@ -102,6 +110,13 @@ impl Ground {
     /// anchors of bridges take.
     pub fn surface_at(&self, p: [f64; 2]) -> f64 {
         self.mesh.as_ref().map_or(0., |own| own.grid.height_on(p))
+    }
+
+    /// The same for a deck that ends above the ground: with the humps and pits the streets do not have, so that it stands
+    /// where it did.
+    pub fn anchor_at(&self, p: [f64; 2]) -> f64 {
+        let own = self.mesh.as_ref();
+        own.map_or(0., |own| own.grid.height_with(p, &own.before))
     }
 
     /// The height at a ground anchor beyond a cut, a point in metres from the origin: bilinear in

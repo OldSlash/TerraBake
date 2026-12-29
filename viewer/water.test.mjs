@@ -97,3 +97,26 @@ test('the triangles of the waters cover them, islands left out, in metres east a
   assert.ok(Math.abs(area - (10000 - 400 + 200)) < 0.01, `${area}`)
   assert.deepEqual([Math.min(...triangles), Math.max(...triangles)], [0, 240])
 })
+
+test('the test of the places around one says what the whole test says', async () => {
+  // a house with level walls, one with slanting ones that holds a court, and the waters of a file
+  const rings = [[[10, 10], [60, 10], [60, 40], [10, 40]], [[80, 5], [130, 25], [120, 70], [70, 60]], [[90, 30], [105, 35], [100, 50], [88, 45]]]
+  const houses = { featureCount: 2, partOffsets: [0, 1, 3], vertexOffsets: [0, 4, 8, 12], x: rings.flat().map(p => p[0]), y: rings.flat().map(p => p[1]) }
+  const { water_areas: waters } = await golden()
+  const [x0, y0, x1, y1] = [Math.min(...waters.x), Math.min(...waters.y), Math.max(...waters.x), Math.max(...waters.y)]
+  for (const [test, from, to, step] of [[waterTest(houses, 1, 40), [0, 0], [140, 80], 2.5], [waterTest(waters, 1), [x0, y0], [x1, y1], (x1 - x0) / 60]]) {
+    let [all, some, none] = [0, 0, 0]
+    for (let x = from[0]; x <= to[0]; x += 3 * step) {
+      for (let y = from[1]; y <= to[1]; y += 3 * step) {
+        const near = test.around(x, y, 2 * step)
+        if (!near) none++
+        else if (near === waterTest.all) all++
+        else some++
+        for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) assert.equal(near?.(x + i * step / 2, y + j * step / 2) ?? false, test(x + i * step / 2, y + j * step / 2), `at ${x + i * step / 2}, ${y + j * step / 2}`)
+      }
+    }
+    assert.ok(all && some && none, `${all} ${some} ${none}`)
+  }
+  // but for those left out
+  assert.equal(waterTest(houses, 1, 40).around(35, 25, 2, new Set([0])), null)
+})

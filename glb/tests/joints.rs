@@ -5,19 +5,21 @@ use std::path::{Path, PathBuf};
 use terrabake_glb::{
     Cancel, City, breaks,
     city::Terrain,
-    decks,
+    deck_ground, decks,
     drape::Ground,
     goes_on::{self, NONE},
     joints::{self, Cover, Look},
     lines,
     meets::{self, Does},
     net::Net,
+    openings::Openings,
     road_room,
     roads::Roads,
     rules::{self, span},
 };
-use terrabake_reader::{Part, Q, Road, Row};
+use terrabake_reader::{Part, Q, Road, Row, codec};
 
+mod corrected;
 mod viewer;
 
 /// The lists of numbers that `joints.mjs` gives of a map.
@@ -131,6 +133,15 @@ fn flag(yes: bool) -> f64 {
     f64::from(u8::from(yes))
 }
 
+/// Rows of numbers, the least first.
+fn in_order(rows: impl Iterator<Item = Vec<f64>>) -> Vec<f64> {
+    let mut rows: Vec<Vec<f64>> = rows.collect();
+    // (the last bits of a place are another's in the viewer)
+    let rough = |row: &[f64]| row.iter().map(|v| (v * 1e6).round()).collect::<Vec<_>>();
+    rows.sort_by(|a, b| rough(a).partial_cmp(&rough(b)).expect("numbers"));
+    rows.concat()
+}
+
 fn ours(city: &City) -> Vec<Ours> {
     let ground = Ground::new(city);
     let on = (!ground.flat()).then_some(&ground);
@@ -138,12 +149,18 @@ fn ours(city: &City) -> Vec<Ours> {
     let net = Net::new(city);
     let points = meets::points(&net);
     let goes = goes_on::goes_on(&net, &points);
-    let (room, places) = road_room::with_points(&net);
+    let (room, places) = match city.corrected {
+        true => road_room::with_points(&net),
+        false => (net.clone(), vec![vec![]; net.lines.len()]),
+    };
     let added = meets::with_added(&points, &net, &room, &places);
-    let (mut room, rides) = road_room::fitted(room, 1, &Cancel::new()).expect("the room of roads");
+    let rides = road_room::rides(&room, 1, &cancel).expect("the rides");
+    let mut room = road_room::corrected(room, city);
     let mut net = net;
     if on.is_some() {
-        road_room::carry(&mut room, &rides, &ground);
+        let one = deck_ground::bases(&net, &ground, &points);
+        let one = road_room::on_added(&one, &net, &room, &places);
+        road_room::carry(&mut room, &rides, &ground, &one);
         net.carry(road_room::without_added(
             room.carried(),
             &net,
@@ -167,6 +184,21 @@ fn ours(city: &City) -> Vec<Ours> {
         *why.entry(format!("{given:?}")).or_insert(0) += 1;
     }
     println!("given up: {why:?}");
+    let open = Openings::new(city);
+    let houses = city.layer("buildings").enumerate();
+    let stands = houses.filter(|(_, row)| row.over > 0).map(|(number, row)| {
+        let first = row.points().next().expect("a corner");
+        let [x, y] = city.units(first);
+        let hall = open.halls.contains(&number);
+        vec![x, y, row.min.into(), row.height.into(), flag(hall)]
+    });
+    let mouths = open.mouths.iter().map(|mouth| {
+        let [first, last] = [mouth.line[0], mouth.line[mouth.line.len() - 1]];
+        let mut row = vec![mouth.foot, mouth.high, number(mouth.line.len())];
+        row.extend([first, last].iter().flatten());
+        row
+    });
+    let (stands, mouths) = (in_order(stands), in_order(mouths));
     let (standing, bases) = joints::all_standing(&room, &drawn, on);
     let lying = joints::all_lying(&room, &drawn, &looks);
     let line = |line: &terrabake_glb::net::Line| {
@@ -243,6 +275,11 @@ fn ours(city: &City) -> Vec<Ours> {
         Ours {
             room: 1e-9,
             ..list("bases", 1, bases)
+        },
+        list("openings", 5, stands),
+        Ours {
+            room: 1e-6,
+            ..list("mouths", 7, mouths)
         },
         cut_rows("standing", &drawn, &standing, 1),
         cut_rows("lying", &drawn, &lying, 3),
@@ -452,7 +489,14 @@ fn terrain_of(city: &Path) -> Option<PathBuf> {
 
 #[test]
 fn golden_maps_are_joined_as_the_viewer_joins_them() {
-    for name in ["segments", "joined", "full", "tile_anchors", "tile_point"] {
+    for name in [
+        "segments",
+        "joined",
+        "full",
+        "tile_anchors",
+        "tile_point",
+        "corrected",
+    ] {
         let file = viewer::golden(&format!("{name}.city.parquet"));
         // the terrain of the others is not that of their city file
         let terrain = terrain_of(&file).filter(|_| name == "tile_anchors");
@@ -567,9 +611,10 @@ fn town(seed: u64) -> Vec<Row> {
 }
 
 /// What a town has beside its ways: houses, a river across it, what its bridges are built as, and the places of
-/// some of their supports. Its ways stay as `town` gives them.
+/// some of their supports. Its ways stay as `town` gives them, but some go through a house or under a roof.
 fn bridges(seed: u64, ways: &mut [Row]) -> (Vec<Row>, Vec<Row>) {
     let mut chance = Chance(seed + 100);
+    let mut more = Chance(seed + 200);
     let area = |layer: i8, height: u16, [x, y, w, h]: [i32; 4]| Row {
         layer,
         height,
@@ -583,18 +628,58 @@ fn bridges(seed: u64, ways: &mut [Row]) -> (Vec<Row>, Vec<Row>) {
         .map(|_| {
             let [x, y, w, h] = [0.; 4].map(|_| chance.next());
             let at = [x, y].map(|v| (v * 4000.) as i32);
-            area(
-                1,
-                80,
-                [at[0], at[1], 60 + (w * 200.) as i32, 60 + (h * 200.) as i32],
-            )
+            let size = [60 + (w * 200.) as i32, 60 + (h * 200.) as i32];
+            Row {
+                kind: more.pick(&[0, 0, 6, 8, 8]),
+                source: more.pick(&[1, 2, 3, 4, 4]),
+                ..area(
+                    1,
+                    more.pick(&[30, 60, 80, 80, 120, 200]),
+                    [at[0], at[1], size[0], size[1]],
+                )
+            }
         })
         .collect();
+    for row in ways.iter_mut() {
+        let edges = row.parts[0].pts.len() as i32 - 1;
+        let road = row.road.as_mut().expect("a road");
+        if more.next() < 0.3 {
+            let from = more.below(edges as usize) as i32;
+            let kind = more.pick(&[span::TUNNEL, span::COVERED, span::COVERED]);
+            road.spans.extend([kind, 0, from, edges]);
+        }
+    }
+    // trees along some ways, as at a kerb, and some that stand alone
+    let mut planted = Chance(seed + 300);
+    let mut trees = vec![];
+    for row in ways.iter() {
+        let [a, b] = [row.parts[0].pts[0], row.parts[0].pts[1]].map(|q| q.map(f64::from));
+        let way = [b[0] - a[0], b[1] - a[1]];
+        let long = (way[0] * way[0] + way[1] * way[1]).sqrt();
+        let [aside, step] = [planted.next() * 180. - 90., 60. + planted.next() * 80.];
+        if planted.next() < 0.6 || long < 100. {
+            continue;
+        }
+        for k in 0..(long / step) as i32 {
+            let along = f64::from(k) * step / long;
+            let across = [-way[1], way[0]].map(|v| v / long * aside);
+            trees.push([0, 1].map(|c| (a[c] + along * way[c] + across[c]) as i32));
+        }
+    }
+    trees.extend((0..200).map(|_| [0; 2].map(|_: i32| (planted.next() * 4000.) as i32)));
     let mut after = vec![area(
         3,
         0,
         [-500, 1300 + (chance.next() * 600.) as i32, 5000, 900],
     )];
+    after.extend(trees.into_iter().map(|at| Row {
+        layer: 6,
+        parts: vec![Part {
+            role: 0,
+            pts: vec![at],
+        }],
+        ..Row::default()
+    }));
     for row in ways {
         let edges = row.parts[0].pts.len() as i32 - 1;
         let road = row.road.as_mut().expect("a road");
@@ -667,14 +752,24 @@ fn made_up_towns_are_joined_as_the_viewer_joins_them() {
                     let mut ways = town(seed);
                     let (houses, after) = bridges(seed, &mut ways);
                     let rows: Vec<Row> = houses.into_iter().chain(ways).chain(after).collect();
+                    let header = json!({"unit_m": 0.1, "extent_m": [0, 0, 400, 400]});
+                    let terrain = on_terrain.then(|| hills(seed));
+                    let city = corrected::city(header, rows, terrain);
+                    let (rows, terrain) = (&city.rows, &city.terrain);
                     let of = |layer: i8| rows.iter().filter(move |row| row.layer == layer);
                     let rings = |layer: i8| of(layer).map(|row| &row.parts[0].pts).collect::<Vec<_>>();
-                    let terrain = on_terrain.then(|| hills(seed));
                     let line = |row: &Row| {
                         let road = row.road.as_ref().expect("a road");
                         json!({
                             "kind": row.kind, "class": road.class, "oneway": road.oneway,
-                            "spans": road.spans, "zs": row.zs, "points": row.parts[0].pts,
+                            "spans": road.spans, "zs": row.zs,
+                            "points": row.parts[0].pts,
+                        })
+                    };
+                    let house = |row: &Row| {
+                        json!({
+                            "kind": row.kind, "source": row.source, "height": row.height,
+                            "min": row.min, "spans": codec::corrections_of(row), "ring": row.parts[0].pts,
                         })
                     };
                     let grid = |t: &Terrain| {
@@ -686,7 +781,7 @@ fn made_up_towns_are_joined_as_the_viewer_joins_them() {
                     let map = json!({
                         "unit": 0.1,
                         "lines": of(2).map(line).collect::<Vec<_>>(),
-                        "houses": rings(1),
+                        "houses": of(1).map(house).collect::<Vec<_>>(),
                         "water": rings(3),
                         "supports": of(9).map(|row| row.parts[0].pts[0]).collect::<Vec<_>>(),
                         "terrain": terrain.as_ref().map(grid),
@@ -694,8 +789,6 @@ fn made_up_towns_are_joined_as_the_viewer_joins_them() {
                     let name = format!("town-{seed}-{on_terrain}.json");
                     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&name);
                     std::fs::write(&file, map.to_string()).expect("a file for the viewer");
-                    let header = json!({"unit_m": 0.1, "extent_m": [0, 0, 400, 400]});
-                    let city = City::of_rows(header, rows, terrain).expect("a map");
                     if let Some(said) = beside_the_viewer(&name, &city, [Some(&file), None]) {
                         println!("{said}");
                     }

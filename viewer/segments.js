@@ -14,14 +14,16 @@
 // - Openings: the outline of every trench at the ground, where the ground is cut.
 // - Ghosts: tunnel stretches flat at the ground, drawn only on request.
 // - Piers: one row for all the lines of a deck, where its underside is high enough (piers.js).
-// Indoor and covered stretches are left out unless asked for. Every triangle carries the
+// Indoor stretches, and covered ones in the ground or in a building, are left out unless asked for. Every triangle carries the
 // number of its class, so that classes can be switched off by rebuilding the index.
 
 import { listOf, lengthOf } from './lists.js'
+import { hiddenOf, openFor } from './deck-floor.js'
 import { free } from './free.js'
 import { Buckets, Grow } from './grow.js'
 import { GroundCuts, alongLine, shifted, stationsOf } from './joints.js'
 import { junctionPlan, junctionsOf, laySurface, rampStarts } from './junctions.js'
+import { Lanes, NO_LANE, laneAt, runsOf } from './lanes.js'
 import { PIER_ALONG, placeAll } from './piers.js'
 import { asideStep, edgesOf, piece, sharedRibbon, wedges } from './roads.js'
 import { ROAD_CLASSES, RAIL_CLASSES, SPAN_FIELDS } from './reader.js'
@@ -30,6 +32,11 @@ export const MITER_LIMIT = 2.5
 export const PARAPET_M = 1.0
 export const KERB_M = 0.2 // where a deck goes on beyond the edge (road-room.js)
 export const SUNK_M = 0.12 // a carriageway on such a deck lies this far below its walks and rails
+export const RAIL_M = 0.09 // and tracks that run in streets, over the surface of a crossing (junctions.js), as on the ground
+export const IN_STREETS = new Set(['tram', 'light_rail'])
+const OUTLINE_M = 0.1 // half as wide as the railing of a surface piers keep off, which count as lying so far down in its slab:
+const OUTLINE_LOW_M = 1.05 // the end of no deck, and at no height the decimetres of the file give anything else
+export const WALK_M = 0.03 // a walk on a deck lies over tracks and lanes at its height
 export const PIER_MIN_M = 3 // the lowest underside that gets piers
 export const PIER_SPACING_M = { road: 30, rail: 12, light: 15 }
 export const DECK_THICKNESS_M = 1.5 // when the file's header does not say
@@ -88,6 +95,8 @@ export function segmentStyle (kind, classCode) {
   return { name, group: rail ? 'rail' : 'road', width, colour, rank, light: !rail && LIGHT.has(name) }
 }
 
+const PAVED = segmentStyle(1, Object.keys(ROAD_CLASSES).find(code => ROAD_CLASSES[code] === 'footway'))
+
 export function bridgeTint (colour) {
   return [Math.round(colour[0] * 0.75 + 200 * 0.25), Math.round(colour[1] * 0.75 + 120 * 0.25), Math.round(colour[2] * 0.75 + 60 * 0.25)]
 }
@@ -99,9 +108,16 @@ function spansOf (layer, f) {
   return out
 }
 
+// Whether what covers an edge (from vertex e to e + 1 of a feature) hides it: in the ground, and up in a building, where it is no
+// bridge. A street on the ground under a roof, a building or a deck is one like any other, open at both ends, and so is a bridge.
+const shuts = (layer, f) => {
+  const zs = layer.columns.zs && lengthOf(layer.columns.zs, f) ? listOf(layer.columns.zs, f) : null
+  return (e, bridge) => zs !== null && (zs[e] < 0 || zs[e + 1] < 0 || (!bridge && (zs[e] > 0 || zs[e + 1] > 0)))
+}
+
 /**
  * Per edge of a feature (edge e runs from vertex e to e + 1, counted over the feature's
- * vertices): tunnel, bridge, enclosed (indoor or covered), order (signed, the one farthest
+ * vertices): tunnel, bridge, enclosed (indoor, or covered and in the ground or a building), order (signed, the one farthest
  * from 0), width in metres (0 when the class width applies) and what a bridge is built as (STRUCTURES of reader.js, 0 unknown); in a layer of road-room.js
  * also `joined`, the bits of the sides where the deck goes on: 1 and 2 left and right, 4 and
  * 8 the same where what lies there is raised itself. `list`, `joined`: other spans and bits in place of the layer's.
@@ -113,17 +129,20 @@ export function edgeStates (layer, f, list = layer.columns.spans ? listOf(layer.
   if (!list.length && !joined) return edges
   if (STATE.length < 4 * edges.length) STATE = new Float64Array(8 * edges.length)
   STATE.fill(0, 0, 4 * edges.length)
+  let covered = null
   for (let i = 0; i + SPAN_FIELDS <= list.length; i += SPAN_FIELDS) {
     const kind = list[i]
     const value = list[i + 1]
+    if (kind === COVERED) covered ??= shuts(layer, f)
     for (let e = list[i + 2]; e < list[i + 3] && e < edges.length; e++) {
       const k = 4 * e
       // 8: an edge with a span, whatever it says
-      STATE[k] |= kind === TUNNEL ? 9 : kind === BRIDGE ? 10 : kind === INDOOR || kind === COVERED ? 12 : 8
+      STATE[k] |= kind === TUNNEL ? 9 : kind === BRIDGE ? 10 : kind === INDOOR ? 12 : kind === COVERED ? 24 : 8
       if (kind === ORDER) { if (Math.abs(value) > Math.abs(STATE[k + 1])) STATE[k + 1] = value } else if (kind === WIDTH) STATE[k + 2] = value / 10
       else if (kind === STRUCTURE) STATE[k + 3] = value
     }
   }
+  if (covered) for (let e = 0; e < edges.length; e++) if (STATE[4 * e] & 16 && covered(e, (STATE[4 * e] & 2) > 0)) STATE[4 * e] |= 4
   for (let e = 0; e < edges.length; e++) if (joined || STATE[4 * e]) edges[e] = stateOf(STATE[4 * e], STATE[4 * e + 1], STATE[4 * e + 2], joined?.[e], STATE[4 * e + 3])
   return edges
 }
@@ -137,15 +156,20 @@ function stateOf (flags, order, width, joined, structure = 0) {
   const k = 8 * (17 * structure + (joined === undefined ? 0 : joined + 1)) + (flags & 7)
   return (own[k] ??= { tunnel: (flags & 1) > 0, bridge: (flags & 2) > 0, enclosed: (flags & 4) > 0, order, width, ...(structure > 0 && { structure }), ...(joined !== undefined && { joined }) })
 }
-/** Which edges of a feature lie in a tunnel or are enclosed (`edgeStates`), a 1 for each, in `out` or a longer list. */
+/** Which edges of a feature are not drawn, for they lie in a tunnel or are enclosed (`edgeStates`), a 1 for each, in `out` or a longer list. */
 export function hiddenEdges (layer, f, out) {
   const n = layer.vertexOffsets[layer.partOffsets[f + 1]] - layer.vertexOffsets[layer.partOffsets[f]]
   if (out.length < n) out = new Uint8Array(2 * n)
   out.fill(0, 0, n)
   const list = listOf(layer.columns.spans, f)
+  let covered = null
   for (let i = 0; i + SPAN_FIELDS <= list.length; i += SPAN_FIELDS) {
-    if (list[i] === TUNNEL || list[i] === INDOOR || list[i] === COVERED) for (let e = list[i + 2]; e < list[i + 3] && e < n - 1; e++) out[e] = 1
+    // 2: a bridge, 4: covered
+    const bit = list[i] === TUNNEL || list[i] === INDOOR ? 1 : list[i] === BRIDGE ? 2 : list[i] === COVERED ? 4 : 0
+    if (bit === 4) covered ??= shuts(layer, f)
+    if (bit) for (let e = list[i + 2]; e < list[i + 3] && e < n - 1; e++) out[e] |= bit
   }
+  for (let e = 0; e < n - 1; e++) out[e] = out[e] & 1 || (out[e] & 4 && covered(e, (out[e] & 2) > 0)) ? 1 : 0
   return out
 }
 const NO_SPAN = { tunnel: false, bridge: false, enclosed: false, order: 0, width: 0 }
@@ -173,6 +197,40 @@ export function vertexHeights (layer, f) {
   return out
 }
 
+/** Where the outer corner of a turn would stand out beyond half the width of a strip by more than so many metres, the strip goes
+ * round it, in a circle as wide. */
+export const ROUND_M = 0.5
+/** Whether it does, at a turn whose miter is `scale` half widths long. */
+export const isRound = (scale, half) => half * (scale - 1) > ROUND_M
+
+/**
+ * A line on the ground with each of its sharp turns there three times, for the three cross-sections with which a strip goes
+ * round it (roads.js `edgesOf`): { xs, ys, rounds }, `rounds` the numbers of the first of them; `half`: of the line as its file states it, for all the looks.
+ */
+function withRounds ({ xs, ys }, half) {
+  const rounds = []
+  let outX = xs
+  let outY = ys
+  for (let i = 1; i + 1 < xs.length; i++) {
+    const ax = xs[i] - xs[i - 1]
+    const ay = ys[i] - ys[i - 1]
+    const bx = xs[i + 1] - xs[i]
+    const by = ys[i + 1] - ys[i]
+    // most turn too little for any width
+    const on = ax * bx + ay * by
+    if (on > 0 && Math.abs(ax * by - ay * bx) < 0.3 * on) continue
+    const long = Math.hypot(ax, ay) * Math.hypot(bx, by)
+    const scale = long && 1 / Math.sqrt(Math.max(1e-6, (1 + (ax * bx + ay * by) / long) / 2))
+    if (!isRound(scale, half)) continue
+    if (!rounds.length) [outX, outY] = [xs.slice(), ys.slice()]
+    const at = i + 2 * rounds.length
+    rounds.push(at)
+    outX.splice(at, 0, xs[i], xs[i])
+    outY.splice(at, 0, ys[i], ys[i])
+  }
+  return { xs: outX, ys: outY, rounds: rounds.length ? rounds : null }
+}
+
 const STREET_RANK = 8 // of a pedestrian street: what ranks lower is a track, a path or a flight of stairs
 
 /** Half the width of a stretch in metres: its width span, else its class's width, halved
@@ -190,13 +248,16 @@ export function halfWidth (style, state, oneway) {
 export function roomInTurns ({ x, y, partOffsets, vertexOffsets }, f, unit, lies) {
   let least = Infinity
   for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
-    const [from, end] = [vertexOffsets[p], vertexOffsets[p + 1] - 1]
+    const from = vertexOffsets[p]
+    const end = vertexOffsets[p + 1] - 1
     if (end - from < 3) continue
     // most ways never turn so far from where they began
     let turned = false
-    const [ox, oy] = [x[from + 1] - x[from], y[from + 1] - y[from]]
+    const ox = x[from + 1] - x[from]
+    const oy = y[from + 1] - y[from]
     for (let v = from + 1; v < end && !turned; v++) {
-      const [dx, dy] = [x[v + 1] - x[v], y[v + 1] - y[v]]
+      const dx = x[v + 1] - x[v]
+      const dy = y[v + 1] - y[v]
       turned = ox * dx + oy * dy < 0.25 * Math.sqrt((ox * ox + oy * oy) * (dx * dx + dy * dy))
     }
     if (turned) least = Math.min(least, nearestBack(x, y, from, end, unit, lies))
@@ -207,14 +268,16 @@ function nearestBack (x, y, from, end, unit, lies) {
   const edges = [] // their beginnings, directions and lengths, and how far along the road they begin
   let along = 0
   for (let v = from; v < end; v++) {
-    const [dx, dy] = [(x[v + 1] - x[v]) * unit, (y[v + 1] - y[v]) * unit]
+    const dx = (x[v + 1] - x[v]) * unit
+    const dy = (y[v + 1] - y[v]) * unit
     const length = Math.hypot(dx, dy)
     if (length > 0.5 && lies(v)) edges.push([x[v] * unit, y[v] * unit, dx / length, dy / length, length, along])
     along += length
   }
   let least = Infinity
   for (const [ax, ay, adx, ady, long, at] of edges) {
-    const [mx, my] = [ax + adx * long / 2, ay + ady * long / 2]
+    const mx = ax + adx * long / 2
+    const my = ay + ady * long / 2
     for (const [bx, by, bdx, bdy, length, from] of edges) {
       if (adx * bdx + ady * bdy > -0.9) continue
       const t = (mx - bx) * bdx + (my - by) * bdy
@@ -383,9 +446,11 @@ function wall (buffer, points, side, low, high, colour, cls, gaps = null) {
   const edge = side > 0 ? p => [p.lx, p.ly, p.lz] : p => [p.rx, p.ry, p.rz]
   const at = s => {
     const n = Math.max(1, points.findIndex(p => p.s >= s))
-    const [p, q] = [points[n - 1], points[n]]
+    const p = points[n - 1]
+    const q = points[n]
     const t = q.s > p.s ? (s - p.s) / (q.s - p.s) : 0
-    const [a, b] = [[...edge(p), lifted(buffer, p)], [...edge(q), lifted(buffer, q)]]
+    const a = [...edge(p), lifted(buffer, p)]
+    const b = [...edge(q), lifted(buffer, q)]
     return a.map((v, k) => v + t * (b[k] - v))
   }
   const end = points[points.length - 1].s
@@ -405,6 +470,88 @@ function upright (buffer, places, low, high, colour, cls) {
     vertex(buffer, x, high(y) + lift, z, colour)
   }
   faces(buffer, base, places.length, cls)
+}
+
+// Where both edges of a line lie beneath another, of the stretches of either: [[from on the left, on the right], [to on the left, on the right]].
+function beneath ({ left, right } = { left: [], right: [] }) {
+  const out = []
+  for (const [a, b] of left) for (const [c, d] of right) if (Math.min(b, d) - Math.max(a, c) > 0.05) out.push([[a, c], [b, d]])
+  return out.sort((p, q) => p[0][0] - q[0][0])
+}
+
+// Lets a walk follow the surface of a crossing on a bridge: `drapes`: of deck-floor.js, `at`: how far along its part the strip begins.
+function draped (points, drapes, at) {
+  for (const { places } of drapes) {
+    const first = places[0] - at
+    const last = places[places.length - 3] - at
+    // the points the strip has, its ends among them
+    for (const p of points) {
+      if (p.s < first - 0.3 || p.s > last + 0.3) continue
+      let i = 0
+      while (i + 6 < places.length && places[i + 3] - at < p.s) i += 3
+      const t = Math.max(0, Math.min(1, (p.s - places[i] + at) / (places[i + 3] - places[i])))
+      p.ly = places[i + 1] + t * (places[i + 4] - places[i + 1]) - p.b
+      p.ry = places[i + 2] + t * (places[i + 5] - places[i + 2]) - p.b
+    }
+    for (let i = 0; i < places.length; i += 3) {
+      const s = places[i] - at
+      const n = points.findIndex(p => p.s >= s)
+      if (n < 1 || points[n].s - s < 0.01) continue
+      const p = points[n - 1]
+      const q = points[n]
+      const t = q.s > p.s ? (s - p.s) / (q.s - p.s) : 0
+      const own = {}
+      for (const key of ['lx', 'ly', 'lz', 'rx', 'ry', 'rz', 'b']) own[key] = p[key] + t * (q[key] - p[key])
+      points.splice(n, 0, { ...own, s, ly: places[i + 1] - own.b, ry: places[i + 2] - own.b })
+    }
+  }
+}
+
+// What of the points of a strip lies outside such stretches, as strips of their own that end along the edge of what covers it.
+function uncovered (points, stretches) {
+  const first = points[0].s
+  const last = points[points.length - 1].s
+  const at = ([l, r]) => {
+    const mid = (s, keys) => {
+      const beyond = points.findIndex(p => p.s >= s)
+      const n = beyond < 0 ? points.length - 1 : Math.max(1, beyond)
+      const p = points[n - 1]
+      const q = points[n]
+      const t = q.s > p.s ? Math.max(0, Math.min(1, (s - p.s) / (q.s - p.s))) : 0
+      return keys.map(key => p[key] + t * (q[key] - p[key]))
+    }
+    const [[lx, ly, lz, lb], [rx, ry, rz, rb], [b]] = [mid(l, ['lx', 'ly', 'lz', 'b']), mid(r, ['rx', 'ry', 'rz', 'b']), mid((l + r) / 2, ['b'])]
+    return { lx, ly: ly + lb - b, lz, rx, ry: ry + rb - b, rz, b, s: (l + r) / 2 }
+  }
+  const out = []
+  const put = (from, to) => {
+    const low = from ? Math.max(...from) : first - 1
+    const high = to ? Math.min(...to) : last + 1
+    if (high - low <= 0.05) return
+    const own = points.filter(p => p.s > low + 1e-3 && p.s < high - 1e-3)
+    if (from) own.unshift(at(from))
+    if (to) own.push(at(to))
+    if (own.length > 1) out.push(own)
+  }
+  let from = null
+  for (const [start, end] of stretches) {
+    if (Math.max(...end) <= first || Math.min(...start) >= last) continue
+    if (Math.min(...start) > first + 0.05) put(from, start)
+    from = end
+  }
+  if (!from || Math.min(...from) < last - 0.05) put(from, null)
+  return out
+}
+
+// What the stretches [from, to] of a line leave, before the first and after the last too.
+function outside (stretches) {
+  const out = []
+  let from = -Infinity
+  for (const [a, b] of [...stretches].sort((p, q) => p[0] - q[0])) {
+    if (a > from) out.push([from, a])
+    from = Math.max(from, b)
+  }
+  return [...out, [from, Infinity]]
 }
 
 // The faces between `n` pairs of vertices one over the other.
@@ -428,6 +575,34 @@ function portal (buffer, p, cls, colour = PORTAL) {
   buffer.index.push3(a, c, d)
   buffer.cls.push2(cls, cls)
 }
+
+/** The mouths of passages through buildings (openings.js), each a dark face before the wall. */
+function mouthsInto (buffer, mouths, classes, groundAt, colour = PORTAL) {
+  const ids = new Map(classes.map(c => [c.name, c.id]))
+  for (const { xs, ys, z, high, name } of mouths) {
+    // from the lowest ground on, so that nothing shows beneath it
+    const foot = z + (groundAt ? Math.min(...xs.map((x, k) => groundAt(x, ys[k]))) : 0)
+    const base = buffer.next
+    xs.forEach((x, k) => {
+      vertex(buffer, x, foot, -ys[k], colour)
+      vertex(buffer, x, foot + high, -ys[k], colour)
+    })
+    faces(buffer, base, xs.length, ids.get(name) ?? 0)
+  }
+}
+
+/** The undersides of the houses over a street (openings.js), of concrete. They belong to no class of roads. */
+function undersidesInto (buffer, undersides, colour = CONCRETE) {
+  for (const { xs, ys, index, high } of undersides) {
+    const base = buffer.next
+    xs.forEach((x, k) => vertex(buffer, x, high, -ys[k], colour))
+    for (let i = 0; i < index.length; i += 3) {
+      buffer.index.push3(base + index[i], base + index[i + 2], base + index[i + 1])
+      buffer.cls.push(NO_CLASS)
+    }
+  }
+}
+const NO_CLASS = 0xffff
 
 /**
  * A ribbon level across along a level line (drape.js `levelLine`), as wide as a look of roads.js: both
@@ -459,7 +634,10 @@ function levelRibbon (buffer, line, look, colour, cls, level) {
   }
   let faces = 0
   for (const [ex, ey] of [[lx, ly], [rx, ry]]) {
-    let [ax, ay, ground] = [0, 0, 0] // the corner before
+    // the corner before
+    let ax = 0
+    let ay = 0
+    let ground = 0
     for (let i = 0; i < n; i++) {
       const bx = ex[i]
       const by = ey[i]
@@ -501,7 +679,7 @@ export function modeOf (h0, h1) {
 }
 
 /**
- * The geometry of the given features. Options: `showIndoor` (draw indoor and covered
+ * The geometry of the given features. Options: `showIndoor` (draw enclosed
  * stretches), `thickness` and `lightThickness` (deck thickness in metres, from the file's
  * height settings), `portal` (the colour of a tunnel's mouth), `deck` (style -> the colour of the way
  * over a bridge), `colour` (a segment's style -> its colour, in place of the table's; the
@@ -560,10 +738,80 @@ export function ghostStrips (tunnels) {
 // A point of a line with its edges: x, y in metres, y north, its height, and the way to its left edge.
 const pointAt = (x, y, h, ox, oy, b = 0, s = 0) => ({ lx: x + ox, lz: -(y + oy), ly: h, rx: x - ox, rz: -(y - oy), ry: h, b, s })
 
+// How a ramp is lifted where the land lies over it (`liftOver`): so far apart it is looked, on so many lines beside one another up to so many half widths from its middle,
+// so far over the land it lies then, so steeply it comes up to that, how far its two ends stay, where it is cut for what it meets, and how steeply they let it.
+const LIFT = { step: 2, lines: 5, off: 0.9, over: 0.08, grade: 0.1, stay: 4, end: 0.3 }
+
+/**
+ * Lifts the `points` of a ramp to over the land it runs through: between the ground at its foot and the deck it leads to the data have
+ * a straight line, and the terrain an embankment or a wall that would cover it. `xs`, `ys`: the vertices of the part, `from` to `to` of
+ * them those of the ramp, whose heights and bases begin at `first`; more points are put between the given ones where it is lifted.
+ */
+export function liftOver (points, xs, ys, from, to, heights, bases, first, half, groundAt) {
+  const places = [] // how far along, and how far the land there lies over the line
+  let at = 0
+  let most = 0
+  for (let k = from; k < to; k++) {
+    const dx = xs[k + 1] - xs[k]
+    const dy = ys[k + 1] - ys[k]
+    const long = Math.hypot(dx, dy)
+    if (!long) continue
+    const low = heights[first + k] + bases[first + k]
+    const rise = heights[first + k + 1] + bases[first + k + 1] - low
+    const n = Math.ceil(long / LIFT.step)
+    for (let i = places.length ? 1 : 0; i <= n; i++) {
+      const t = i / n
+      const x = xs[k] + t * dx
+      const y = ys[k] + t * dy
+      let land = -Infinity
+      for (let line = 0; line < LIFT.lines; line++) {
+        const off = LIFT.off * half * (2 * line / (LIFT.lines - 1) - 1) / long
+        land = Math.max(land, groundAt(x - off * dy, y + off * dx))
+      }
+      const over = Math.max(0, land + LIFT.over - low - t * rise)
+      most = Math.max(most, over)
+      places.push([at + t * long, over])
+    }
+    at += long
+  }
+  if (most <= LIFT.over) return
+  const lifts = places.map(([s]) => {
+    let more = 0
+    // (no steeper within a step: what lies highest between two places is seen at one of them alone)
+    for (const [other, over] of places) more = Math.max(more, over - LIFT.grade * Math.max(0, Math.abs(other - s) - LIFT.step))
+    return Math.max(0, Math.min(more, LIFT.end * (s - LIFT.stay), LIFT.end * (at - s - LIFT.stay)))
+  })
+  const liftAt = s => {
+    let k = 1
+    while (k < places.length - 1 && places[k][0] < s) k++
+    const t = Math.max(0, Math.min(1, (s - places[k - 1][0]) / (places[k][0] - places[k - 1][0])))
+    return lifts[k - 1] + t * (lifts[k] - lifts[k - 1])
+  }
+  const given = points.splice(0)
+  given.forEach((q, i) => {
+    const p = given[i - 1]
+    if (p) {
+      for (let k = 0; k < places.length; k++) {
+        const s = places[k][0]
+        if (s <= p.s + 0.5 || s >= q.s - 0.5 || !(lifts[k] || lifts[k - 1] || lifts[k + 1])) continue
+        const t = (s - p.s) / (q.s - p.s)
+        points.push(Object.fromEntries(['lx', 'lz', 'ly', 'rx', 'rz', 'ry', 'b', 's'].map(key => [key, p[key] + t * (q[key] - p[key])])))
+      }
+    }
+    points.push(q)
+  })
+  for (const p of points) {
+    const more = liftAt(p.s)
+    p.ly += more
+    p.ry += more
+  }
+}
+
 /** The ribbons `name` of parts in one drawing order, by the runs of equal order
  * each part lists. */
 export function joinRibbons (parts, name, pulled = name === 'level', spent = false) {
-  if (parts.length === 1) return parts[0][name]
+  // (of one part they may lie in order already)
+  if (parts.length === 1 && !parts[0].runs?.some(({ key }, i, runs) => i && key < runs[i - 1].key)) return parts[0][name]
   const runs = parts.flatMap(part => part.runs.map(run => ({ ...run, part }))).sort((a, b) => a.key - b.key)
   return joinPacked(runs.map(({ part, vertices: [v0, v1], triangles: [t0, t1] }) => {
     const p = part[name]
@@ -586,7 +834,8 @@ export function joinRibbons (parts, name, pulled = name === 'level', spent = fal
  * part. The ribbons on the ground are put in one drawing order again, by the runs of equal
  * order each part lists. `isWet` (x, y in metres): whether water lies there, for the piers; `given`: those of
  * another look, whose decks are the same but for the beds of the rails; `known`: what the data say of the bridges
- * (`supports` and `inHouse` of piers.js `placeAll`), whose arches then stand among the bodies.
+ * (`supports` and `inHouse` of piers.js `placeAll`), whose arches then stand among the bodies, and the `mouths` of passages
+ * and `undersides` of houses (openings.js) in the colours `portal` and `slab`.
  */
 export function joinSegmentParts (parts, unit, groundAt = null, spent = false, isWet = null, given = null, known = null) {
   const ribbons = name => joinRibbons(parts, name)
@@ -597,6 +846,8 @@ export function joinSegmentParts (parts, unit, groundAt = null, spent = false, i
   const lists = spent && !given ? new PierLists() : null
   const buffer = known && !given ? newBuffer() : null
   const stood = given ?? standPiers(decks(), () => piecesOf(parts.map(p => p.pieces)), unit, groundAt, lists, isWet, { ...known, buffer })
+  if (buffer && known.mouths) mouthsInto(buffer, known.mouths, parts[0].classes, groundAt, known.portal)
+  if (buffer && known.undersides) undersidesInto(buffer, known.undersides, known.slab)
   const arches = buffer?.next ? [pack(buffer)] : []
   // the same in every look
   if (parts[0].bodies.asides) for (const a of arches) a.asides = new Int16Array(a.positions.length / 3 * 4)
@@ -639,7 +890,8 @@ export function joinPacked (parts, pulled = parts.some(p => p.pulls), spent = fa
   }
   // the index first, while the places are there to count the vertices by
   out.index = new Uint32Array(sum('index'))
-  let [v, t] = [0, 0]
+  let v = 0
+  let t = 0
   parts.forEach((part, n) => {
     const shift = v - (part.first || 0)
     const { index } = part
@@ -660,7 +912,9 @@ export function joinPacked (parts, pulled = parts.some(p => p.pulls), spent = fa
 /** The geometry of some features of a layer, to be joined with the parts before and after
  * them (`joinSegmentParts`). `options.classes`: the classes of the whole layer; `options.only`:
  * 'standing', all but the ribbons on the ground, or 'lying', these alone and for all the looks
- * (roads.js), with `widths` (`widthsOf`), `kind` (style -> a kind of paints.js) and `faceKind`. */
+ * (roads.js), with `widths` (`widthsOf`), `kind` (style -> a kind of paints.js), `faceKind` and `lined` (style ->
+ * whether a look paints lane lines on it). `options.piers`: false where those of another look are taken, so that nothing is told
+ * for them. */
 export function segmentPart (layer, features, unit, options = {}) {
   const lying = options.only === 'lying'
   const showIndoor = Boolean(options.showIndoor)
@@ -674,6 +928,7 @@ export function segmentPart (layer, features, unit, options = {}) {
   // are not all held at once
   const [keys, places] = lying ? [new Grow(Float64Array), new Grow(Uint32Array)] : []
   const edgesOnGround = options.only === 'standing' ? new Grow(Float64Array) : null
+  const forPiers = options.piers !== false
   const bodies = newBuffer()
   bodies.lift = true
   const openings = newBuffer()
@@ -738,14 +993,14 @@ export function segmentPart (layer, features, unit, options = {}) {
     // a rank no line has that may lie in one plane with it, or, without the table of the joints, any
     const rank = options.joints?.table.ranks?.[f] ?? f % options.ranks
     const ranked = c => (options.ranks ? [c[0], c[1], rank] : c)
-    const colour = ranked(options.colour ? options.colour(style) : style.colour)
+    const oneway = Boolean(layer.columns.oneway && layer.columns.oneway[f])
+    const colour = ranked(options.colour ? options.colour(style, oneway) : style.colour)
     const [concrete, parapet, trench] = [CONCRETE, PARAPET, TRENCH].map(c => ranked(options.body ? options.body(c, style) : c))
     const side = options.side ? ranked(options.side(style)) : concrete
     // the walks of a bridge of a known kind are of what the bridge is of
     let bridge = null
     const ofBridge = () => (bridge ??= (heavy => [...[CONCRETE, PARAPET].map(c => ranked(options.body ? options.body(c, heavy) : c)), options.side ? ranked(options.side(heavy)) : null])({ ...style, light: false }))
     if (options.width) style.width = options.width(style)
-    const oneway = Boolean(layer.columns.oneway && layer.columns.oneway[f])
     const deckThickness = style.light ? lightThickness : thickness
     const spacing = style.group === 'rail' ? PIER_SPACING_M.rail : style.light ? PIER_SPACING_M.light : PIER_SPACING_M.road
     const edges = known?.edges ?? edgeStates(layer, f)
@@ -798,7 +1053,8 @@ export function segmentPart (layer, features, unit, options = {}) {
         for (let v = from; v < to; v++) along.push(along[v - from] + Math.hypot(xs[v + 1 - a] - xs[v - a], ys[v + 1 - a] - ys[v - a]))
         if (!start && !end) return along.map((s, k) => { const i = from + k - a; return pointAt(xs[i], ys[i], high(from + k), m[i].x * half * m[i].scale, m[i].y * half * m[i].scale, bases ? bases[from + k] : 0, s) })
         const points = alongLine(along, stationsOf(along, start, end), (k, t) => {
-          const [i, v] = [from + k - a, from + k]
+          const i = from + k - a
+          const v = from + k
           const mid = (list, i) => list[i] + t * (list[i + 1] - list[i])
           const long = along[k + 1] - along[k] || 1
           const [ox, oy] = t === 0 ? [m[i].x * m[i].scale, m[i].y * m[i].scale] : t === 1 ? [m[i + 1].x * m[i + 1].scale, m[i + 1].y * m[i + 1].scale] : [-(ys[i + 1] - ys[i]) / long, (xs[i + 1] - xs[i]) / long]
@@ -828,7 +1084,8 @@ export function segmentPart (layer, features, unit, options = {}) {
                 if (corners.border && to === cut.far) {
                   const beyond = corners.border.findIndex(q => q[0] >= s - 1e-6)
                   const n = beyond < 0 ? corners.border.length - 1 : Math.max(1, beyond)
-                  const [q0, q1] = [corners.border[n - 1], corners.border[n]]
+                  const q0 = corners.border[n - 1]
+                  const q1 = corners.border[n]
                   const t = Math.max(0, Math.min(1, (s - q0[0]) / (q1[0] - q0[0] || 1)))
                   const [, x, y, h] = q0.map((v, k) => v + t * (q1[k] - v))
                   Object.assign(p, { [name + 'x']: x, [name + 'z']: -y, [name + 'y']: h - p.b })
@@ -860,6 +1117,8 @@ export function segmentPart (layer, features, unit, options = {}) {
         if (s.tunnel) {
           // Keep the part's original miters at the joins with adjacent stretches.
           if (!lying && options.ghosts !== false) tunnels.push({ xs, ys, m: own(), start: e - a, end: last + 1 - a, half, colour, cls })
+          // (piers.js asks where the trench of a street goes on as one)
+          if (forPiers && options.only === 'standing' && !style.light && style.group !== 'rail') packDeck(candidates, { points: heights.slice(e, last + 2).map(y => ({ y })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing: -1, rail: false, bare: [0, 0], structure: 0, tone: [0, 0, 0], lanes: half })
           counts.tunnels++
           e = last + 1
           continue
@@ -874,9 +1133,21 @@ export function segmentPart (layer, features, unit, options = {}) {
           e = last + 1
           continue
         }
+        // an end in place of which a surface lies has no corners cut for what it meets
+        const at = length(a, e)
+        const taken = s.bridge && !s.enclosed && style.group !== 'rail' && joints?.table?.floors ? hiddenOf(joints.table.floors, p).map(([p, q]) => [p - at, q - at]) : []
+        const bare = [0, length(e, last + 1)].map(s => taken.some(([p, q]) => s > p - 0.01 && s < q + 0.01))
+        bare.forEach((is, k) => { if (is) cuts[k] = null })
         const points = hidden(e) || (md === 'ground' && !s.enclosed) ? null : pointsOf(e, last + 1, half, sunk, cuts)
+        // (as wide as the file has it: both looks that share their bridges are lifted alike)
+        if (points && md === 'raised' && !s.bridge && !s.enclosed && style.group !== 'rail' && options.groundAt && bases) liftOver(points, xs, ys, e - a, last + 1 - a, heights, bases, a, halfWidth(style, s, oneway), options.groundAt)
+        if (points && s.bridge && style.light && joints?.table?.floors) draped(points, joints.table.floors.drapes.filter(({ part }) => part === p), at)
         // where its edges are open for others that come in
         const gaps = { left: null, right: null }
+        // and where a parapet would stand within a deck that meets this one
+        const inner = { left: [], right: [] }
+        // where a walk lies in a road or in tracks, which are drawn over it as on the ground
+        let covered = []
         // and where they have not begun: at the same places in every look, whose vertices are carried from one to the
         // other by their number (roads.js `besideBodies`)
         const none = { left: [], right: [] }
@@ -888,9 +1159,31 @@ export function segmentPart (layer, features, unit, options = {}) {
           })
         }
         if (joints && points && !s.enclosed && (md === 'sunken' || s.bridge)) {
-          mouths ??= joints.mouths(f, a, b - 1)
-          const at = length(a, e)
-          for (const side of ['left', 'right']) gaps[side] = [...none[side], ...mouths[side].map(([p, q]) => [p - at, q - at])]
+          mouths ??= joints.openOf(p, () => {
+            const rail = style.group === 'rail'
+            const open = joints.mouths(f, a, b - 1)
+            const within = rail ? inner : joints.within(f, a, b - 1)
+            const floor = !rail && joints.table?.floors ? openFor(joints.table.floors, p) : null
+            return { left: open.left, right: open.right, within: floor ? { left: [...within.left, ...floor.left], right: [...within.right, ...floor.right] } : within, under: style.light ? beneath(within.under) : [] }
+          })
+          const from = at
+          const to = at + length(e, last + 1)
+          const gone = taken.filter(([p, q]) => q > 0 && p < to - from)
+          for (const side of ['left', 'right']) {
+            none[side].push(...gone)
+            gaps[side] = [...none[side], ...mouths[side].map(([p, q]) => [p - at, q - at])]
+            if (s.bridge) inner[side] = mouths.within[side].filter(([p, q]) => q > from && p < to).map(([p, q]) => [p - at, q - at])
+          }
+          if (s.bridge && mouths.under.length) covered = mouths.under.map(ends => ends.map(end => end.map(s => s - at)))
+          if (gone.length) covered = [...covered.filter(([a, b]) => !gone.some(([p, q]) => Math.min(...a) < q + 1 && Math.max(...b) > p - 1)), ...gone.map(([p, q]) => [[p, p], [q, q]])].sort((p, q) => p[0][0] - q[0][0])
+        }
+        // The stretch as piers.js takes it: a deck that has piers every `step` metres, or with 0 a ramp or a trench, which has none
+        // and keeps those of others off.
+        const deckOf = (step, tone) => {
+          if (!forPiers) return
+          const deck = { points: heights.slice(e, last + 2).map((h, k) => ({ y: h - sunk, b: bases ? bases[e + k] : 0 })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing: step, rail: style.group === 'rail', structure: s.structure ?? 0, tone, bare: cuts.map(cut => (cut?.keep ? Math.max(0, (cut.looks[0].sl + cut.looks[0].sr) / 2) : 0)), lanes: Math.min(half, halfWidth(style, NO_SPAN, oneway)) }
+          if (options.only === 'standing') packDeck(candidates, deck)
+          else candidates.push(deck)
         }
         if (hidden(e)) {
           counts.enclosed++
@@ -900,13 +1193,14 @@ export function segmentPart (layer, features, unit, options = {}) {
         } else if (md === 'ground') {
           counts.stretches++
           // the points are laid out when the stretch is drawn, not kept for the whole layer
-          const [from, to] = [e, last + 1]
+          const from = e
+          const to = last + 1
           if (lying) {
             keys.push(s.order * 1000 + style.rank)
             places.push2(f, p)
             places.push2(from, to)
           } else if (edgesOnGround) {
-            for (let i = e - a; i < last + 1 - a; i++) {
+            for (let i = e - a; forPiers && i < last + 1 - a; i++) {
               edgesOnGround.push2(xs[i] / unit, ys[i] / unit)
               edgesOnGround.push3(xs[i + 1] / unit, ys[i + 1] / unit, half / unit)
             }
@@ -916,32 +1210,37 @@ export function segmentPart (layer, features, unit, options = {}) {
         } else if (md === 'raised') {
           counts.stretches++
           counts.raised++
-          strip(bodies, points, s.bridge ? options.deck ? ranked(options.deck(style)) : options.colour ? colour : bridgeTint(colour) : colour, cls)
+          const lanes = s.bridge ? options.deck ? ranked(options.deck(style, oneway)) : options.colour ? colour : bridgeTint(colour) : colour
+          // a walk lies on what it crosses in one plane
+          const seen = covered.length ? uncovered(points, covered) : [points]
+          const coveredOn = side => covered.map(([p, q]) => [p[side > 0 ? 0 : 1], q[side > 0 ? 0 : 1]])
+          const over = !s.bridge ? 0 : style.light ? WALK_M : IN_STREETS.has(style.name) ? RAIL_M : 0
+          const top = over ? y => y + over : y => y
+          for (const own of seen) strip(bodies, own, lanes, cls, top)
           // a deck has an underside; a road or rail ramp stands on sides down to the
           // ground; footways and steps are always thin decks, open below
           const slab = s.bridge || style.light
           // over the ground of a terrain a deck has its slab wherever it hangs, and in the ground nobody sees it
           const bottom = slab ? s.bridge && options.base ? y => y - deckThickness : y => Math.max(y - deckThickness, 0) : () => 0
           const [own, rail, flank] = s.structure && style.light ? ofBridge() : [concrete, parapet, side]
-          wall(bodies, points, 1, bottom, y => y, flank ?? own, cls, none.left)
-          wall(bodies, points, -1, bottom, y => y, flank ?? own, cls, none.right)
-          if (slab) strip(bodies, points, own, cls, bottom)
+          for (const [to, name] of [[1, 'left'], [-1, 'right']]) {
+            wall(bodies, points, to, bottom, top, flank ?? own, cls, [...none[name], ...inner[name]])
+            // within another deck only a step of some centimetres shows of it: a line of concrete there would blink
+            if (inner[name].length) wall(bodies, points, to, bottom, top, lanes, cls, [...none[name], ...outside(inner[name]), ...coveredOn(to)])
+          }
+          if (slab) for (const part of seen) strip(bodies, part, own, cls, bottom)
           const railed = s.bridge && style.group !== 'rail'
           if (joints) {
-            if (cuts[0] && !cuts[0].begun) closeEnd(cuts[0], points[0], 'l', 'r', bottom, railed, flank ?? own, rail, cls)
-            if (cuts[1] && !cuts[1].begun) closeEnd(cuts[1], points[points.length - 1], 'r', 'l', bottom, railed, flank ?? own, rail, cls)
+            if (cuts[0] && !cuts[0].begun && !bare[0]) closeEnd(cuts[0], points[0], 'l', 'r', bottom, railed, flank ?? own, rail, cls)
+            if (cuts[1] && !cuts[1].begun && !bare[1]) closeEnd(cuts[1], points[points.length - 1], 'r', 'l', bottom, railed, flank ?? own, rail, cls)
           }
           // tracks of a viaduct are separate lines side by side: no parapet between them
           if (railed) {
             for (const [to, bit, name] of [[1, 1, 'left'], [-1, 2, 'right']]) {
-              if (!(s.joined & 4 * bit)) wall(bodies, points, to, y => y, y => y + (s.joined & bit ? KERB_M : PARAPET_M), rail, cls, gaps[name])
+              if (!(s.joined & 4 * bit)) wall(bodies, points, to, y => y, y => y + (s.joined & bit ? KERB_M : PARAPET_M), rail, cls, [...(gaps[name] ?? []), ...(s.joined & bit ? coveredOn(to) : inner[name])])
             }
           }
-          if (s.bridge) {
-            const deck = { points: heights.slice(e, last + 2).map((h, k) => ({ y: h - sunk, b: bases ? bases[e + k] : 0 })), xs: xs.slice(e - a, last + 2 - a), ys: ys.slice(e - a, last + 2 - a), deckThickness, half, cls, spacing, rail: style.group === 'rail', structure: s.structure ?? 0, tone: own, bare: cuts.map(cut => (cut?.keep ? Math.max(0, (cut.looks[0].sl + cut.looks[0].sr) / 2) : 0)) }
-            if (options.only === 'standing') packDeck(candidates, deck)
-            else candidates.push(deck)
-          }
+          deckOf(s.bridge ? spacing : 0, own)
         } else {
           counts.stretches++
           counts.sunken++
@@ -949,6 +1248,8 @@ export function segmentPart (layer, features, unit, options = {}) {
           wall(bodies, points, 1, y => Math.min(y, 0), () => 0, trench, cls, gaps.left)
           wall(bodies, points, -1, y => Math.min(y, 0), () => 0, trench, cls, gaps.right)
           strip(openings, points, [0, 0, 0], cls, () => 0)
+          // no pier stands in it
+          deckOf(0, trench)
           // a portal where the trench meets a tunnel inside the part, or ends below the
           // ground at the part's end (where another line goes on as a tunnel); at a cut end
           // (the neighbouring piece not loaded) only where a span of that vertex alone says
@@ -965,7 +1266,9 @@ export function segmentPart (layer, features, unit, options = {}) {
   }
   for (const f of features) {
     const plain = !lengthOf(layer.columns.zs, f) && !lengthOf(layer.columns.spans, f)
-    if (plain && options.only === 'standing') edgesOf(f)
+    if (plain && options.only === 'standing') {
+      if (forPiers) edgesOf(f)
+    }
     else if (plain && lying && !layer.joined?.has(f)) ribbonOf(f)
     else linesOf(f)
   }
@@ -980,7 +1283,9 @@ export function segmentPart (layer, features, unit, options = {}) {
     }
     const look = joints.looks.length > 1 ? options.look ?? 0 : 0
     const own = new Set(features)
-    for (const surface of junctionsOf(layer, unit, { ...joints.table, mine: null }, joints.looks, {}, true)) {
+    // (the same for every look)
+    joints.ramps ??= junctionsOf(layer, unit, { ...joints.table, mine: null }, joints.looks, {}, true)
+    for (const surface of joints.ramps) {
       for (const { f, style, corners } of rampStarts(surface, look, pointOf, heightOf)) {
         if (!own.has(f)) continue
         const from = bodies.next
@@ -994,15 +1299,62 @@ export function segmentPart (layer, features, unit, options = {}) {
       }
     }
   }
+  // the surfaces of the crossings up on bridges (deck-plate.js), in the colour of their widest road, and the floor between their walks in that of these: every place twice, of which one
+  // is in a triangle, so that no shader draws lines there. The piers of other decks keep off its outline as off a track beneath them.
+  const layPlates = () => {
+    const own = new Set(features)
+    for (const { owner, paved, places, index, lines } of joints.table.floors.plates) {
+      if (!own.has(owner)) continue
+      const style = paved ? { ...PAVED } : segmentStyle(layer.kind[owner], layer.columns.class ? layer.columns.class[owner] : 0)
+      const tint = options.deck ? options.deck(style) : options.colour ? options.colour(style) : bridgeTint(style.colour)
+      const [colour, concrete, parapet] = [tint, options.side ? options.side(style) : options.body ? options.body(CONCRETE, style) : CONCRETE, options.body ? options.body(PARAPET, style) : PARAPET].map(c => (options.ranks ? [c[0], c[1], joints.table.ranks?.[owner] ?? owner % options.ranks] : c))
+      const cls = classId.get(style.name)
+      for (const [down, tone, turned] of [[0, colour, false], [thickness, concrete, true]]) {
+        const first = bodies.next
+        for (let i = 0; i < places.length; i += 3) for (let k = 0; k < 2; k++) vertex(bodies, places[i], places[i + 2] - down, -places[i + 1], tone)
+        for (let i = 0; i < index.length; i += 3) {
+          const [p, q, r] = [index[i], index[i + 1], index[i + 2]].map(n => first + 2 * n)
+          if (turned) bodies.index.push3(p, r, q)
+          else bodies.index.push3(p, q, r)
+          bodies.cls.push(cls)
+        }
+      }
+      for (const { at, bare } of lines) {
+        const place = n => [places[3 * at[n]], places[3 * at[n] + 2], -places[3 * at[n] + 1], 0]
+        if (forPiers) {
+          const [xs, ys] = [0, 1].map(k => Array.from(at, n => places[3 * n + k]))
+          const points = Array.from(at, n => ({ y: places[3 * n + 2] - OUTLINE_LOW_M, b: 0 }))
+          const line = { points, xs, ys, deckThickness: thickness, half: OUTLINE_M, cls, spacing: 0, rail: true, structure: 0, tone: [0, 0, 0], bare: [0, 0], lanes: 0 }
+          if (options.only === 'standing') packDeck(candidates, line)
+          else candidates.push(line)
+        }
+        for (let from = 0; from < bare.length;) {
+          let to = from + 1
+          while (to < bare.length && bare[to] === bare[from]) to++
+          if (bare[from]) {
+            const run = Array.from({ length: to - from + 1 }, (_, n) => place(from + n))
+            upright(bodies, run, y => y - thickness, y => y, concrete, cls)
+            upright(bodies, run, y => y, y => y + PARAPET_M, parapet, cls)
+          }
+          from = to
+        }
+      }
+    }
+  }
+  if (!lying && joints?.table?.floors && !options.bare) {
+    layPlates()
+  }
   // ground ribbons in drawing order: lower levels first, then minor classes first; with
   // terrain (`level`) they are level across and go into their own buffer with pulls
   groundStretches.sort((p, q) => p.key - q.key)
-  // the surfaces of the junctions, each when the ribbons beneath it lie
-  const surfaces = lying && options.joints?.table.streets ? junctionPlan(layer, unit, options.joints.table, options.joints.looks, counts) : null
+  // the surfaces of the junctions
+  const lanes = lying && options.lined && options.joints?.table.streets ? new Lanes(layer, unit, options.joints.table, options.joints.looks) : null
+  const surfaces = lying && options.joints?.table.streets ? junctionPlan(layer, unit, options.joints.table, options.joints.looks, counts, lanes?.endOf) : null
   // with about the room they take, where these features are the first of the layer (`leads`): two vertices a point, and on
   // terrain the points and faces between
   // (`room`: how many of each a point of a line comes to there)
-  const [corners, triangles] = options.level ? options.room ?? [4.5, 4.5] : [2, 2]
+  // measured in five cities: 2.6 to 5.5 and 2.1 to 4.7; with too little a buffer is laid out anew twice as large
+  const [corners, triangles] = options.level ? options.room ?? [5.6, 4.8] : [2, 2]
   // and those of a surface, which has 3.3 arms
   const [added, fans] = [42, 20].map(n => n * (surfaces?.list.length ?? 0))
   const [room, faces] = [[corners, added], [triangles, fans]].map(([n, more]) => (lying && (options.leads || features.length === layer.featureCount) ? more + Math.round(n * layer.vertexOffsets[layer.partOffsets[features.length]]) : 0))
@@ -1012,7 +1364,7 @@ export function segmentPart (layer, features, unit, options = {}) {
   if (options.level?.cellAt) level.cells = new Grow(Uint32Array, faces || 64)
   if (lying) (options.level ? level : ground).asides = new Grow(Int16Array, 4 * room || 64)
   const runs = []
-  const sorted = lying ? new Uint32Array(keys.length).map((_, k) => k).sort((p, q) => keys.list[p] - keys.list[q] || p - q) : groundStretches
+  const sorted = lying ? inOrder(keys) : groundStretches
   let here = null // the feature laid out last
   const laidOut = k => {
     const { list } = places
@@ -1021,16 +1373,15 @@ export function segmentPart (layer, features, unit, options = {}) {
     const from = list[4 * k + 2]
     const to = list[4 * k + 3]
     if (here?.f !== f) {
-      here = options.joints && layer.kind[f] !== 2 ? { f, ...options.joints.facts(f) } : {
-        f,
+      const { style, oneway, edges, v0 } = options.joints && layer.kind[f] !== 2 ? options.joints.facts(f) : {
         style: styleOf(f),
         oneway: Boolean(layer.columns.oneway && layer.columns.oneway[f]),
         edges: edgeStates(layer, f),
-        heights: vertexHeights(layer, f),
         v0: layer.vertexOffsets[layer.partOffsets[f]]
       }
+      here = { f, style, oneway, edges, v0 }
     }
-    const { style, v0 } = here
+    const { style, oneway, edges, v0 } = here
     const first = layer.vertexOffsets[p] - v0
     const end = layer.vertexOffsets[p + 1] - v0
     const xs = new Array(to - from + 1)
@@ -1039,9 +1390,126 @@ export function segmentPart (layer, features, unit, options = {}) {
       xs[v - from] = layer.x[v0 + v] * unit
       ys[v - from] = layer.y[v0 + v] * unit
     }
-    return { key: keys.list[k], cls: classId.get(style.name), kind: options.kind(style), looks: options.widths({ ...here, first, from, to, end }), cuts: groundCuts(p, first, from, to, end, xs, ys), xs, ys, start: 0, end: to - from, narrow: style.rank < STREET_RANK }
+    return { key: keys.list[k], cls: classId.get(style.name), kind: options.kind(style, oneway), looks: options.widths({ style, oneway, edges, first, v0, from, to, end }), cuts: groundCuts(p, first, from, to, end, xs, ys), xs, ys, start: 0, end: to - from, narrow: style.rank < STREET_RANK, f, from, lanes: lanes && options.lined?.(style) ? { f, from, to } : null }
   }
-  const plain = lying && options.joints?.table.roles && options.joints.looks.length === 3 ? new GroundCuts(options.joints) : options.joints
+  // Where other streets come in beside a stretch on terrain, which has no wall there: as `sharedRibbon` asks for it, null where it has no
+  // junction.
+  const opensOf = ({ f, from, cuts: [start], looks: [{ half }] }, { xs, ys }) => {
+    if (!lanes || !options.level || lanes.first[f] === lanes.first[f + 1]) return null
+    let at = null
+    let gaps = null
+    let mouths = null
+    return (side, i, tall) => {
+      if (!at) {
+        const { along, gaps: all } = laneFacts(f)
+        gaps = all.filter(gap => gap[2] || gap[3])
+        mouths = lanes.mouths(f, along, half)
+        at = placesAlong(along[from] + (start?.looks ? start.from ?? 0 : 0), xs, ys)
+      }
+      const middle = (at[i - 1] + at[i]) / 2
+      for (const gap of gaps) if (middle > gap[0] && middle < gap[1] && ((side ? gap[3] : gap[2]) & (middle < gap[4] ? 1 : 2)) > 0) return true
+      for (const mouth of mouths) if ((side ? mouth[3] : mouth[2]) && middle > mouth[0] && middle < mouth[1] && tall < mouth[4]) return true
+      return false
+    }
+  }
+  // Of the line at hand the way along it and its openings, which two ask for.
+  let told = { f: -1, along: null, gaps: null }
+  const laneFacts = f => {
+    if (told.f !== f) {
+      const along = lanes.along(f)
+      told = { f, along, gaps: lanes.gaps(f, along) }
+    }
+    return told
+  }
+  // How far the points of a line lie along it, the first `s` metres.
+  const placesAlong = (s, xs, ys) => {
+    const out = [s]
+    for (let i = 1; i < xs.length; i++) out.push(s += Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]))
+    return out
+  }
+  // Where the lane lines of a stretch run (lanes.js): its line, and for each of its points how far it is from one dash to the next.
+  // What is the same all over a triangle the graphics card takes from its first or from its last corner (main.js), so both
+  // ends of a piece must tell the same: where the dashes are counted anew the line has its point twice.
+  let drawn = null // the runs of the feature at hand
+  const withLanes = (line, { lanes: { f, from, to }, cuts: [start, end] }) => {
+    if (drawn?.f !== f) {
+      const { along, gaps: all } = laneFacts(f)
+      const gaps = all.map(([a, b]) => [a, b])
+      const long = along[along.length - 1]
+      // a street that is cut at another begins where that ends
+      const first = gaps[0]?.[0] <= 0.05 ? gaps[0] : null
+      const last = gaps.at(-1)?.[1] >= long - 0.05 ? gaps.at(-1) : null
+      if (first && from === 0 && start?.clear) first[1] = Math.max(first[1], start.clear)
+      if (last && to === along.length - 1 && end?.clear) last[0] = Math.min(last[0], long - end.clear)
+      const list = runsOf(gaps, long)
+      // one run goes on to the next in the middle of the opening between them
+      drawn = { f, along, list, bounds: list.slice(1).map((run, i) => (list[i].to + run.from) / 2) }
+    }
+    const { along, list, bounds } = drawn
+    if (!list.length) return { line, codes: null }
+    const { xs, ys } = line
+    // the places of its points along the road, and more points where one run goes on to the next inside an edge
+    const at = placesAlong(along[from] + (start?.looks ? start.from ?? 0 : 0), xs, ys)
+    // of every point the one of the line it is or lies behind, its share of the way to the next, and its place
+    const ks = []
+    const ts = []
+    const places = []
+    const put = (k, t, place) => { ks.push(k); ts.push(t); places.push(place) }
+    let n = 0
+    for (let i = 0; i < at.length; i++) {
+      while (n < bounds.length && i && bounds[n] < at[i] - 0.3) {
+        // the piece beside an end that begins wider is one, as on terrain (drape.js `levelLine`)
+        const whole = (i === 1 && start?.guard) || (i === at.length - 1 && end?.guard)
+        if (bounds[n] > at[i - 1] + 0.3 && !whole) put(i - 1, (bounds[n] - at[i - 1]) / (at[i] - at[i - 1]), bounds[n])
+        n++
+      }
+      put(i, 0, at[i])
+    }
+    // the run of every piece, none of one that lies in an opening
+    const pieces = []
+    let more = false // whether one goes on to another at a point, which the line has twice then
+    for (let i = 0; i + 1 < ks.length; i++) {
+      const a = places[i]
+      const b = places[i + 1]
+      let k = 0
+      for (const at of bounds) if (at < (a + b) / 2) k++
+      const run = list[k]
+      pieces.push(run.middle === null || Math.min(b, run.to) - Math.max(a, run.from) < 0.3 ? null : run)
+      if (i && pieces[i] !== pieces[i - 1]) more = true
+    }
+    const codeAt = (place, run) => (run ? Math.round(laneAt(place, run.middle) * NO_LANE) % NO_LANE : NO_LANE)
+    if (!more && ks.length === xs.length) return { line, codes: places.map((place, i) => codeAt(place, pieces[Math.max(0, i - 1)])) }
+    const codes = []
+    const keys = LINE_LISTS.filter(key => line[key])
+    const own = new Set(line.vertexAt)
+    const those = [] // of every point of the new line which of these it is
+    const vertexAt = []
+    for (let i = 0; i < ks.length; i++) {
+      if (!ts[i] && own.has(ks[i])) vertexAt.push(codes.length)
+      if (i && i < pieces.length && pieces[i - 1] !== pieces[i]) {
+        codes.push(codeAt(places[i], pieces[i - 1]), codeAt(places[i], pieces[i]))
+        those.push(i, i)
+      } else {
+        codes.push(codeAt(places[i], pieces[Math.max(0, i - 1)]))
+        those.push(i)
+      }
+    }
+    const made = laidLine(line, line.rounds)
+    made.turns = null
+    made.vertexAt = vertexAt
+    made.doubled = true
+    for (const key of keys) {
+      const of = line[key]
+      const list = made[key] = []
+      for (const i of those) {
+        const k = ks[i]
+        const t = ts[i]
+        list.push(t ? key === 'pulls' ? Math.max(of[k], of[k + 1]) : of[k] + t * (of[k + 1] - of[k]) : of[k])
+      }
+    }
+    return { line: made, codes }
+  }
+  const plain = lying && options.joints?.table.roles && options.joints.looks.length === 3 ? new GroundCuts(options.joints, Boolean(options.level), lanes?.endOf) : options.joints
   // how such a stretch is cut at its two ends (as `cutsOf`)
   const groundCuts = (p, first, from, to, end, xs, ys) => {
     const { joints } = options
@@ -1058,13 +1526,13 @@ export function segmentPart (layer, features, unit, options = {}) {
       to < end - 1 ? inner(to, -1, to) : layer.cutEnd?.[p] ? null : plain.cut(v0 + to, -1)
     ]
   }
-  let laid = 0
-  const layBefore = key => {
+  // The surfaces come first, for the ribbons ask how far they reach; which lies over which the runs say (`joinRibbons`).
+  const laySurfaces = () => {
     const buffer = options.level ? level : ground
-    for (; laid < surfaces?.list.length && surfaces.keyOf(surfaces.list[laid]) < key; laid++) {
-      const surface = surfaces.surfaceOf(surfaces.list[laid])
+    for (const k of surfaces.list) {
+      const surface = surfaces.surfaceOf(k)
       if (!surface) continue
-      const own = surfaces.keyOf(surfaces.list[laid])
+      const own = surfaces.keyOf(k)
       let run = runs.at(-1)
       if (run?.key !== own) runs.push(run = { key: own, vertices: [buffer.next, 0], triangles: [buffer.cls.length, 0] })
       laySurface(buffer, surface, options.kind(surface.style), classId.get(surface.style.name), asideStep, options.level)
@@ -1072,8 +1540,8 @@ export function segmentPart (layer, features, unit, options = {}) {
       run.triangles[1] = buffer.cls.length
     }
   }
+  if (surfaces) laySurfaces()
   for (const stretch of options.only === 'standing' ? [] : sorted) {
-    if (lying) layBefore(keys.list[stretch])
     const g = lying ? laidOut(stretch) : stretch
     const buffer = options.level ? level : ground
     let run = runs.at(-1)
@@ -1081,21 +1549,32 @@ export function segmentPart (layer, features, unit, options = {}) {
     if (options.level || lying) {
       const whole = g.start === 0 && g.end === g.xs.length - 1
       const given = whole ? [g.xs, g.ys] : [g.xs.slice(g.start, g.end + 1), g.ys.slice(g.start, g.end + 1)]
-      const { xs, ys, looks, rests } = cutLine(...given, lying ? g.looks : [{ half: g.half }], g.cuts, lying ? 0 : look)
+      const cut = cutLine(...given, lying ? g.looks : [{ half: g.half }], g.cuts, lying ? 0 : look)
+      const { looks, rests } = cut
+      const { xs, ys, rounds } = withRounds(cut, looks[looks.length - 1].half)
       if (lying) {
-        const line = options.level ? options.level.line(xs, ys, Math.max(...looks.map(look => look.half)), rests) : { xs, ys, vertexAt: xs.map((_, i) => i) }
-        counts.faces = (counts.faces || 0) + sharedRibbon(buffer, line, looks, g.kind, options.faceKind, g.cls, options.level, g.narrow)
+        let wide = 0
+        for (const { half } of looks) wide = Math.max(wide, half)
+        const laid = laidLine(options.level ? options.level.line(xs, ys, wide, rests) : { xs, ys, vertexAt: xs.map((_, i) => i) }, rounds)
+        const { line, codes } = g.lanes ? withLanes(laid, g) : { line: laid, codes: null }
+        counts.faces = (counts.faces || 0) + sharedRibbon(buffer, line, looks, g.kind, options.faceKind, g.cls, options.level, g.narrow, codes, opensOf(g, line))
         run.vertices[1] = buffer.next
         run.triangles[1] = buffer.cls.length
         continue
       }
       const line = options.level.line(xs, ys, g.half, rests)
+      line.rounds = rounds
       counts.faces = (counts.faces || 0) + levelRibbon(level, line, looks[0], g.colour, g.cls, options.level)
     } else strip(ground, g.points(), g.colour, g.cls, () => 0)
     run.vertices[1] = buffer.next
     run.triangles[1] = buffer.cls.length
   }
-  if (lying) layBefore(Infinity)
+  if (lying) {
+    // some megabytes, which would lie here until the collector comes
+    free(keys.list, places.list)
+    lanes?.letGo()
+    if (plain instanceof GroundCuts) plain.letGo()
+  }
   let pieces = null
   return {
     classes,
@@ -1121,14 +1600,46 @@ function piecesOf (parts) {
   return out
 }
 
+// A line as roads.js `sharedRibbon` takes it, always with the same fields in the same order: the engine makes one code for it then.
+const laidLine = ({ xs, ys, hs, pulls, vertexAt, turns = null, left, right }, rounds) => ({ xs, ys, hs, pulls, vertexAt, turns, left, right, rounds, doubled: false })
+const LINE_LISTS = ['xs', 'ys', 'hs', 'pulls', 'left', 'right'] // what a line has of every point
+
+// The numbers 0, 1, 2 ... of the values of a list in their order, those of one value as they come: it has few of them.
+function inOrder ({ list, length }) {
+  const places = new Map()
+  for (let k = 0; k < length; k++) places.set(list[k], (places.get(list[k]) ?? 0) + 1)
+  let at = 0
+  for (const value of [...places.keys()].sort((a, b) => a - b)) {
+    const count = places.get(value)
+    places.set(value, at)
+    at += count
+  }
+  const out = new Uint32Array(length)
+  for (let k = 0; k < length; k++) {
+    const n = places.get(list[k])
+    out[n] = k
+    places.set(list[k], n + 1)
+  }
+  return out
+}
+
+// What drape.js is told of the places the corners of an end lie by, its left one first as one looks along the line (`last`: of the
+// other end, whose own left is there on the right).
+const leanOf = ({ rest, rests, guard, hold }, last) => ({ at: rest, whole: guard, sides: [rests[last], rests[1 - last]], hold: hold ?? 0 })
+// What it is told of the ground beside an end.
+const besideOf = ({ guard, round, looks: [{ l, r }] }) => ({ whole: guard, corners: round ? [l, r] : null })
+
 // A line on the ground with its ends cut (joints.js): { xs, ys, looks, rests }, the looks of roads.js with
 // the corners of their ends, and the places whose ground these take.
 function cutLine (xs, ys, looks, [start, end], first) {
+  // an end that is not cut may lean all the same
+  const on = start?.rests ? leanOf(start, 0) : null
+  const off = end?.rests ? leanOf(end, 1) : null
   start = start?.looks ? start : null
   end = end?.looks ? end : null
-  if (!start && !end) return { xs, ys, looks, rests: null }
+  if (!start && !end) return { xs, ys, looks, rests: on || off ? [on, off] : null }
   const n = xs.length - 1
-  const rests = start?.rest || start?.guard || end?.rest || end?.guard ? [start && { at: start.rest, whole: start.guard }, end && { at: end.rest, whole: end.guard }] : null
+  const rests = on || off || start?.guard || end?.guard ? [on ?? (start && besideOf(start)), off ?? (end && besideOf(end))] : null
   const far = Math.hypot(xs[1] - xs[0], ys[1] - ys[0])
   const near = Math.hypot(xs[n] - xs[n - 1], ys[n] - ys[n - 1])
   let shifts = shift => shift
@@ -1136,7 +1647,8 @@ function cutLine (xs, ys, looks, [start, end], first) {
     const along = [0]
     for (let i = 0; i < n; i++) along.push(along[i] + Math.hypot(xs[i + 1] - xs[i], ys[i + 1] - ys[i]))
     const stations = stationsOf(along, start, end)
-    const [wasX, wasY] = [xs, ys]
+    const wasX = xs
+    const wasY = ys
     xs = []
     ys = []
     alongLine(along, stations, (k, t) => {
@@ -1146,7 +1658,8 @@ function cutLine (xs, ys, looks, [start, end], first) {
     shifts = shift => alongLine(along, stations, (k, t) => [0, 1].map(i => shift[k][i] + t * (shift[k + 1][i] - shift[k][i])))
   } else if (start?.from || end?.from) {
     // the line keeps its vertices, only its ends lie a little farther in
-    const [t, u] = [(start?.from ?? 0) / far, (end?.from ?? 0) / near]
+    const t = (start?.from ?? 0) / far
+    const u = (end?.from ?? 0) / near
     const ends = list => {
       const out = list.slice()
       out[0] += t * (list[1] - list[0])
@@ -1155,6 +1668,15 @@ function cutLine (xs, ys, looks, [start, end], first) {
     }
     xs = ends(xs)
     ys = ends(ys)
+  }
+  // an end that goes round a turn has a second cross-section in the same place
+  if (start?.round) {
+    xs = [xs[0], ...xs]
+    ys = [ys[0], ...ys]
+  }
+  if (end?.round) {
+    xs = [...xs, xs.at(-1)]
+    ys = [...ys, ys.at(-1)]
   }
   const out = []
   for (let k = 0; k < looks.length; k++) {
@@ -1168,7 +1690,7 @@ function cutLine (xs, ys, looks, [start, end], first) {
     }
     const { half, shift, before, after } = looks[k]
     // the end as one looks along the line
-    out.push({ half, shift: shift && shifts(shift), before, after, start: s, end: e && { l: e.r, r: e.l, slant: end.slant, nl: e.nr, nr: e.nl } })
+    out.push({ half, shift: shift && shifts(shift), before, after, start: s && { l: s.l, r: s.r, slant: start.slant, nl: s.nl, nr: s.nr, ol: s.ol, or: s.or }, end: e && { l: e.r, r: e.l, slant: end.slant, nl: e.nr, nr: e.nl, ol: e.or, or: e.ol } })
   }
   return { xs, ys, looks: out, rests }
 }
@@ -1192,11 +1714,12 @@ export function placePiers (candidates, groundStretches, unit, groundAt = null, 
 }
 
 // A deck piers may stand under, as numbers one after another; `candidatesOf` gives such decks again.
-function packDeck (out, { points, xs, ys, deckThickness, half, cls, spacing, rail, bare, structure, tone }) {
+function packDeck (out, { points, xs, ys, deckThickness, half, cls, spacing, rail, bare, structure, tone, lanes }) {
   out.push3(xs.length, deckThickness, half)
   out.push3(cls, spacing, Number(rail))
   out.push3(bare[0], bare[1], structure)
   out.push3(...tone)
+  out.push(lanes)
   points.forEach(({ y, b }, i) => {
     out.push2(xs[i], ys[i])
     out.push2(y, b || 0)
@@ -1204,8 +1727,8 @@ function packDeck (out, { points, xs, ys, deckThickness, half, cls, spacing, rai
 }
 function * candidatesOf (packed) {
   for (let k = 0; k < packed.length;) {
-    const [n, deckThickness, half, cls, spacing, rail, b0, b1, structure, ...tone] = packed.subarray(k, k += 12)
-    const c = { points: [], xs: [], ys: [], deckThickness, half, cls, spacing, rail: rail === 1, bare: [b0, b1], structure, tone }
+    const [n, deckThickness, half, cls, spacing, rail, b0, b1, structure, t0, t1, t2, lanes] = packed.subarray(k, k += 13)
+    const c = { points: [], xs: [], ys: [], deckThickness, half, cls, spacing, rail: rail === 1, bare: [b0, b1], structure, tone: [t0, t1, t2], lanes }
     for (let i = 0; i < n; i++, k += 4) {
       c.xs.push(packed[k])
       c.ys.push(packed[k + 1])
@@ -1230,7 +1753,7 @@ class PierLists {
     this.places.push2(x, y)
     this.places.push2(height, bottom)
     this.turns.push2(angle, across)
-    this.kinds.push(2 * cls + way)
+    this.kinds.push(4 * cls + way)
   }
 
   take () { return { length: this.kinds.length, places: this.places.take(), turns: this.turns.take(), kinds: this.kinds.take() } }
@@ -1246,8 +1769,8 @@ export function * piersOf ({ length, places, turns, kinds }) {
     pier.bottom = places[4 * k + 3]
     pier.angle = turns[2 * k]
     pier.across = turns[2 * k + 1]
-    pier.along = PIER_ALONG[kinds[k] & 1]
-    pier.cls = kinds[k] >> 1
+    pier.along = PIER_ALONG[kinds[k] & 3]
+    pier.cls = kinds[k] >> 2
     yield pier
   }
 }
@@ -1270,7 +1793,11 @@ export function ribbonClearance (pieces, cell = 500, more = 0) {
   if (more) for (let k = 4; k < all.length; k += 5) all[k] += more
   const grid = new Buckets(take => {
     for (let k = 0; k < all.length; k += 5) {
-      const [x1, y1, x2, y2, half] = [all[k], all[k + 1], all[k + 2], all[k + 3], all[k + 4]]
+      const x1 = all[k]
+      const y1 = all[k + 1]
+      const x2 = all[k + 2]
+      const y2 = all[k + 3]
+      const half = all[k + 4]
       const gx1 = Math.floor((Math.max(x1, x2) + half) / cell)
       const gy0 = Math.floor((Math.min(y1, y2) - half) / cell)
       const gy1 = Math.floor((Math.max(y1, y2) + half) / cell)
@@ -1347,7 +1874,7 @@ export function hiddenIds (classes, names) {
 
 /**
  * The centre lines of the drawn ribbons, edge by edge, as [x1, y1, x2, y2, halfWidth] in
- * file units: tunnel edges, hidden indoor and covered edges and hidden classes left out.
+ * file units: tunnel edges, hidden enclosed edges and hidden classes left out.
  * Used to keep trees off roads. `matters` (layer, feature): whether one is wanted at all.
  */
 export function ribbonPieces (layer, features, unit, hidden = new Set(), showIndoor = false, matters = null) {

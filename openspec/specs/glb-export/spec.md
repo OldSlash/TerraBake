@@ -178,3 +178,45 @@ same heights within 5 cm.
 
 - **WHEN** the viewer lifts the roof of a house on a slope so that a storey shows on its high side
 - **THEN** the house has the same foot and the same roof in the GLB, and climbs in the same steps where it does there
+
+### Requirement: Streets and buildings in one place as in the plain look
+
+Where the viewer lets a roof or a station stand above a street, a building end under a deck, a mouth show in the wall of a building or a covered stretch be drawn, the GLB SHALL do the same, as the city file has them. The export SHALL correct no data by itself.
+
+#### Scenario: Arcade in the GLB
+
+- **WHEN** the viewer draws the roof of an arcade above its street
+- **THEN** the roof in the GLB has the same underside and the same top, and the street lies beneath it
+
+### Requirement: Trees and rows as in the viewer
+
+Mapped trees in the GLB SHALL stand where the city file has them, as in the viewer, and template trees SHALL keep off the ways and junctions as the viewer's
+plain look keeps them off.
+
+#### Scenario: Tree mapped in a roadway
+
+- **WHEN** a tree is mapped at a place the drawn roadway covers and the bake has moved it
+- **THEN** it stands at the same place beside it in the GLB and in the viewer
+
+### Requirement: Widths of streets as in the plain look
+
+The GLB SHALL draw every road on the ground as wide and in the same place as the plain look of the viewer.
+
+#### Scenario: Doubted width in the GLB
+
+- **WHEN** the city file holds a narrower width for a carriageway whose stated width is that of the whole street
+- **THEN** the carriageway in the GLB has the same edges
+
+### Requirement: Columns, heads and frames as in the viewer
+
+The GLB SHALL have the same columns, heads and frames as the plain look of the viewer.
+
+#### Scenario: Row of frames in the GLB
+
+- **WHEN** the viewer stands a railway on a row of frames over a street
+- **THEN** the GLB has the same columns and beams in the same places
+
+#### Scenario: Every support of a whole map
+
+- **WHEN** a map is exported, flat or on terrain
+- **THEN** every column, head, beam and block has the middle, the foot and the height it has in the viewer

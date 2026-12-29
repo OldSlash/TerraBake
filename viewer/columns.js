@@ -8,7 +8,7 @@
 // is wrong with it.
 import { parquetHeader } from './vendor/hyparquet/src/column.js'
 import { free, freeBut } from './free.js'
-import { INFRASTRUCTURE, LAYER_COLUMNS, LAYER_NAMES, TERRAIN_POINTS, compressors, num } from './reader.js'
+import { CORRECTED, INFRASTRUCTURE, LAYER_COLUMNS, LAYER_NAMES, SEGMENTS, TERRAIN_POINTS, compressors, correctedListError, isEnhanced, isThere, num } from './reader.js'
 
 class Other extends Error {}
 const other = () => { throw new Other('left to the reader') }
@@ -197,9 +197,11 @@ function groupOf (buffer, group, info, columns, known) {
     for (let f = 0; f < rows; f++) {
       const n = own.ends[f] - from
       const vertices = xs.ends[f] - before
-      if (name === 'spans') {
+      if (name === 'spans' && info.layer !== SEGMENTS) {
+        if (correctedListError(info.layer, own.values, from, own.ends[f])) other()
+      } else if (name === 'spans') {
         if (n % 4) other()
-        for (let k = from; k < own.ends[f]; k += 4) if (own.values[k + 2] < 0 || own.values[k + 2] > own.values[k + 3] || own.values[k + 3] >= vertices) other()
+        for (let k = from; k < own.ends[f]; k += 4) if (own.values[k + 2] < 0 || own.values[k + 2] > own.values[k + 3] || (own.values[k + 3] >= vertices && own.values[k] < CORRECTED.first)) other()
       } else if (name === 'zs' && n && (n !== vertices || (info.layer === TERRAIN_POINTS && n > 1))) other()
       from = own.ends[f]
       before = xs.ends[f]
@@ -248,14 +250,14 @@ export function chunksOf (groups) {
  * no thread opens one. */
 export function tableOf (city) {
   if (city.table) return city.table
-  const { metadata, groups } = city
-  city.table = { columns: columnsOf(metadata), chunks: chunksOf(metadata.row_groups), groups: groups.map(({ layer, block, rows }) => ({ layer, block, rows })) }
+  const { metadata, header, groups } = city
+  city.table = { enhanced: isEnhanced(header), columns: columnsOf(metadata), chunks: chunksOf(metadata.row_groups), groups: groups.map(({ layer, block, rows }) => ({ layer, block, rows })) }
   return city.table
 }
 
 /** The layers of the row groups `from` to before `to` of a city file, packed (`pack` packs whole
  * numbers), or null when the reader has to read them. */
-export function readPacked (buffer, { columns, chunks, groups }, from, to, pack) {
+export function readPacked (buffer, { enhanced, columns, chunks, groups }, from, to, pack) {
   try {
     if (!columns) return null
     const leaves = chunks.length / groups.length
@@ -263,7 +265,7 @@ export function readPacked (buffer, { columns, chunks, groups }, from, to, pack)
     for (let n = from; n < to; n++) {
       const info = groups[n]
       if (!info.rows) other()
-      const known = Object.keys(LAYER_COLUMNS[info.layer] || {}).filter(name => columns.has(name))
+      const known = Object.keys(LAYER_COLUMNS[info.layer] || {}).filter(name => columns.has(name) && isThere(info.layer, name, enhanced))
       if (['line_key', 'piece_start_dm', 'cut_end', 'cut_start'].filter(name => known.includes(name)).length % 4 || ['node_vertex', 'node'].filter(name => known.includes(name)).length % 2) other()
       if (!byLayer.has(info.layer)) byLayer.set(info.layer, { known, parts: [] })
       byLayer.get(info.layer).parts.push([info, groupOf(buffer, chunks.subarray(leaves * n, leaves * (n + 1)), info, columns, known)])

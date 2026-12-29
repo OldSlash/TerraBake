@@ -1,5 +1,5 @@
 // Tests of viewer/segments.js: node --test "viewer/**/*.test.mjs"
-import { packPiers, piersOf } from './segments.js'
+import { liftOver, packPiers, piersOf } from './segments.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -249,6 +249,22 @@ test('indoor stretches are hidden unless asked for', () => {
   assert.equal(shown.bodies.triangles, 2)
 })
 
+test('what covers a street hides it in the ground and in a building alone', () => {
+  const [INDOOR, COVERED, BRIDGE] = [5, 6, 1]
+  const drawn = (kinds, heights) => {
+    const layer = layerOf([[1, 11, [[0, 0], [1000, 0]], kinds.flatMap(kind => [kind, 0, 0, 1]), heights]])
+    const { ground, bodies } = segmentGeometry(layer, all(layer), 0.1)
+    assert.equal(edgeStates(layer, 0)[0].enclosed, ground.triangles + bodies.triangles === 0)
+    return ground.triangles + bodies.triangles > 0
+  }
+  // under a roof it is a street like any other, and so is a covered bridge
+  assert.ok(drawn([COVERED]))
+  assert.ok(drawn([COVERED, BRIDGE], [65, 65]) && drawn([BRIDGE, COVERED], [65, 65]))
+  // below the ground, and a storey up in a house
+  assert.ok(!drawn([COVERED], [-80, -80]) && !drawn([COVERED], [0, -20]) && !drawn([COVERED], [65, 65]))
+  assert.ok(!drawn([INDOOR]) && !drawn([INDOOR, COVERED]))
+})
+
 test('piers stand under a high deck at the spacing, not on a street below, the same every time', () => {
   // a road deck 10 m high over 100 m; a street crosses under it at 60 m
   const deck = [1, 3, [[0, 0], [1000, 0]], [1, 0, 0, 1], [100, 100]]
@@ -256,12 +272,40 @@ test('piers stand under a high deck at the spacing, not on a street below, the s
   const layer = layerOf([deck, street])
   const first = segmentGeometry(layer, all(layer), 0.1).piers
   assert.equal(PIER_SPACING_M.road, 30)
-  assert.deepEqual(first.map(p => Math.round(p.x)), [30, 90]) // the one at 60 m stands on the street
-  assert.ok(first.every(p => near(p.height, 10 - DECK_THICKNESS_M)))
+  const [columns, heads] = [first.filter(p => p.bottom === 0), first.filter(p => p.bottom > 0)]
+  assert.deepEqual(columns.map(p => Math.round(p.x)), [30, 90]) // the one at 60 m stands on the street
+  assert.equal(heads.length, 2)
+  assert.ok(heads.every((p, k) => near(p.bottom + p.height, 10 - DECK_THICKNESS_M) && near(columns[k].height, p.bottom)))
   assert.deepEqual(segmentGeometry(layer, all(layer), 0.1).piers, first)
   // a deck whose underside is 3 m or lower gets no pier
   const low = layerOf([[1, 3, [[0, 0], [1000, 0]], [1, 0, 0, 1], [40, 40]]])
   assert.equal(segmentGeometry(low, all(low), 0.1).piers.length, 0)
+})
+
+test('no pier stands on a ramp or in a trench beneath, over its full width', () => {
+  const deck = [1, 3, [[0, 0], [2000, 0]], [1, 0, 0, 1], [140, 140]]
+  const piersWith = (...others) => { const layer = layerOf([deck, ...others]); return segmentGeometry(layer, all(layer), 0.1).piers }
+  const alone = piersWith()
+  assert.ok(alone.length >= 5)
+  const half = segmentStyle(1, 6).width / 2
+  for (let x = 400; x <= 1600; x += 70) {
+    // a ramp 3 to 5 m up and an underpass 4 m down, both across at an angle
+    for (const zs of [[30, 50], [-40, -40]]) {
+      const [a, b] = [[x - 300, -400], [x + 300, 400]]
+      const piers = piersWith([1, 6, [a, b], [], zs])
+      assert.ok(piers.length >= alone.length - 1, `${piers.length} piers of ${alone.length}`)
+      for (const p of piers) {
+        if (p.bottom > 0) continue // a head
+        for (const [u, v] of [[-1, -1], [-1, 0], [-1, 1], [0, 0], [1, -1], [1, 0], [1, 1]]) {
+          const [x1, y1] = [p.x + u * p.along / 2, p.y + v * p.across / 2]
+          const off = Math.abs((x1 - x / 10) * 80 - y1 * 60) / 100
+          assert.ok(off > half, `a corner ${off.toFixed(1)} m from the middle of a way ${half} m to each side, at ${x1.toFixed(1)}, ${y1.toFixed(1)}`)
+        }
+      }
+    }
+  }
+  // one that lies over the deck takes nothing away
+  assert.equal(piersWith([1, 6, [[600, -400], [600, 400]], [], [250, 250]]).length, alone.length)
 })
 
 test('the golden file draws with its tunnel hidden, its rail deck raised, its indoor footway hidden', async () => {
@@ -351,4 +395,24 @@ test('piers held as arrays are the same piers', () => {
   const back = Array.from(piersOf(packPiers(piers)), pier => ({ ...pier }))
   const round = Math.fround
   assert.deepEqual(back, piers.map(p => ({ ...p, x: round(p.x), y: round(p.y), height: round(p.height), bottom: round(p.bottom) })))
+})
+
+test('a ramp is lifted over the land that would cover it, gently, and its ends stay', () => {
+  const [xs, ys, heights, bases] = [[0, 100], [0, 0], [0, 5], [0, 0]]
+  const ends = () => [0, 100].map((s, k) => ({ lx: s, lz: -4, ly: heights[k], rx: s, rz: 4, ry: heights[k], b: 0, s }))
+  const line = s => s / 20
+  // an embankment a metre over the line between 40 and 60 m
+  const land = (x, y) => (x > 40 && x < 60 && y > 0 ? line(x) + 1 : -1)
+  const points = ends()
+  liftOver(points, xs, ys, 0, 1, heights, bases, 0, 4, land)
+  assert.ok(points.length > 10)
+  points.forEach((p, k) => {
+    assert.ok(p.ly >= line(p.s) - 1e-9 && p.ly === p.ry)
+    if (p.s > 40 && p.s < 60) assert.ok(p.ly > line(p.s) + 1, `${p.s}: ${p.ly}`)
+    if (k) assert.ok(Math.abs(p.ly - points[k - 1].ly) <= 0.16 * (p.s - points[k - 1].s) + 1e-9 && p.s > points[k - 1].s)
+  })
+  assert.deepEqual([points[0].ly, points.at(-1).ly], [0, 5])
+  const free = ends()
+  liftOver(free, xs, ys, 0, 1, heights, bases, 0, 4, () => -1)
+  assert.deepEqual(free, ends())
 })

@@ -3,13 +3,15 @@
 //! where they meet. Tunnels, and what is indoors or covered, are not drawn.
 use crate::{
     Cancel, City, Layer,
+    deck_floor::{Floors, Laid},
     drape::Ground,
     ground::{Opening, Openings},
     joints::{Climb, Cover, Cut, Joints, Look, Only, on_border},
+    junctions::Crossings,
     lines::{self, Clearance, Stretch, along_line, measured, miters, stations, stretches},
     mesh::{Mesh, Paint, Patch, Square, square_of},
     net::{Line, Mode, Net, P, State, between, midway},
-    piers::{self, Around, Pier},
+    piers::{self, Around, Pier, Shape},
     roads::Roads,
     rules,
     water::Areas,
@@ -19,6 +21,11 @@ use std::{
     collections::{BTreeMap, HashMap},
     rc::Rc,
 };
+
+/// Half as wide as the railing of a surface piers keep off, which count as lying so far down in its slab: the end of no deck, and
+/// at no height the decimetres of the file give anything else.
+const OUTLINE_M: f64 = 0.1;
+const OUTLINE_LOW_M: f64 = 1.05;
 
 /// Triangles by the square of the map and the colour, points of one place once.
 #[derive(Default)]
@@ -193,6 +200,85 @@ impl Strip {
         out
     }
 
+    /// What of it lies outside the stretches `covered`, each from its place on the left and on the right edge to another, as
+    /// strips of their own that end along the edge of what covers it.
+    fn uncovered(&self, covered: &[Covered]) -> Vec<Strip> {
+        let last = self.sections.len() - 1;
+        let [first, end] = [self.sections[0].s, self.sections[last].s];
+        let at = |[l, r]: [f64; 2]| {
+            let place = |s: f64| {
+                let beyond = self.sections.iter().position(|own| own.s >= s);
+                let n = beyond.unwrap_or(last).max(1);
+                let (a, b) = (&self.sections[n - 1], &self.sections[n]);
+                let t = if b.s > a.s {
+                    (s - a.s) / (b.s - a.s)
+                } else {
+                    0.
+                };
+                a.toward(b, t.clamp(0., 1.))
+            };
+            let (left, right, middle) = (place(l), place(r), place((l + r) / 2.));
+            Section {
+                at: [left.at[0], right.at[1]],
+                up: [
+                    left.up[0] + left.base - middle.base,
+                    right.up[1] + right.base - middle.base,
+                ],
+                s: (l + r) / 2.,
+                ..middle
+            }
+        };
+        let least = |ends: [f64; 2]| ends[0].min(ends[1]);
+        let most = |ends: [f64; 2]| ends[0].max(ends[1]);
+        let mut out = vec![];
+        let mut put = |from: Option<[f64; 2]>, to: Option<[f64; 2]>| {
+            let low = from.map_or(first - 1., most);
+            let high = to.map_or(end + 1., least);
+            if high - low <= 0.05 {
+                return;
+            }
+            let inside = |own: &&Section| own.s > low + 1e-3 && own.s < high - 1e-3;
+            let mut sections: Vec<Section> = from.map(at).into_iter().collect();
+            sections.extend(self.sections.iter().filter(inside));
+            sections.extend(to.map(at));
+            if sections.len() > 1 {
+                out.push(Strip {
+                    sections,
+                    core: [
+                        self.core[0].filter(|_| from.is_none()),
+                        self.core[1].filter(|_| to.is_none()),
+                    ],
+                    lip: [
+                        if from.is_none() {
+                            self.lip[0].clone()
+                        } else {
+                            vec![]
+                        },
+                        if to.is_none() {
+                            self.lip[1].clone()
+                        } else {
+                            vec![]
+                        },
+                    ],
+                });
+            }
+        };
+        let mut from = None;
+        for &[start, stop] in covered {
+            if most(stop) <= first || least(start) >= end {
+                continue;
+            }
+            if least(start) > first + 0.05 {
+                put(from, Some(start));
+            }
+            from = Some(stop);
+        }
+        if from.is_none_or(|from| least(from) < end - 0.05) {
+            put(from, None);
+        }
+        out
+    }
+
     /// The direction of the way at an edge.
     fn along(&self, edge: usize) -> P {
         let [a, b] = [edge, edge + 1].map(|k| self.sections[k].middle);
@@ -338,12 +424,12 @@ impl Body<'_> {
 }
 
 /// How thick decks are, of roads and rail and of light ways.
-struct Thickness {
-    deck: f64,
-    light: f64,
+pub(crate) struct Thickness {
+    pub deck: f64,
+    pub light: f64,
 }
 impl Thickness {
-    fn new(city: &City) -> Self {
+    pub fn new(city: &City) -> Self {
         let heights = &city.header["settings"]["heights"];
         let read = |key: &str, other: f64| heights[key].as_f64().unwrap_or(other);
         Self {
@@ -360,7 +446,8 @@ impl Thickness {
     }
 }
 
-/// The four sides of a pier; its top lies in the deck and its foot on the ground.
+/// The four sides of a pier; its top lies at the deck and its foot on the ground. What hangs, a head or a beam, is seen from
+/// beneath too, and a beam from above.
 fn stand(pier: &Pier, sheets: &mut Sheets) {
     let [x, y] = pier.along;
     let corner = |along: f64, across: f64| {
@@ -373,6 +460,21 @@ fn stand(pier: &Pier, sheets: &mut Sheets) {
         let ends = [corners[k], corners[(k + 1) % 4]];
         let ends = ends.map(|(a, c)| (corner(a, c), [pier.bottom, pier.top]));
         sheets.wall(square_of(pier.at), rules::PIER_COLOUR, ends, out);
+    }
+    let seen: &[(f64, f64)] = match pier.shape {
+        Shape::Column => &[],
+        Shape::Head => &[(pier.bottom, -1.)],
+        Shape::Beam => &[(pier.bottom, -1.), (pier.top, 1.)],
+    };
+    for &(up, out) in seen {
+        let [a, b, c, d] = corners.map(|(a, c)| {
+            let [east, north] = corner(a, c);
+            [east, north, up]
+        });
+        for face in [[a, b, c], [a, c, d]] {
+            let square = square_of(pier.at);
+            sheets.seen(square, rules::PIER_COLOUR, face, [0., 0., out]);
+        }
     }
 }
 
@@ -452,6 +554,135 @@ fn strip(
         }
     }
     out
+}
+
+/// How a ramp is lifted where the land lies over it (`Strip::lift`): so far apart it is looked, on so many lines beside one
+/// another up to so many half widths from its middle, so far over the land it lies then, so steeply it comes up to that,
+/// how far its two ends stay, where it is cut for what it meets, and how steeply they let it.
+const LIFT_STEP_M: f64 = 2.;
+const LIFT_LINES: usize = 5;
+const LIFT_OFF: f64 = 0.9;
+const LIFT_OVER_M: f64 = 0.08;
+const LIFT_GRADE: f64 = 0.1;
+const LIFT_STAY_M: f64 = 4.;
+const LIFT_END: f64 = 0.3;
+
+impl Strip {
+    /// Lifts a ramp to over the land it runs through: between the ground at its foot and the deck it leads to the data have a
+    /// straight line, and the terrain an embankment or a wall that would cover it.
+    fn lift(&mut self, net: &Net, stretch: &Stretch, bases: &[f64], half: f64, ground: &Ground) {
+        // how far along, and how far the land there lies over the line
+        let mut places: Vec<(f64, f64)> = vec![];
+        let mut at = 0.;
+        for (k, v) in (stretch.from..stretch.to).enumerate() {
+            let (a, b) = (net.places[v], net.places[v + 1]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let long = crate::net::hypot(dx, dy);
+            if long == 0. {
+                continue;
+            }
+            let low = net.heights[v] + bases[k];
+            let rise = net.heights[v + 1] + bases[k + 1] - low;
+            let n = (long / LIFT_STEP_M).ceil();
+            for i in usize::from(!places.is_empty())..=n as usize {
+                let t = i as f64 / n;
+                let (x, y) = (a[0] + t * dx, a[1] + t * dy);
+                let land = (0..LIFT_LINES)
+                    .map(|line| {
+                        let across = 2. * line as f64 / (LIFT_LINES - 1) as f64 - 1.;
+                        let off = LIFT_OFF * half * across / long;
+                        ground.height_at([x - off * dy, y + off * dx])
+                    })
+                    .fold(f64::NEG_INFINITY, f64::max);
+                places.push((at + t * long, (land + LIFT_OVER_M - low - t * rise).max(0.)));
+            }
+            at += long;
+        }
+        if places.iter().all(|&(_, over)| over <= LIFT_OVER_M) {
+            return;
+        }
+        let lifts: Vec<f64> = (places.iter())
+            .map(|&(s, _)| {
+                // (no steeper within a step: what lies highest between two places is seen at one of them alone)
+                let more = |&(other, over): &(f64, f64)| {
+                    over - LIFT_GRADE * ((other - s).abs() - LIFT_STEP_M).max(0.)
+                };
+                let more = places.iter().map(more).fold(0., f64::max);
+                let end = LIFT_END * (s.min(at - s) - LIFT_STAY_M);
+                more.min(end).max(0.)
+            })
+            .collect();
+        let lift_at = |s: f64| {
+            let k = (1..places.len() - 1)
+                .find(|&k| places[k].0 >= s)
+                .unwrap_or(places.len() - 1);
+            let (from, to) = (places[k - 1].0, places[k].0);
+            between(
+                lifts[k - 1],
+                lifts[k],
+                ((s - from) / (to - from)).clamp(0., 1.),
+            )
+        };
+        let lifted = |k: usize| {
+            lifts[k.saturating_sub(1)..(k + 2).min(lifts.len())]
+                .iter()
+                .any(|&l| l > 0.)
+        };
+        let mut sections: Vec<Section> = vec![];
+        for (i, &q) in self.sections.iter().enumerate() {
+            if let Some(p) = i.checked_sub(1).map(|i| self.sections[i]) {
+                for (k, &(s, _)) in places.iter().enumerate() {
+                    if s > p.s + 0.5 && s < q.s - 0.5 && lifted(k) {
+                        sections.push(p.toward(&q, (s - p.s) / (q.s - p.s)));
+                    }
+                }
+            }
+            sections.push(q);
+        }
+        for own in &mut sections {
+            let more = lift_at(own.s);
+            own.up = own.up.map(|up| up + more);
+        }
+        self.sections = sections;
+    }
+
+    /// Lets a walk follow the surface of a crossing on a bridge: `drapes`: the way along the part and the heights of its edges there,
+    /// `at`: how far along that the strip begins.
+    fn drape(&mut self, drapes: &[Vec<[f64; 3]>], at: f64) {
+        for places in drapes {
+            let (first, last) = (places[0][0] - at, places[places.len() - 1][0] - at);
+            // the sections the strip has, its ends among them
+            for own in &mut self.sections {
+                if own.s < first - 0.3 || own.s > last + 0.3 {
+                    continue;
+                }
+                let mut i = 0;
+                while i + 2 < places.len() && places[i + 1][0] - at < own.s {
+                    i += 1;
+                }
+                let (p, q) = (places[i], places[i + 1]);
+                let t = ((own.s - p[0] + at) / (q[0] - p[0])).clamp(0., 1.);
+                own.up = [1, 2].map(|k| p[k] + t * (q[k] - p[k]) - own.base);
+            }
+            for [s, left, right] in places {
+                let s = s - at;
+                let n = self.sections.iter().position(|own| own.s >= s);
+                let Some(n) = n.filter(|&n| n > 0 && self.sections[n].s - s >= 0.01) else {
+                    continue;
+                };
+                let (p, q) = (&self.sections[n - 1], &self.sections[n]);
+                let t = if q.s > p.s {
+                    (s - p.s) / (q.s - p.s)
+                } else {
+                    0.
+                };
+                let mut own = p.toward(q, t);
+                own.up = [left - own.base, right - own.base];
+                own.s = s;
+                self.sections.insert(n, own);
+            }
+        }
+    }
 }
 
 /// Metres from an end of a stretch that is `long` to a place `s` metres along it.
@@ -572,7 +803,8 @@ fn cuts(
             let reaches = cut.filter(|cut| cut.keep).and_then(|cut| shifted(&cut, by));
             let before = &net.edges[if back { v } else { v - 1 }];
             reaches.or_else(|| {
-                let inner = (!before.hidden()).then(|| joints.inner(line, v, back, 0.45 * long));
+                let inner =
+                    (!before.hidden()).then(|| joints.inner(line, v, back, 0.45 * long, true));
                 inner.flatten().map(Rc::new)
             })
         };
@@ -586,6 +818,39 @@ fn cuts(
 
 /// Where the left and the right edge of a stretch are left out: from where to where in metres along it.
 type Gaps = [Vec<[f64; 2]>; 2];
+
+/// A stretch of a strip that lies beneath another way: where it begins on the left and on the right edge, and where it ends.
+type Covered = [[f64; 2]; 2];
+
+/// Where both edges of a line lie beneath another, of the stretches of either.
+fn beneath([left, right]: &Gaps) -> Vec<Covered> {
+    let mut out = vec![];
+    for [a, b] in left {
+        for [c, d] in right {
+            if b.min(*d) - a.max(*c) > 0.05 {
+                out.push([[*a, *c], [*b, *d]]);
+            }
+        }
+    }
+    out.sort_by(|p, q| p[0][0].total_cmp(&q[0][0]));
+    out
+}
+
+/// What the stretches of an edge leave of it, before the first and after the last too.
+fn outside(stretches: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let mut stretches = stretches.to_vec();
+    stretches.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut from = f64::NEG_INFINITY;
+    let mut out = vec![];
+    for [a, b] in stretches {
+        if a > from {
+            out.push([from, a]);
+        }
+        from = from.max(b);
+    }
+    out.push([from, f64::INFINITY]);
+    out
+}
 
 /// Where the edges of a stretch have not begun, since its ends are cut along those of others: on the left and on
 /// the right, from where to where along it.
@@ -731,6 +996,10 @@ fn open(strip: &Strip, ground: &Ground, out: &mut Openings) {
                 own.at = core;
             }
         }
+        // a trench that comes up over the ground before its end is open no farther
+        if a.level() > 0. && b.level() > 0. {
+            continue;
+        }
         if b.level() > 0. {
             b = a.toward(&b, open_to(&a, &b, ground));
         } else if a.level() > 0. {
@@ -763,9 +1032,70 @@ struct Drawer<'a> {
     sheets: Sheets,
     openings: Openings,
     decks: Vec<piers::Deck>,
+    floors: Floors,
 }
 
 impl Drawer<'_> {
+    /// The surfaces of the crossings up on bridges, in the colour of their widest road, and the floor between their walks in that
+    /// of these. The piers of other decks keep off their outlines as off a track beneath them.
+    fn floor(&mut self) {
+        let thick = self.thickness.deck;
+        for Laid {
+            line,
+            paved,
+            surface,
+        } in std::mem::take(&mut self.floors.laid)
+        {
+            let way = if paved {
+                rules::way_of(1, rules::FOOTWAY)
+            } else {
+                self.net.lines[line].way
+            };
+            let colour = rules::bridge_tint(way.colour);
+            let place = |n: usize, by: f64| -> Place {
+                let [x, y, up] = surface.places[n];
+                [x, y, up + by]
+            };
+            for corners in &surface.index {
+                let square = square_of([place(corners[0], 0.)[0], place(corners[0], 0.)[1]]);
+                let sheets = &mut self.sheets;
+                sheets.floor(square, colour, corners.map(|n| place(n, 0.)), Seen::Above);
+                let under = corners.map(|n| place(n, -thick));
+                sheets.floor(square, rules::CONCRETE, under, Seen::Below);
+            }
+            for (line, bare) in &surface.sides {
+                self.decks.push(piers::Deck {
+                    ramp: true,
+                    covered: false,
+                    places: line
+                        .iter()
+                        .map(|&n| [place(n, 0.)[0], place(n, 0.)[1]])
+                        .collect(),
+                    tops: line.iter().map(|&n| place(n, -OUTLINE_LOW_M)[2]).collect(),
+                    thick,
+                    half: OUTLINE_M,
+                    lanes: 0.,
+                    rail: true,
+                    light: false,
+                    bare: [0.; 2],
+                    structure: 0,
+                });
+                for (ends, _) in line.windows(2).zip(bare).filter(|(_, bare)| **bare) {
+                    let [a, b] = [ends[0], ends[1]].map(|n| place(n, 0.));
+                    let square = square_of([a[0], a[1]]);
+                    let from = [b[1] - a[1], a[0] - b[0]];
+                    for (colour, low, high) in [
+                        (rules::CONCRETE, -thick, 0.),
+                        (rules::PARAPET, 0., rules::PARAPET_M),
+                    ] {
+                        let ends = [a, b].map(|p| ([p[0], p[1]], [p[2] + low, p[2] + high]));
+                        self.sheets.wall(square, colour, ends, from);
+                    }
+                }
+            }
+        }
+    }
+
     fn part(&mut self, line: usize, part: usize) {
         let net = self.net;
         let own = &net.lines[line];
@@ -774,7 +1104,11 @@ impl Drawer<'_> {
         let stretches = stretches(net, part, |v| !rail && joints.broken_at(v));
         let mut laid = None;
         let mut mouths = None;
+        let mut within = None;
         for (number, stretch) in stretches.iter().enumerate() {
+            if stretch.state.tunnel && !rail && !own.way.light {
+                self.tunnel(own, stretch);
+            }
             if stretch.state.hidden() || stretch.mode == Mode::Ground {
                 continue;
             }
@@ -784,9 +1118,23 @@ impl Drawer<'_> {
             } else {
                 cuts(net, &mut self.joints, line, part, stretch)
             };
-            let Some(cuts) = cuts else {
+            let Some(mut cuts) = cuts else {
                 continue;
             };
+            // an end in place of which the surface of a crossing lies has no corners cut for what it meets
+            let long = net.length(stretch.from, stretch.to);
+            let at = net.length(net.parts[part].vertices.start, stretch.from);
+            let hidden: Vec<[f64; 2]> = if rail || !stretch.state.bridge {
+                vec![]
+            } else {
+                let own = self.floors.hidden(part).iter();
+                own.map(|span| span.map(|s| s - at)).collect()
+            };
+            for (cut, s) in cuts.iter_mut().zip([0., long]) {
+                if hidden.iter().any(|[p, q]| s > p - 0.01 && s < q + 0.01) {
+                    *cut = None;
+                }
+            }
             let vertices = &net.parts[part].vertices;
             let (miters, bases) = laid.get_or_insert_with(|| {
                 (
@@ -798,7 +1146,7 @@ impl Drawer<'_> {
             let bases = bases
                 .as_deref()
                 .map(|bases| &bases[stretch.from - first..=stretch.to - first]);
-            let strip = strip(
+            let mut strip = strip(
                 net,
                 part,
                 stretch,
@@ -807,28 +1155,75 @@ impl Drawer<'_> {
                 bases,
                 &cuts,
             );
-            let long = net.length(stretch.from, stretch.to);
-            let none = unbegun(&cuts, long);
+            let ramp = stretch.mode == Mode::Raised && !stretch.state.bridge && !rail;
+            if let Some(bases) = bases.filter(|_| ramp) {
+                strip.lift(net, stretch, bases, own.half(&stretch.state), self.ground);
+            }
+            if own.way.light && stretch.state.bridge {
+                strip.drape(self.floors.drapes(part), at);
+            }
+            let mut none = unbegun(&cuts, long);
+            let hidden: Vec<[f64; 2]> = (hidden.into_iter())
+                .filter(|[p, q]| *q > 0. && *p < long)
+                .collect();
+            none.iter_mut().for_each(|none| none.extend(&hidden));
             // where its edges are open for others that come in
             let mut gaps = none.clone();
+            // and where a parapet would stand within a deck that meets this one
+            let mut inner = Gaps::default();
+            // and where a walk lies in a road or in tracks, which are drawn over it as on the ground
+            let mut covered = vec![];
             if !rail && (stretch.mode == Mode::Sunken || stretch.state.bridge) {
                 let mouths = mouths.get_or_insert_with(|| self.joints.mouths(line, part));
-                let at = net.length(vertices.start, stretch.from);
                 for (gaps, mouths) in gaps.iter_mut().zip(mouths) {
                     gaps.extend(mouths.iter().map(|mouth| mouth.map(|s| s - at)));
                 }
+                if stretch.state.bridge {
+                    let within = within.get_or_insert_with(|| {
+                        let mut within = self.joints.within(line, part);
+                        for (edges, open) in within.edges.iter_mut().zip(self.floors.open(part)) {
+                            edges.extend(open);
+                        }
+                        within
+                    });
+                    let to = at + long;
+                    for (inner, within) in inner.iter_mut().zip(&within.edges) {
+                        let own = within.iter().filter(|[p, q]| *q > at && *p < to);
+                        inner.extend(own.map(|gap| gap.map(|s| s - at)));
+                    }
+                    if own.way.light {
+                        let from = |ends: [f64; 2]| ends.map(|s| s - at);
+                        covered = beneath(&within.under);
+                        covered.iter_mut().for_each(|own| *own = own.map(from));
+                    }
+                    if !hidden.is_empty() {
+                        let apart = |[a, b]: &Covered| {
+                            let (from, to) = (a[0].min(a[1]), b[0].max(b[1]));
+                            !hidden.iter().any(|[p, q]| from < q + 1. && to > p - 1.)
+                        };
+                        covered.retain(apart);
+                        covered.extend(hidden.iter().map(|[p, q]| [[*p; 2], [*q; 2]]));
+                        covered.sort_by(|p, q| p[0][0].total_cmp(&q[0][0]));
+                    }
+                }
             }
             if stretch.mode == Mode::Raised {
-                self.raised(own, stretch, &strip, &cuts, (&none, &gaps), bases.is_some());
-                if stretch.state.bridge {
-                    self.pier_deck(own, stretch, bases, &cuts);
-                }
+                self.raised(
+                    own,
+                    stretch,
+                    &strip,
+                    &cuts,
+                    (&none, &gaps, &inner, &covered),
+                    bases.is_some(),
+                );
+                self.pier_deck(own, stretch, bases, &cuts);
             } else {
                 let beside = [
                     number.checked_sub(1).map(|n| &stretches[n]),
                     stretches.get(number + 1),
                 ];
                 self.sunken(own, part, stretch, beside, &strip, &cuts, &gaps);
+                self.pier_deck(own, stretch, bases, &cuts);
             }
         }
     }
@@ -840,20 +1235,41 @@ impl Drawer<'_> {
         stretch: &Stretch,
         strip: &Strip,
         cuts: &Ends,
-        (none, gaps): (&Gaps, &Gaps),
+        (none, gaps, inner, covered): (&Gaps, &Gaps, &Gaps, &[Covered]),
         on_ground: bool,
     ) {
         let bridge = stretch.state.bridge;
-        let mut body = Body {
-            sheets: &mut self.sheets,
-            strip,
+        let seen = if covered.is_empty() {
+            vec![]
+        } else {
+            strip.uncovered(covered)
         };
+        let seen: Vec<&Strip> = if covered.is_empty() {
+            vec![strip]
+        } else {
+            seen.iter().collect()
+        };
+        let covered_on = |side: usize| covered.iter().map(move |[p, q]| [p[side], q[side]]);
         let top = if bridge {
             rules::bridge_tint(line.way.colour)
         } else {
             line.way.colour
         };
-        body.floor(top, |up| up, Seen::Above);
+        // a walk lies on what it crosses in one plane, and tracks over the surface of a crossing
+        let over = match line.way.name {
+            _ if !bridge => 0.,
+            _ if line.way.light => rules::WALK_M,
+            "tram" | "light_rail" => rules::RAIL_M,
+            _ => 0.,
+        };
+        for strip in &seen {
+            let sheets = &mut self.sheets;
+            Body { sheets, strip }.floor(top, |up| up + over, Seen::Above);
+        }
+        let mut body = Body {
+            sheets: &mut self.sheets,
+            strip,
+        };
         // a deck has an underside; a ramp of a road or rail stands on sides down to the ground, that of a
         // light way is a thin deck, open below
         let slab = bridge || line.way.light;
@@ -864,11 +1280,22 @@ impl Drawer<'_> {
             (true, false) => (up - thick).max(0.),
             _ => 0.,
         };
-        for (side, none) in none.iter().enumerate() {
-            body.wall(rules::CONCRETE, side, false, |up| [bottom(up), up], none);
+        for (side, (none, inner)) in none.iter().zip(inner).enumerate() {
+            let flank = |up: f64| [bottom(up), up + over];
+            let gaps = [none.as_slice(), inner.as_slice()].concat();
+            body.wall(rules::CONCRETE, side, false, flank, &gaps);
+            // within another deck only a step of some centimetres shows of it: a line of concrete there would blink
+            if !inner.is_empty() {
+                let mut gaps = [none.as_slice(), &outside(inner)].concat();
+                gaps.extend(covered_on(side));
+                body.wall(top, side, false, flank, &gaps);
+            }
         }
         if slab {
-            body.floor(rules::CONCRETE, bottom, Seen::Below);
+            for strip in &seen {
+                let sheets = &mut *body.sheets;
+                Body { sheets, strip }.floor(rules::CONCRETE, bottom, Seen::Below);
+            }
         }
         // the tracks of a viaduct are lines side by side: no parapet between them
         let railed = bridge && !line.rail();
@@ -922,13 +1349,15 @@ impl Drawer<'_> {
                 if stretch.state.joined & (4 * bit) != 0 {
                     continue;
                 }
-                let high = if stretch.state.joined & bit != 0 {
-                    rules::KERB_M
+                if stretch.state.joined & bit != 0 {
+                    let kerb = |up: f64| [up, up + rules::KERB_M];
+                    let gaps: Vec<_> = gaps.iter().copied().chain(covered_on(side)).collect();
+                    body.wall(rules::PARAPET, side, false, kerb, &gaps);
                 } else {
-                    rules::PARAPET_M
-                };
-                let rail = |up: f64| [up, up + high];
-                body.wall(rules::PARAPET, side, false, rail, gaps);
+                    let rail = |up: f64| [up, up + rules::PARAPET_M];
+                    let gaps = [gaps.as_slice(), inner[side].as_slice()].concat();
+                    body.wall(rules::PARAPET, side, false, rail, &gaps);
+                }
             }
         }
     }
@@ -1011,7 +1440,7 @@ impl Drawer<'_> {
         }
     }
 
-    /// What the piers of a bridge deck are placed by.
+    /// What the piers of a bridge deck are placed by; what is no bridge has none and keeps those of others off.
     fn pier_deck(&mut self, line: &Line, stretch: &Stretch, bases: Option<&[f64]>, cuts: &Ends) {
         let net = self.net;
         let bare = cuts.each_ref().map(|cut| {
@@ -1022,14 +1451,36 @@ impl Drawer<'_> {
         let sunk = sunk(line, &stretch.state);
         let base = |v: usize| bases.map_or(0., |bases| bases[v - stretch.from]);
         self.decks.push(piers::Deck {
+            ramp: !(stretch.state.bridge && stretch.mode == Mode::Raised),
+            covered: false,
             places: net.places[vertices.clone()].to_vec(),
             tops: vertices.map(|v| net.heights[v] - sunk + base(v)).collect(),
             thick: self.thickness.of(line),
             half: line.half(&stretch.state),
+            lanes: line.half(&State::default()).min(line.half(&stretch.state)),
             rail: line.rail(),
             light: line.way.light,
             bare,
             structure: stretch.state.structure,
+        });
+    }
+
+    /// Where a road is a tunnel, which a row of frames may go on above.
+    fn tunnel(&mut self, line: &Line, stretch: &Stretch) {
+        let vertices = stretch.from..=stretch.to;
+        let half = line.half(&stretch.state);
+        self.decks.push(piers::Deck {
+            ramp: true,
+            covered: true,
+            places: self.net.places[vertices.clone()].to_vec(),
+            tops: self.net.heights[vertices].to_vec(),
+            thick: self.thickness.of(line),
+            half,
+            lanes: half,
+            rail: false,
+            light: false,
+            bare: [0.; 2],
+            structure: 0,
         });
     }
 }
@@ -1070,10 +1521,15 @@ pub fn layers(
     if on.is_some() {
         joints.hang();
     }
+    let crossings = Crossings::new(roads);
+    let floors = Floors::new(net, &roads.table.points, &crossings, |line| {
+        joints.base_alone(line)
+    });
     let mut drawer = Drawer {
         net,
         ground,
         joints,
+        floors,
         thickness: Thickness::new(city),
         sheets: Sheets::default(),
         openings: vec![],
@@ -1091,6 +1547,7 @@ pub fn layers(
             }
         }
     }
+    drawer.floor();
     let Drawer {
         mut sheets,
         openings,
@@ -1099,10 +1556,14 @@ pub fn layers(
     } = drawer;
     if !decks.is_empty() {
         let ways = Clearance::new(lines::pieces(net, piers::CLEAR_M), 50.);
+        let ribbons = lines::pieces(net, 0.);
         let boxes = decks.iter().flat_map(|deck| {
             deck.places.windows(2).map(|ends| {
-                [f64::min as fn(f64, f64) -> f64, f64::max]
-                    .map(|f| [0, 1].map(|k| f(ends[0][k], ends[1][k])))
+                [
+                    (f64::min as fn(f64, f64) -> f64, -piers::AROUND_M),
+                    (f64::max, piers::AROUND_M),
+                ]
+                .map(|(f, more)| [0, 1].map(|k| f(ends[0][k], ends[1][k]) + more))
             })
         });
         let supports = city
@@ -1116,9 +1577,10 @@ pub fn layers(
             &decks,
             &Around {
                 ways: &ways,
+                ribbons: &ribbons,
                 ground,
                 water: Areas::water(city).as_ref(),
-                houses: Areas::houses(city, boxes).as_ref(),
+                houses: Areas::houses(city, boxes, &roads.openings.halls).as_ref(),
                 supports: &supports,
             },
         );
@@ -1129,6 +1591,48 @@ pub fn layers(
             sheets.seen(square_of(face.at), rules::CONCRETE, face.corners, face.out);
         }
     }
+    for mouth in &roads.openings.mouths {
+        // from the lowest ground on, so that nothing shows beneath it
+        let ground = mouth.line.iter().map(|p| ground.height_at(*p));
+        let foot = mouth.foot + ground.fold(f64::INFINITY, f64::min);
+        let from = mouth.into.map(|v| -v);
+        for ends in mouth.line.windows(2) {
+            let ends = [ends[0], ends[1]];
+            let middle = midway(ends[0], ends[1], 0.5);
+            let ends = ends.map(|p| (p, [foot, foot + mouth.high]));
+            sheets.wall(square_of(middle), rules::PORTAL, ends, from);
+        }
+    }
     layer.patches = sheets.patches();
     Ok((vec![layer], openings))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trench_that_comes_up_is_open_no_farther() {
+        // 6 m under the ground at 0 m, on it at 60 m, and a last piece of 1 m wholly over it
+        let section = |s: f64, up: f64| Section {
+            at: [[s, 7.], [s, -7.]],
+            up: [up; 2],
+            middle: [s, 0.],
+            base: 0.,
+            s,
+        };
+        let strip = Strip {
+            sections: vec![section(0., -6.), section(100., 4.), section(101., 4.01)],
+            core: [None; 2],
+            lip: [vec![], vec![]],
+        };
+        let mut openings = vec![];
+        open(&strip, &Ground::over(None), &mut openings);
+        let ends = openings.iter().flat_map(|o| &o.ring).map(|p| p[0]);
+        let [from, to] = ends.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)]);
+        assert!(
+            from.abs() < 1e-9 && (to - 60.).abs() < 1e-9,
+            "{from} to {to}"
+        );
+    }
 }

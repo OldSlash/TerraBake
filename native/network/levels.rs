@@ -15,6 +15,8 @@
 //! stretch, so that all of it lies within twice `reach_m` and `held_m`. The streets on the ground
 //! come first, from the connectors alone, then the crossings and the railways, then what is held: no
 //! result depends on an order.
+//!
+//! A bridge whose level the data do not say is judged by the same places (`unsaid`).
 use super::*;
 use railway::Verdict;
 
@@ -25,7 +27,7 @@ pub(super) mod railway;
 const FAR: f64 = 3.;
 /// How far a target looks, in metres.
 pub(super) fn look(held_m: f64) -> f64 {
-    (FAR + 1.) * held_m + railway::ACROSS_M
+    (FAR + 1.) * held_m + railway::ACROSS_M + order::SHORT_M
 }
 /// Two places nearer than this are one: a little more than the distance within which `insert`
 /// takes an existing vertex.
@@ -57,6 +59,12 @@ pub(super) fn kind(l: &Segment) -> usize {
 const TRAM: u8 = 6;
 pub(super) fn is_tram(l: &Segment) -> bool {
     kind(l) == 1 && l.row.road.as_ref().is_some_and(|r| r.class == TRAM)
+}
+
+/// The class `light_rail`, whose tracks lie in streets as those of a tram do.
+const LIGHT_RAIL: u8 = 4;
+pub(super) fn in_street(l: &Segment) -> bool {
+    is_tram(l) || kind(l) == 1 && l.row.road.as_ref().is_some_and(|r| r.class == LIGHT_RAIL)
 }
 
 /// What meets at a node that a stretch with only a level touches.
@@ -135,10 +143,11 @@ struct Graph {
 type Arrivals = [Option<(f64, usize)>; 2];
 
 impl Graph {
-    /// The stretches of the lines `own` with the places inside their edges, which are in order.
+    /// Such edges of the lines `own` with the places inside them, which are in order.
     fn of(
         lines: &[Segment],
         own: &[usize],
+        such: impl Fn(&Edge) -> bool,
         inside: &[Inside],
         vertex: impl Fn(usize, usize) -> usize,
         vertices: usize,
@@ -150,7 +159,7 @@ impl Graph {
         let mut next = inside.iter().peekable();
         for &k in own {
             let l = &lines[k];
-            for (j, _) in l.edges.iter().enumerate().filter(|(_, e)| e.alone) {
+            for (j, _) in l.edges.iter().enumerate().filter(|(_, e)| such(e)) {
                 let mut from = (vertex(l.ids[j], kind(l)), 0.);
                 let mut to = |v: usize, at: f64| {
                     for end in [from.0, v] {
@@ -254,14 +263,14 @@ struct Inside {
 /// become ground at height 0, an edge that changes inside gets a vertex there. Of the `meetings`
 /// those go away whose upper line lies on the ground between two streets; the edges of the others,
 /// and of the lines of `equal` level, follow the vertices added. Gives whether a line got a vertex,
-/// and at how many places a crossing lies on the ground.
+/// at how many places a crossing lies on the ground, and the number of nodes with the vertices added.
 pub(super) fn settle(
     lines: &mut [Segment],
     nodes: usize,
     meetings: &mut Vec<Meeting>,
     equal: &mut [Meeting],
     held_m: f64,
-) -> (bool, usize) {
+) -> (bool, usize, usize) {
     // the nodes these stretches touch
     let mut number = vec![u32::MAX; nodes];
     let mut seen: Vec<Node> = vec![];
@@ -284,7 +293,7 @@ pub(super) fn settle(
         }
     }
     if own.is_empty() {
-        return (false, 0);
+        return (false, 0, nodes);
     }
     // what else meets there
     for l in lines.iter() {
@@ -292,11 +301,12 @@ pub(super) fn settle(
             let Some(n) = seen.get_mut(number[id] as usize) else {
                 continue;
             };
-            let deck = |e: &&Edge| e.cat == DECK && !e.alone;
+            // a bridge as low as its road holds nothing up
+            let deck = |e: &&Edge| e.cat == DECK && !e.alone && !e.low;
             let edges = &l.edges[i.saturating_sub(1)..(i + 1).min(l.edges.len())];
             let decks = edges.iter().filter(deck).count();
             n.edges += edges.len() as u32;
-            n.low |= edges.iter().any(|e| e.cat != DECK);
+            n.low |= edges.iter().any(|e| e.cat != DECK || e.low);
             if !l.steps {
                 n.decks[usize::from(l.light)] += decks as u32;
                 n.through |= decks == 2;
@@ -365,7 +375,34 @@ pub(super) fn settle(
         climb[v] = climb[v].max((below + l.clearance + u.thickness) / u.grade);
     }
 
-    let graph = Graph::of(lines, &own, &inside, vertex, place.len());
+    // beneath a bridge of its own level such a stretch lies on the ground
+    let firsts = place.len();
+    for m in equal.iter() {
+        for (own, other) in [(m.upper, m.lower), (m.lower, m.upper)] {
+            let ([k, o], e) = ([own.0, other.0].map(|k| &lines[k]), own.1);
+            let rails = kind(k) == 1 && kind(o) == 1;
+            if !k.edges[e].alone
+                || !o.edges[other.1].bridge
+                || rails
+                || order::joined(lines, own, other, m.point)
+            {
+                continue;
+            }
+            inside.push(Inside {
+                line: own.0,
+                edge: e,
+                at: len(k.pts[e], m.point),
+                vertex: place.len(),
+            });
+            place.push(Place::Ground);
+            climb.push(f64::NEG_INFINITY);
+        }
+    }
+    if place.len() > firsts {
+        inside
+            .sort_by(|a, b| ((a.line, a.edge).cmp(&(b.line, b.edge))).then(a.at.total_cmp(&b.at)));
+    }
+    let graph = Graph::of(lines, &own, |e| e.alone, &inside, vertex, place.len());
 
     // the crossings between two streets too near to climb over them
     let ground: Vec<bool> = place.iter().map(|&p| p == Place::Ground).collect();
@@ -383,7 +420,7 @@ pub(super) fn settle(
 
     // the railways, which come down where a road on the ground is near
     let roads: Vec<bool> = (ground.iter().enumerate())
-        .map(|(v, &g)| g && seen[v / 3].roads > 0)
+        .map(|(v, &g)| g && seen.get(v / 3).is_none_or(|n| n.roads > 0))
         .collect();
     let ways = graph.arrivals(&roads, &roads, held_m);
     let mut down = BTreeMap::<(usize, usize), Vec<railway::Part>>::new();
@@ -452,7 +489,7 @@ pub(super) fn settle(
     let flat = (climb.iter().zip(&place))
         .filter(|&(&c, &p)| c > f64::NEG_INFINITY && p == Place::Ground)
         .count();
-    let graph = Graph::of(lines, &own, &inside, vertex, place.len());
+    let graph = Graph::of(lines, &own, |e| e.alone, &inside, vertex, place.len());
 
     // what lies between two places that hold it up; farther apart too, and from one of them to an
     // end that nothing meets, where nothing on the ground meets it that it could come down to
@@ -510,6 +547,7 @@ pub(super) fn settle(
 
     // the edges as they are now; one that changes inside is parted there
     let mut parted = HashMap::new();
+    let mut count = nodes;
     let mut pieces = graph.pieces.iter().zip(&held).peekable();
     for &k in &own {
         let mut breaks: Vec<(usize, f64)> = vec![];
@@ -546,6 +584,13 @@ pub(super) fn settle(
                 0.05,
             );
             debug_assert_eq!(pts.len(), l.edges.len() + 1);
+            // a vertex added is a node of its own
+            let mut all: Vec<usize> = (count..count + pts.len()).collect();
+            count += pts.len();
+            for (&at, &id) in ids.iter().zip(&l.ids) {
+                all[at] = id;
+            }
+            l.ids = all;
             parted.insert(k, (std::mem::replace(&mut l.pts, pts), breaks));
             remap(l, &ids);
         }
@@ -576,7 +621,152 @@ pub(super) fn settle(
         m.upper = new_edge(lines, m.upper, m.point);
         m.lower = new_edge(lines, m.lower, m.point);
     }
-    (!parted.is_empty(), flat)
+    (!parted.is_empty(), flat, count)
+}
+
+/// The longest edge of a bridge whose level the data do not say: it has one height.
+const EDGE_M: f64 = 25.;
+
+/// Divides the long edges of such bridges, whose height may change within them. Vertices at which none
+/// does go again as the line is simplified.
+pub(super) fn divide(lines: &mut [Segment]) {
+    for l in lines {
+        if l.edges.iter().all(|e| !e.unsaid) {
+            continue;
+        }
+        let at = cumulative(&l.pts, len);
+        let mut places = vec![];
+        for (j, _) in l.edges.iter().enumerate().filter(|(_, e)| e.unsaid) {
+            let length = at[j + 1] - at[j];
+            let parts = (length / EDGE_M).ceil();
+            places.extend((1..parts as usize).map(|k| at[j] + length * k as f64 / parts));
+        }
+        if places.is_empty() {
+            continue;
+        }
+        let (pts, _, ids) = insert(&l.pts, &at, places, 0.05);
+        l.pts = pts;
+        remap(l, &ids);
+        let edges = ids.windows(2).zip(&l.edges);
+        l.edges = edges
+            .flat_map(|(w, e)| std::iter::repeat_n(*e, w[1] - w[0]))
+            .collect();
+    }
+}
+
+/// Gives the bridges whose level the data do not say the height of one level, `up`, between two places
+/// at most `FAR` times `held_m` apart along them, at each of which one crosses over a road or a railway
+/// or joins a higher deck. Elsewhere they keep the height of a low bridge, also where a deck of a level
+/// goes over them, and a crossing that stands alone raises them as any deck. Gives the number of lines
+/// raised.
+pub(super) fn unsaid(
+    lines: &mut [Segment],
+    nodes: usize,
+    meetings: &[Meeting],
+    held_m: f64,
+    up: f64,
+) -> usize {
+    let such = |e: &Edge| e.unsaid && !e.low;
+    let own: Vec<usize> = (0..lines.len())
+        .filter(|&k| lines[k].edges.iter().any(such))
+        .collect();
+    if own.is_empty() {
+        return 0;
+    }
+    let mut number = vec![u32::MAX; nodes];
+    let mut place = vec![];
+    for &k in &own {
+        let l = &lines[k];
+        for (j, _) in l.edges.iter().enumerate().filter(|(_, e)| such(e)) {
+            for &id in &l.ids[j..=j + 1] {
+                if number[id] == u32::MAX {
+                    number[id] = place.len() as u32 / 3;
+                    place.extend([Place::Free; 3]);
+                }
+            }
+        }
+    }
+    let vertex = |id: usize, kind: usize| number[id] as usize * 3 + kind;
+    for l in lines.iter() {
+        for (j, e) in l.edges.iter().enumerate().filter(|(_, e)| !such(e)) {
+            for &id in l.ids[j..=j + 1]
+                .iter()
+                .filter(|&&id| number[id] != u32::MAX)
+            {
+                let p = &mut place[vertex(id, kind(l))];
+                if e.cat == DECK && !e.low {
+                    *p = Place::Bridge;
+                } else if *p == Place::Free {
+                    *p = Place::Ground;
+                }
+            }
+        }
+    }
+    let mut inside: Vec<(Inside, Place)> = vec![];
+    let over = meetings.iter().filter(|m| !lines[m.lower.0].light);
+    let over = over.map(|m| (m.upper, m.point, Place::Up));
+    let beneath = meetings.iter().map(|m| (m.lower, m.point, Place::Ground));
+    for ((k, e), point, how) in over.chain(beneath) {
+        let l = &lines[k];
+        if !such(&l.edges[e]) {
+            continue;
+        }
+        let at = len(l.pts[e], point);
+        if at <= SAME_PLACE_M || len(l.pts[e], l.pts[e + 1]) - at <= SAME_PLACE_M {
+            let end = usize::from(at > SAME_PLACE_M);
+            place[vertex(l.ids[e + end], kind(l))] = how;
+        } else {
+            let place = Inside {
+                line: k,
+                edge: e,
+                at,
+                vertex: 0,
+            };
+            inside.push((place, how));
+        }
+    }
+    inside.sort_by(|(a, _), (b, _)| {
+        ((a.line, a.edge).cmp(&(b.line, b.edge))).then(a.at.total_cmp(&b.at))
+    });
+    let mut all = vec![];
+    for (mut c, how) in inside {
+        c.vertex = place.len();
+        place.push(how);
+        all.push(c);
+    }
+    let graph = Graph::of(lines, &own, such, &all, vertex, place.len());
+    let starts: Vec<bool> = (place.iter())
+        .map(|p| matches!(p, Place::Up | Place::Bridge))
+        .collect();
+    let stops: Vec<bool> = place.iter().map(|&p| holds(p)).collect();
+    let ways = graph.arrivals(&starts, &stops, FAR * held_m);
+    let mut raised = BTreeSet::new();
+    for (p, piece) in graph.pieces.iter().enumerate() {
+        // the ways that come to each end of the piece from beyond it
+        let [a, b] = piece.ends.map(|v| -> Vec<(f64, usize)> {
+            if starts[v] {
+                vec![(0., v)]
+            } else if stops[v] {
+                vec![]
+            } else {
+                let ways = graph.arriving(&ways, v).filter(|w| w.0 != p);
+                ways.map(|w| (w.1, w.2)).collect()
+            }
+        });
+        let near = |x: &(f64, usize), y: &(f64, usize)| {
+            x.1 != y.1 && x.0 + piece.length() + y.0 <= FAR * held_m
+        };
+        if a.iter().any(|x| b.iter().any(|y| near(x, y))) {
+            raised.insert(piece.edge);
+        }
+    }
+    let mut count = BTreeSet::new();
+    for (k, j) in raised {
+        let e = &mut lines[k].edges[j];
+        e.target = e.target.max(up);
+        count.insert(k);
+    }
+    count.len()
 }
 
 /// The metres of a line's stretches with only a level that lie on the ground and those above it,
@@ -612,4 +802,4 @@ pub(super) fn lengths(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

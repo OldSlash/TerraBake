@@ -15,10 +15,15 @@ use terrabake_glb::{
 };
 use terrabake_reader::{Part, Row};
 
+mod corrected;
+
 const PRIMARY: u8 = 3;
 const SECONDARY: u8 = 4;
 const RESIDENTIAL: u8 = 6;
 const FOOTWAY: u8 = 11;
+const MOTORWAY: u8 = 1;
+const TRUNK: u8 = 2;
+const PATH: u8 = 13;
 
 /// A road of points east, north and high in metres.
 #[derive(Clone)]
@@ -26,6 +31,7 @@ struct Road {
     points: Vec<[f64; 3]>,
     class: u8,
     rail: bool,
+    oneway: bool,
     spans: Vec<i32>,
     cuts: [u8; 2],
 }
@@ -35,6 +41,7 @@ fn road(points: &[[f64; 3]]) -> Road {
         points: points.to_vec(),
         class: PRIMARY,
         rail: false,
+        oneway: false,
         spans: vec![],
         cuts: [0, 0],
     }
@@ -60,6 +67,10 @@ impl Road {
         let edges = self.edges();
         self.with(span::BRIDGE, 0, 0, edges)
     }
+    fn one_way(mut self) -> Road {
+        self.oneway = true;
+        self
+    }
     fn wide(self, metres: f64) -> Road {
         let edges = self.edges();
         self.with(span::WIDTH, (metres * 10.) as i32, 0, edges)
@@ -84,6 +95,7 @@ impl Road {
             }],
             road: Some(Box::new(terrabake_reader::Road {
                 class: self.class,
+                oneway: self.oneway,
                 spans: self.spans.clone(),
                 ..Default::default()
             })),
@@ -119,7 +131,7 @@ fn map_on(roads: &[Road], height: Option<&dyn Fn(f64, f64) -> f64>) -> Map {
         }
     });
     let rows = roads.iter().map(Road::row).collect();
-    let city = City::of_rows(header, rows, terrain).expect("a map");
+    let city = corrected::city(header, rows, terrain);
     let ground = Ground::new(&city);
     let roads = Roads::new(&city, &ground, &Cancel::new()).expect("roads");
     Map {
@@ -315,7 +327,9 @@ fn points_stay_where_they_are_when_a_deck_gets_more_vertices() {
         road(&[[90., 40., 6.5], [90., 20., 6.5], [215., 0., 6.5]]),
         bridge(&[[140., 0.], [140., 60.]]),
     ];
-    let net = Net::new(&map(&roads).city);
+    let header = json!({"unit_m": 0.1, "extent_m": [-1000., -1000., 1000., 1000.]});
+    let rows = roads.iter().map(Road::row).collect();
+    let net = Net::new(&City::of_rows(header, rows, None).expect("a map"));
     let points = meets::points(&net);
     let (more, added) = road_room::with_points(&net);
     assert!(more.units.len() > net.units.len());
@@ -367,13 +381,20 @@ fn a_wide_road_comes_down_to_a_narrow_one() {
     ] {
         assert_eq!(covers(&list, x, y), n, "{x}, {y}");
     }
-    // the same inside one line whose width changes, and nothing lies twice
+    // inside one line whose width changes over twice as long a way, and nothing lies twice
     let one = street(&[[0., 0.], [50., 0.], [100., 0.]]);
     let one = one.with(span::WIDTH, 140, 0, 1).with(span::WIDTH, 60, 1, 2);
     let one = map(&[one]).strips();
-    for [x, y] in about(50., 0., 12.) {
-        assert!(covers(&list, x, y) <= 1);
-        assert_eq!(covers(&one, x, y), covers(&list, x, y), "{x}, {y}");
+    for ([x, y], n) in [
+        ([58., 4.9], 1),
+        ([58., 5.1], 0),
+        ([65., 3.1], 1),
+        ([66.2, 3.1], 0),
+    ] {
+        assert_eq!(covers(&one, x, y), n, "{x}, {y}");
+    }
+    for [x, y] in about(50., 0., 20.) {
+        assert!(covers(&list, x, y) <= 1 && covers(&one, x, y) <= 1);
     }
 }
 
@@ -381,25 +402,23 @@ fn a_wide_road_comes_down_to_a_narrow_one() {
 fn a_taper_is_no_longer_than_twelve_metres_and_none_where_it_would_come_down_by_more_than_nine() {
     let reach = |from: f64, to: f64| {
         let roads = [
-            street(&[[0., 0.], [100., 0.]]).wide(from),
-            street(&[[100., 0.], [300., 0.]]).wide(to),
+            street(&[[0., 0.], [100., 0.]]).class(MOTORWAY).wide(from),
+            street(&[[100., 0.], [300., 0.]]).class(MOTORWAY).wide(to),
         ];
         let list = map(&roads).strips();
         let beside = (0..400).map(|k| 100.05 + 0.1 * f64::from(k));
         let last = beside.rev().find(|x| covers(&list, *x, to / 2. + 0.05) > 0);
         last.map_or(0., |x| x - 100.)
     };
-    assert!((reach(31., 15.) - 12.).abs() < 0.3, "{}", reach(31., 15.));
-    assert_eq!(reach(45., 15.), 0.);
+    assert!((reach(20., 4.) - 12.).abs() < 0.3, "{}", reach(20., 4.));
+    assert_eq!(reach(21., 2.5), 0.);
 }
 
 #[test]
 fn a_side_street_reaches_under_the_edge_of_the_wider_one_and_no_farther() {
-    let main = street(&[[0., 0.], [50., 0.], [100., 0.]])
-        .class(RESIDENTIAL)
-        .wide(14.);
+    let main = street(&[[0., 0.], [50., 0.], [100., 0.]]); // 14 m wide, and the other one 16
     for end in [[95., 40.], [10., 35.]] {
-        let side = street(&[[50., 0.], end]).class(SECONDARY).wide(16.);
+        let side = street(&[[50., 0.], end]).class(TRUNK);
         let list = map(&[main.clone(), side]).strips();
         for [x, y] in about(50., 0., 24.) {
             let on = within([0., 0.], [100., 0.], 7., x, y) || within([50., 0.], end, 8., x, y);
@@ -428,10 +447,11 @@ fn an_end_that_lies_closed_under_a_wider_road_stays_square() {
         !square(street(&[[0., 0.], [40., 9.]])),
         "of its own class, a wedge along it"
     );
-    assert!(
-        !square(street(&[[0., 0.], [30., 30.]]).class(RESIDENTIAL).wide(24.)),
-        "wider"
-    );
+    let narrow = street(&[[-60., 0.], [0., 0.], [60., 0.]]).wide(5.);
+    let wider = street(&[[0., 0.], [30., 30.]]).class(SECONDARY);
+    let alone = map(std::slice::from_ref(&wider)).strips();
+    let both = map(&[narrow, wider]).strips();
+    assert!(!alone.iter().all(|t| both.contains(t)), "wider");
 }
 
 #[test]
@@ -441,7 +461,7 @@ fn a_street_that_ends_where_two_walks_meet_is_not_cut_for_them() {
         [[73.8, 102.], [125.7, 108.3], [122.5, 104.2]],
         [[77.4, 95.7], [120.7, 100.7], [122.5, 104.2]],
     ]
-    .map(|points| self::street(&points).class(FOOTWAY));
+    .map(|points| self::street(&points).class(PATH));
     let alone = map(std::slice::from_ref(&street)).strips();
     let all = map(&[street, walks[0].clone(), walks[1].clone()]).strips();
     assert!(alone.iter().all(|t| all.contains(t)));
@@ -486,9 +506,15 @@ fn an_end_takes_the_height_of_the_road_it_lies_under() {
 }
 
 #[test]
-fn a_line_has_no_wider_beginning_where_it_turns_sharply_or_a_deck_begins() {
+fn a_line_goes_round_a_sharp_turn_as_wide_as_before_and_has_no_wider_beginning_where_a_deck_begins()
+{
     let taper = |points: &[[f64; 2]], high: bool, bridges: bool, [x, y]: [f64; 2]| {
-        let mut own = if high { bridge(points) } else { street(points) };
+        // (of a class so wide that what the file states is believed)
+        let mut own = if high {
+            bridge(points)
+        } else {
+            street(points).class(TRUNK)
+        };
         if bridges {
             own.spans = vec![span::BRIDGE, 0, 1, 2];
         }
@@ -504,12 +530,14 @@ fn a_line_has_no_wider_beginning_where_it_turns_sharply_or_a_deck_begins() {
     // beside the narrower stretch, a little behind where it begins
     let straight = [[0., 0.], [50., 0.], [100., 0.]];
     assert!(taper(&straight, false, false, [52., 6.]));
-    assert!(!taper(
-        &[[0., 0.], [50., 0.], [50., 60.]],
-        false,
-        false,
-        [55.5, 3.]
-    ));
+    let turn = [[0., 0.], [50., 0.], [50., 60.]];
+    assert!(taper(&turn, false, false, [56.5, 1.]));
+    // round it, so without the outer corner, and as narrow as ever farther on
+    assert!(!taper(&turn, false, false, [57., -7.]));
+    assert!(!taper(&turn, false, false, [55., 30.]));
+    // two that lie side by side stay as they are
+    let hairpin = [[0., 0.], [50., 0.], [5., 12.]];
+    assert!(!taper(&hairpin, false, false, [51., 6.]));
     assert!(taper(&straight, true, false, [52., 6.]));
     assert!(!taper(&straight, true, true, [52., 6.]));
 }
@@ -532,19 +560,25 @@ fn decks_that_share_a_point_are_one_surface_with_one_outline() {
         let roads: Vec<Road> = lines.iter().map(|points| bridge(points)).collect();
         let map = map(&roads);
         assert!(map.joined(40., 0.) || n == 3, "case {n}");
+        // where there are corners one surface lies in place of the decks, which end a little within it
         let tops = map.tops(&[PRIMARY]);
+        let surface = n == 1 || n == 2;
+        assert_eq!(tops.len() > 100, surface, "case {n}");
+        assert!(!surface || covers(&tops, 41.3, 1.1) == 1);
+        // (its corners are those of a grid)
+        let half = if surface { 6.9 } else { 7. };
         let places = about(40., 0., 26.);
         let mut twice = 0;
         for &[x, y] in &places {
             let on = lines
                 .iter()
-                .any(|points| points.windows(2).any(|p| within(p[0], p[1], 7., x, y)));
+                .any(|points| points.windows(2).any(|p| within(p[0], p[1], half, x, y)));
             let count = covers(&tops, x, y);
             assert!(!on || count > 0, "case {n}: a gap at {x}, {y}");
             twice += usize::from(count > 1);
         }
         assert!(
-            500 * twice <= places.len(),
+            if surface { 60 } else { 500 } * twice <= places.len(),
             "case {n}: {twice} places lie twice"
         );
         // a parapet has a deck on one side of it alone
@@ -560,7 +594,9 @@ fn decks_that_share_a_point_are_one_surface_with_one_outline() {
                 continue;
             }
             let (x, y) = ((a[0] + b[0]) / 2., (a[1] + b[1]) / 2.);
-            let (nx, ny) = (dy / long * 0.06, -dx / long * 0.06);
+            // (the outline of a surface cuts its corners, by less than its grid is wide)
+            let by = if surface { 0.47 } else { 0.06 };
+            let (nx, ny) = (dy / long * by, -dx / long * by);
             let sides = [covers(&tops, x + nx, y + ny), covers(&tops, x - nx, y - ny)];
             assert_eq!(
                 sides.iter().filter(|n| **n > 0).count(),
@@ -843,4 +879,74 @@ fn the_ends_of_moved_carriageways_come_together_where_they_are_joined() {
     }
     let across = (0..9).map(|k| 4.2 + 0.31 * f64::from(k));
     assert!(across.into_iter().all(|y| covers(&all, 30.013, y) > 0));
+}
+
+#[test]
+fn a_crossing_on_a_bridge_has_a_floor_and_walks_lie_beneath_its_lanes() {
+    // two roads that cross, and a walk around one corner that goes on over the lanes of the one
+    let map = map(&[
+        bridge(&[[-80., 0.], [0., 0.], [16., 0.], [80., 0.]]),
+        bridge(&[[0., -80.], [0., 0.], [0., 16.], [0., 80.]]),
+        bridge(&[[16., -30.], [16., 0.], [16., 16.], [0., 16.]]).class(FOOTWAY),
+    ]);
+    let walk = map.tops(&[FOOTWAY]);
+    let lanes = map.tops(&[PRIMARY]);
+    // the corner is closed, beside the round corner of the roads in the colour of the walk; what lies outside it is open
+    assert!(covers(&walk, 13.1, 13.2) > 0 && covers(&lanes, 8.1, 8.2) > 0);
+    // where the roads meet there is one surface alone
+    assert!(covers(&lanes, 0.1, 0.2) == 1 && covers(&lanes, 5.1, -4.2) == 1);
+    assert!(covers(&walk, 20.1, 20.2) == 0 && covers(&lanes, 20.1, 20.2) == 0);
+    // over the lanes there is no walk
+    for y in [-6., -3.1, 0.2, 3.1, 6.] {
+        assert!(
+            covers(&walk, 16.1, y) == 0 && covers(&lanes, 16.1, y) > 0,
+            "{y}"
+        );
+    }
+    assert!(covers(&walk, 16.1, -10.) > 0);
+    // no railing within it, and one along the outer edge of the walk
+    let rails = map.bodies(rules::PARAPET);
+    let near_to = |x: f64, y: f64| {
+        rails.iter().any(|t| {
+            let [low, high] = [0, 1].map(|end| {
+                [0, 1].map(|k| {
+                    let all = t.map(|p| p[k]);
+                    if end == 0 {
+                        all[0].min(all[1]).min(all[2])
+                    } else {
+                        all[0].max(all[1]).max(all[2])
+                    }
+                })
+            });
+            let at = [x, y];
+            (0..2).all(|k| low[k] - 0.05 <= at[k] && at[k] <= high[k] + 0.05)
+        })
+    };
+    assert!(!near_to(15., 11.) && !near_to(7., 11.) && !near_to(11., 15.));
+    assert!(near_to(17., 11.) && near_to(11., 17.));
+}
+
+#[test]
+fn where_a_deck_of_both_directions_parts_each_carriageway_begins_at_its_half() {
+    let ends = |wide: f64, turn: f64| {
+        let roads = [
+            bridge(&[[200., 0.], [0., 0.]]).wide(wide),
+            bridge(&[[0., 0.], [-150., -turn]]).wide(7.).one_way(),
+            bridge(&[[-150., turn], [0., 0.]]).wide(7.).one_way(),
+        ];
+        let net = map(&roads).roads.net;
+        let own = |line: usize| net.places[net.lines[line].vertices.clone()].to_vec();
+        // (the lines lie in the order of their first places)
+        [own(1), own(0)]
+    };
+    let [out, back] = ends(14., 20.);
+    assert!(near(out[0][0], 0.) && near(out[0][1], -3.5), "{:?}", out[0]);
+    let last = back[back.len() - 1];
+    assert!(near(last[0], 0.) && near(last[1], 3.5), "{last:?}");
+    // from 60 m on as the file has it
+    assert!(near(out[2][1], out[2][0] * 20. / 150.), "{:?}", out[2]);
+    // not where they are far narrower than the deck or as wide, and not at a crossing, which has a surface of its own
+    for [out, _] in [ends(20., 20.), ends(8., 20.), ends(14., 120.)] {
+        assert!(near(out[0][1], 0.), "{:?}", out[0]);
+    }
 }

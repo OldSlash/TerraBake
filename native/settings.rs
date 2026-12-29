@@ -30,6 +30,7 @@ pub struct Bake {
     pub bridges: Bridges,
     pub walls: Walls,
     pub infrastructure: Infrastructure,
+    pub data_enhancement: DataEnhancement,
     pub tool: Tool,
     pub extras: Extras,
 }
@@ -157,6 +158,12 @@ pub struct Infrastructure {
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct DataEnhancement {
+    /// Whether the joined file of an area holds the data enhanced.
+    pub enabled: bool,
+}
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Tool {
     pub source: Option<String>,
 }
@@ -239,7 +246,7 @@ fn bake_message(table: &str, fault: Fault) -> anyhow::Error {
         ("tiles", "chunk") => "invalid chunk".into(),
         ("run", _) => WORKERS.into(),
         ("green", _) => "invalid green settings".into(),
-        ("output" | "extras" | "tool", _) | ("segments", "graph") => named(),
+        ("output" | "data_enhancement" | "extras" | "tool", _) | ("segments", "graph") => named(),
         ("segments", _) => match value.as_array() {
             Some(list) => {
                 let class = list.iter().find(|c| !c.is_string());
@@ -308,6 +315,7 @@ pub fn bake(file: Value) -> Result<Bake> {
         bridges: table("bridges", d, f, m)?,
         walls: table("walls", d, f, m)?,
         infrastructure: table("infrastructure", d, f, m)?,
+        data_enhancement: table("data_enhancement", d, f, m)?,
         tool: table("tool", d, f, m)?,
         extras: table("extras", d, f, m)?,
     };

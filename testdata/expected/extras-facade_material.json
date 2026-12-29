@@ -2,16 +2,16 @@
   "files": {
     "demo/NOTICE.txt": "6c1c771cc86bd2ece336be13911b8159ff3b9a72349077c8c7864018bedc7ee3",
     "demo/set.json": "81b36afcfe8e4fc6be85fabd24a5e59c0d1e79b731269ae29a7a18ba7456a055",
-    "demo/tiles/-1_-1.city.parquet": "ed2bf6af5469e2bf9b7c8ed12396c215cef621a7d006cb01ebcf4d0ab55b5f6e",
+    "demo/tiles/-1_-1.city.parquet": "7f703f73d45a35a06e14ea1de34a673f7bb23f61c288033701a8c4cbf213a5ab",
     "demo/tiles/-1_-1.extras.parquet": "c13ba4c99a764dd256f1eb32677675f7e994ea5ebdad4678978a65bb2140874e",
     "demo/tiles/-1_-1.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
-    "demo/tiles/-1_0.city.parquet": "2c2780b0551ffe7e201112be57d9b8215e887ae475deaea7ddb214528b7065c4",
+    "demo/tiles/-1_0.city.parquet": "dfbb997ccc8749b403878af83ac09826e59adae38123cdafc938d94fdde93c2a",
     "demo/tiles/-1_0.extras.parquet": "b6f18ded0229cb7408aebc73ce62ceed124527ed4ca360cd7a0db22f64178d8f",
     "demo/tiles/-1_0.sources.parquet": "6b67bec969428991f61571b237533d3159318222dcf4076865c9473a58f7fea6",
-    "demo/tiles/0_-1.city.parquet": "059a0894a22faebe64c295a0f3f756d17bb5c49c6796e8d9cc7a9794c028f94f",
+    "demo/tiles/0_-1.city.parquet": "3cff147aa6d5393bffbd968489db9f70acef64493828019df63169eac3340c5c",
     "demo/tiles/0_-1.extras.parquet": "9c5ae975a2f7bf8db94f182411395bcb9bdf77f24e2e4ba3572c98fba76b2c5d",
     "demo/tiles/0_-1.sources.parquet": "bcdd97f19e4f217925a5774f76f6d08f21f75b585a8d857a15f2b3e4d136d642",
-    "demo/tiles/0_0.city.parquet": "031a2a9aba82e25d17c8a0bb9347c82ce8458c631c9c0d0c1ce767ccef8c9824",
+    "demo/tiles/0_0.city.parquet": "6e51915d936207190e0215c02b898f6babda639a3837dc659c3e526fae64df26",
     "demo/tiles/0_0.extras.parquet": "8985eb673debc3826d15670d932ebfe2a55d39207a55a98d7100ab6a50e76631",
     "demo/tiles/0_0.sources.parquet": "fd00baa733cfcde14e8ec5c5f9bebb0955c6da973d00aa25edcb104fbea4b26c"
   },
@@ -428,6 +428,7 @@
             "line": 0,
             "outside the tiles": 0,
             "point": 0,
+            "underground": 0,
             "wrong geometry type": 0
           },
           "read": 0,
@@ -699,10 +700,10 @@
       "sizes": {
         "bytes_per_building": 530.0,
         "bytes_per_building_vertex": 132.5,
-        "bytes_per_km2": 9152.2,
+        "bytes_per_km2": 9179.2,
         "bytes_per_line_vertex": 143.667,
-        "file_bytes": 36609,
-        "header_bytes": 30345,
+        "file_bytes": 36717,
+        "header_bytes": 30453,
         "layers": {
           "buildings": {
             "columns": {
@@ -1108,9 +1109,9 @@
         "side_files_bytes": 9570,
         "tiles": {
           "count": 4,
-          "largest_bytes": 15032,
-          "median_bytes": 8439.0,
-          "smallest_bytes": 4699,
+          "largest_bytes": 15059,
+          "median_bytes": 8466.0,
+          "smallest_bytes": 4726,
           "without_features": 0
         }
       },

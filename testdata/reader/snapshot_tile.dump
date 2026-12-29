@@ -24,12 +24,13 @@ header cut_anchors.6 300
 header cut_anchors.7 0
 header cut_anchors.8 30
 header cut_anchors.9 -1
+header data_enhancement false
 header extent_m.0 0
 header extent_m.1 0
 header extent_m.2 10
 header extent_m.3 10
 header format "citymap"
-header format_version 0
+header format_version 1
 header layers.segments 2
 header license "ODbL-1.0"
 header release "2099-01-01.0"

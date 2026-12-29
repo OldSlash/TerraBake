@@ -134,7 +134,9 @@ export function meetingPoints (layer, unit, ofEnds = null) {
   const ends = new Uint8Array(places.count)
   const next = new Grow(Int32Array, 1024)
   // of the members: vertex, feature and part; along and height; and what they do
-  const [members, reals, deeds] = [new Grow(Uint32Array, 4096), new Grow(Float64Array, 2048), new Grow(Uint8Array, 1024)]
+  const members = new Grow(Uint32Array, 4096)
+  const reals = new Grow(Float64Array, 2048)
+  const deeds = new Grow(Uint8Array, 1024)
   const join = (place, f, p, vertex, along, does, h) => {
     next.push(heads[place])
     heads[place] = next.length - 1
@@ -169,7 +171,8 @@ export function meetingPoints (layer, unit, ofEnds = null) {
     const out = new Grow(Uint32Array, 1024)
     const here = []
     starts.push(0)
-    const [links, high] = [next.list, reals.list]
+    const links = next.list
+    const high = reals.list
     for (let place = 0; place < places.count; place++) {
       if (heads[place] < 0 || links[heads[place]] < 0) continue
       // from the lowest to the highest, and of those at one height the first that came
@@ -249,9 +252,11 @@ export function meetingPoints (layer, unit, ofEnds = null) {
       const u = (cx * dy - cy * dx) / area
       // beside a vertex the lines meet there or nowhere
       if (Math.min(t, 1 - t) * long < reach || Math.min(u, 1 - u) * wide < reach) return
-      const [px, py] = [x[v] + t * dx, y[v] + t * dy]
+      const px = x[v] + t * dx
+      const py = y[v] + t * dy
       if (Math.floor(px / cell) !== i || Math.floor(py / cell) !== j) return // told in the cell it lies in
-      const [h, k] = [heightAlong(v, t), heightAlong(w, u)]
+      const h = heightAlong(v, t)
+      const k = heightAlong(w, u)
       if (Math.abs(h - k) > LEVEL) return
       const place = places.add(px, py)
       out.push([place, f, list[m + 1], v, t, THROUGH, h], [place, g, list[n + 1], w, u, THROUGH, k])
@@ -459,6 +464,18 @@ export function withAdded (table, { featureCount, partOffsets, vertexOffsets, ad
   return { ...table, vertices, along }
 }
 
+/** What is known of some vertices of a layer, { vertices, bases }, for the vertices it has with points added: a map from a
+ * vertex. */
+export function onAdded ({ vertices, bases }, before, { partOffsets, vertexOffsets, added }) {
+  const out = new Map()
+  for (let n = 0, f = 0; n < vertices.length; n++) {
+    while (before.vertexOffsets[before.partOffsets[f + 1]] <= vertices[n]) f++
+    const k = vertices[n] - before.vertexOffsets[before.partOffsets[f]]
+    out.set(vertexOffsets[partOffsets[f]] + (added?.get(f)?.[k] ?? k), bases[n])
+  }
+  return out
+}
+
 /** What is known of some vertices of a layer with points added (`fitRoads`), for the vertices of the layer before: a map
  * from a vertex. */
 export function withoutAdded (known, before, { partOffsets, vertexOffsets, added }) {
@@ -466,7 +483,8 @@ export function withoutAdded (known, before, { partOffsets, vertexOffsets, added
   if (!known.size) return out
   for (let f = 0; f < before.featureCount; f++) {
     if (!lengthOf(before.columns.zs, f)) continue
-    const [from, to] = [before.vertexOffsets[before.partOffsets[f]], before.vertexOffsets[before.partOffsets[f + 1]]]
+    const from = before.vertexOffsets[before.partOffsets[f]]
+    const to = before.vertexOffsets[before.partOffsets[f + 1]]
     const first = vertexOffsets[partOffsets[f]]
     const places = added?.get(f)
     for (let k = 0; k < to - from; k++) {

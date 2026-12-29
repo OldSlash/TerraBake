@@ -4,7 +4,7 @@
 // Pure functions over plain data (the reader's layers, a Ground's fields, typed arrays), so
 // that they run in a worker and are tested under Node. What becomes a texture is given as
 // { pixels, w, h, at }, `at` the scale and offset from the scene's x and z to its place in it.
-import { Bits, Raster, Squares, blur, shoreAt, shoreField, softCover, tidy, SHORE_LAND, SHORE_STEPS } from './raster.js'
+import { Bits, Raster, Squares, blur, eachEdge, edgeReach, shoreAt, shoreField, softCover, tidy, SHORE_LAND, SHORE_STEPS } from './raster.js'
 import { EDGE, GROUND, FACE, RAIL as RAIL_COLOUR, linear, paintTable, repaint } from './model-paint.js'
 import { free, freeBut } from './free.js'
 import { Grow } from './grow.js'
@@ -287,12 +287,12 @@ function eachRiver (lines, unit, visit) {
 /** The grid of the kerbs and the shore over the map (raster.js). */
 export const edgeGrid = extent => new Raster(extent, FINE_M)
 
-// What a crown asks of the water, over a band of the shore's grid: { wet (cell), bank (cell), damp }:
-// whether it is water, or too near to it for a crown, conifers standing farther back still so that
+// What the crown of a forest tree asks of the water, over a band of the shore's grid: { bank (cell), damp }:
+// whether it is water or too near to it for a crown, conifers standing farther back still so that
 // they do not hide it; `damp`: on a `mountain` the ground around the water. `places` (Squares): where
 // it is asked at all.
 export function waterFor (r, { areas, lines, unit, extent, mountain = false, places = null }) {
-  if (!areas && !lines) return { wet: () => false, bank: () => false, damp: null, leave () {} }
+  if (!areas && !lines) return { bank: () => false, damp: null, leave () {} }
   const keep = mountain ? 8 : 5
   // the metres from the shore only as far as a crown keeps off
   const shore = areas && shoreField(areas, unit, r, extent, keep + 1, places)
@@ -310,7 +310,7 @@ export function waterFor (r, { areas, lines, unit, extent, mountain = false, pla
   }
   const at = k => Math.max(shore ? shoreAt(shore, k) : 0, rivers ? rivers[k - first] : 0)
   const off = (SHORE_LAND - keep) * SHORE_STEPS
-  return { wet: k => Boolean(shore && shore.wet[k - shore.first]), bank: k => at(k) > off, damp: mountain ? dampOf(at, r, extent) : null, leave: () => freeBut(null, shore, rivers) }
+  return { bank: k => at(k) > off, damp: mountain ? dampOf(at, r, extent) : null, leave: () => freeBut(null, shore, rivers) }
 }
 
 // The ground around the water, over cells four times as wide.
@@ -337,10 +337,10 @@ export function modelRoadWidth (style, mountain) {
 
 /**
  * The crowns of part `k` of `n` of the map, by bands of rows from south to north: { forest,
- * mapped } as fours (model-trees.js), `which` the mapped trees' numbers in their layer. `green`
- * and `mapped`: the green areas and the `trees` layer, where they are drawn; `buildings`,
+ * mapped } as fours (model-trees.js), `which` the numbers of the mapped trees. `green`: the green areas
+ * and `mapped` the trees of the data where they stand (trunks.js), where they are drawn; `buildings`,
  * `landUse` and `cover` (lists of pieces, five numbers each: x1, y1, x2, y2, half, in units; let go of)
- * what a crown must not stand on; `spacing`: the forest grid in units; `surface`: the terrain;
+ * what the crown of a forest tree must not stand on; `spacing`: the forest grid in units; `surface`: the terrain;
  * `climb` and `rock`: on a mountain, as `modelLand` and `rockPixels` give them; `shore`: what
  * the water layers give (`areas`, `lines`).
  */
@@ -361,7 +361,6 @@ export function crownPart ({ green, mapped, buildings, landUse, cover = [], spac
   // most houses and roads of a city lie beside no forest and no tree
   const [forests, places] = [new Squares(extent), new Squares(extent)]
   const boxOf = (layer, f) => Squares.box(layer, layer.vertexOffsets[layer.partOffsets[f]], layer.vertexOffsets[layer.partOffsets[f + 1]], unit)
-  if (mapped) for (let f = 0; f < mapped.featureCount; f++) places.add(boxOf(mapped, f))
   for (let f = 0; green && f < green.featureCount; f++) {
     if (green.kind[f] !== FOREST) continue
     woods = true
@@ -375,12 +374,11 @@ export function crownPart ({ green, mapped, buildings, landUse, cover = [], spac
   const taken = new Uint8Array(r.size)
   // the ground is damp as far as some cells of the water beyond the band
   const water = waterFor(rock ? whole.band(r.low - 16, r.high + 16) : r, { areas, lines, unit, extent, mountain: Boolean(rock), places: rock ? null : places })
-  if (buildings && (woods || mapped)) {
+  if (buildings && woods) {
     const { x, y, partOffsets, vertexOffsets } = buildings
     for (let f = 0; f < buildings.featureCount; f++) {
       if (!places.besideFeature(buildings, f, unit, whole.cell)) continue
       r.scan(buildings, f, unit, (a, b) => taken.fill(1, a - first, b - first))
-      if (!woods) continue
       const v = vertexOffsets[partOffsets[f]]
       const c = whole.at(x[v] * unit, y[v] * unit)
       // a building whose foot an earlier one cleared clears nothing: told for the whole map
@@ -389,7 +387,12 @@ export function crownPart ({ green, mapped, buildings, landUse, cover = [], spac
     }
   }
   if (woods) {
-    if (landUse) for (let f = 0; f < landUse.featureCount; f++) if (isSurface(landUse, f)) r.scan(landUse, f, unit, (a, b) => wood.fill(0, a, b))
+    const rim = edgeReach(whole.cell)
+    for (let f = 0; landUse && f < landUse.featureCount; f++) {
+      if (!isSurface(landUse, f)) continue
+      r.scan(landUse, f, unit, (a, b) => wood.fill(0, a, b))
+      if (forests.besideFeature(landUse, f, unit, rim)) eachEdge(landUse, f, unit, (x1, y1, x2, y2) => r.near(x1, y1, x2, y2, rim, clear))
+    }
     // a crown keeps off a road, a stream and a house, by most of its own width
     if (typeof cover === 'function') cover = cover((layer, f) => forests.besideFeature(layer, f, unit, 60))
     for (const list of cover) {
@@ -433,18 +436,15 @@ export function crownPart ({ green, mapped, buildings, landUse, cover = [], spac
   }
   const which = []
   if (mapped) {
-    for (let f = 0; f < mapped.featureCount; f++) {
-      const v = mapped.vertexOffsets[mapped.partOffsets[f]]
-      const y = mapped.y[v] * unit
+    for (let n = 0; n < mapped.seeds.length; n++) {
+      const [x, y] = [mapped.places[2 * n], mapped.places[2 * n + 1]]
       const own = Math.max(rows[0], Math.min(rows[1] - 1, row(y)))
-      if (own < from || own >= to) continue
-      const c = r.at(mapped.x[v] * unit, y)
-      if (c >= 0 && taken[c - first] !== 1 && !water.wet(c)) which.push(f)
+      if (own >= from && own < to && r.at(x, y) >= 0) which.push(n)
     }
   }
   const out = {
     forest: woods ? forestRows(extent, unit, spacing, origin, stands, heightAt, conifers, from, to) : new Float32Array(0),
-    mapped: mapped ? crownsOf(mapped, which, unit, origin, heightAt) : new Float32Array(0),
+    mapped: mapped ? crownsOf(mapped, which, heightAt) : new Float32Array(0),
     which: Uint32Array.from(which)
   }
   free(wood.words, taken)

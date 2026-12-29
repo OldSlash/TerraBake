@@ -11,6 +11,9 @@ use crate::{
 };
 use std::{collections::HashMap, ops::Range};
 
+/// So high over the land, in metres, lies a deck beside its foot at least, if the file has it that high.
+const FOOT_OVER_M: f64 = 0.1;
+
 /// A place or a way in the plane: east, north.
 pub(crate) type P = [f64; 2];
 
@@ -41,7 +44,7 @@ pub(crate) fn round(v: f64) -> f64 {
     if v - down >= 0.5 { down + 1. } else { down }
 }
 
-/// What holds of an edge: whether it lies in a tunnel, on a bridge, indoors or under a cover, its
+/// What holds of an edge: whether it lies in a tunnel, on a bridge, indoors or covered in the ground or a building, its
 /// level (the one farthest from 0) and its width in metres (0: that of its class).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct State {
@@ -82,9 +85,12 @@ pub fn mode_of(a: f64, b: f64) -> Mode {
     }
 }
 
-/// The states of the edges between `count` vertices by the spans of their line.
-pub(crate) fn states(spans: &[i32], count: usize) -> Vec<State> {
+/// The states of the edges between `count` vertices by the spans of their line; `z`: the height of one of them over the
+/// ground, of which the sign counts. What covers an edge hides it in the ground alone, and up in a building, where it is
+/// no bridge: under a roof or a deck a street is one like any other.
+pub(crate) fn states(spans: &[i32], count: usize, z: impl Fn(usize) -> f64) -> Vec<State> {
     let mut out = vec![State::default(); count.saturating_sub(1)];
+    let mut covered = vec![];
     for &[kind, value, first, last] in spans.as_chunks::<{ span::FIELDS }>().0 {
         let first = usize::try_from(first).unwrap_or(0);
         let last = usize::try_from(last).unwrap_or(0).min(out.len());
@@ -94,13 +100,30 @@ pub(crate) fn states(spans: &[i32], count: usize) -> Vec<State> {
                 span::TUNNEL => edge.tunnel = true,
                 span::ORDER if value.abs() > edge.order.abs() => edge.order = value,
                 span::WIDTH => edge.width = f64::from(value) / 10.,
-                span::INDOOR | span::COVERED => edge.enclosed = true,
+                span::INDOOR => edge.enclosed = true,
                 span::STRUCTURE => edge.structure = value,
                 _ => {}
             }
         }
+        if kind == span::COVERED {
+            covered.push(first..last);
+        }
+    }
+    for e in covered.into_iter().flatten() {
+        let ends = [z(e), z(e + 1)];
+        let shut = |z: &f64| *z < 0. || (*z > 0. && !out[e].bridge);
+        if ends.iter().any(shut) {
+            out[e].enclosed = true;
+        }
     }
     out
+}
+
+/// The spans of a line as the data have them, without the corrections of the file.
+pub(crate) fn of_data(spans: &[i32]) -> Vec<i32> {
+    let spans = spans.as_chunks::<{ span::FIELDS }>().0.iter();
+    let own = spans.filter(|s| s[0] < span::BESIDE);
+    own.flatten().copied().collect()
 }
 
 /// Half the width of an edge in metres: what the file states, else that of its class, halved again
@@ -166,8 +189,11 @@ fn nearest_back(points: &[P], lies: &[bool]) -> f64 {
 /// A road or rail line of the net.
 #[derive(Clone, Debug)]
 pub struct Line {
+    /// The number of its row in the layer of the file.
+    pub number: usize,
     pub kind: i16,
     pub class: u8,
+    pub subclass: u8,
     pub way: rules::Way,
     pub oneway: bool,
     pub parts: Range<usize>,
@@ -230,7 +256,8 @@ pub struct Net {
 }
 
 impl Net {
-    /// The net of a map as its file has it.
+    /// The net of a map as the data have it, by which lines meet and go on: in a file with corrections too every line lies at
+    /// its place in the data and is as wide as they state.
     pub fn new(city: &City) -> Net {
         let mut net = Net {
             unit: city.unit,
@@ -258,12 +285,15 @@ impl Net {
                 });
             }
             let road = line.row.road.as_ref();
-            let spans = road.map_or_else(Vec::new, |road| road.spans.clone());
-            net.edges.extend(states(&spans, net.units.len() - first));
+            let spans = road.map_or_else(Vec::new, |road| of_data(&road.spans));
+            let own = states(&spans, net.units.len() - first, |v| net.zs[first + v]);
+            net.edges.extend(own);
             net.edges.resize(net.units.len(), State::default());
             net.lines.push(Line {
+                number: line.number,
                 kind: line.row.kind,
                 class: road.map_or(0, |road| road.class),
+                subclass: road.map_or(0, |road| road.subclass),
                 way: line.way,
                 oneway: road.is_some_and(|road| road.oneway),
                 parts: part..net.parts.len(),
@@ -365,7 +395,18 @@ impl Net {
             along[i] = along[i - 1] + hypot(way[0], way[1]);
         }
         let tunnel = |i: usize| i < last && self.edges[a + i].tunnel;
-        let tie = |i: usize| -> Tie { (along[i], ground.surface_at(self.places[a + i]), Some(i)) };
+        // where a way on the ground ends or begins it lies at the height of that, else above it at what the terrain has
+        let lies =
+            |i: usize| i < last && !tunnel(i) && self.zs[a + i] == 0. && self.zs[a + i + 1] == 0.;
+        let tie = |i: usize| -> Tie {
+            let p = self.places[a + i];
+            let height = if (i > 0 && lies(i - 1)) || lies(i) {
+                ground.surface_at(p)
+            } else {
+                ground.anchor_at(p)
+            };
+            (along[i], height, Some(i))
+        };
         let beyond = |side: usize| -> Option<Tie> {
             let (away, place) = part.ends[side].beyond.filter(|b| b.0 >= 0)?;
             let own = self.units[a + if side == 0 { 0 } else { last }];
@@ -432,6 +473,33 @@ impl Net {
             };
             below + t * (above - below)
         }));
+        // What rises from the ground does not dip into it before that falls away: where the way to the next anchor leads down
+        // a bank, the street would end in the land on top of it.
+        let own = out.len() - n;
+        let mut ahead = 0..n;
+        let mut back = (0..n).rev();
+        let ways: [(&mut dyn Iterator<Item = usize>, usize); 2] = [(&mut ahead, 1), (&mut back, 0)];
+        for (way, before) in ways {
+            let mut on = false;
+            for i in way {
+                let z = self.zs[a + i] / 10.;
+                if z == 0. {
+                    on = true;
+                    continue;
+                }
+                if !on {
+                    continue;
+                }
+                let least = ground.surface_at(self.places[a + i]) + z.min(FOOT_OVER_M) - z;
+                on = z > 0.
+                    && !tunnel(i - before)
+                    && known(i).is_none()
+                    && least > out[own + i] + 0.05;
+                if on {
+                    out[own + i] = least;
+                }
+            }
+        }
     }
 }
 

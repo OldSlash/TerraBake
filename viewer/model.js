@@ -218,16 +218,21 @@ void cutWall() {
   kind = roof ? 0 : 2 * kind;
   vCut = cuts[kind];
   vec4 size = cuts[kind + 1];
-  float high = (rise.x + rise.y) * .1;
+  // what a slope has added is storeys as far as whole ones fit into it, and under them a base; the towers
+  // have some storeys to an opening
+  float lift = roof ? 0. : rise.w * .1;
+  float base = mod(lift, size.y > 5. ? 3.6 : size.y);
+  float high = (rise.x + rise.y) * .1 - base;
   // whole storeys between the ground floor and a plain band at the top
   float ground = high < size.z + size.y ? min(high * .94, size.z + 1.) : size.z;
   float room = high - ground - .35 * size.y;
   float storeys = max(0., floor(room / size.y + .4));
   vStorey = vec4(ground, storeys, storeys > 0. ? room / storeys : 1., size.x);
-  vRise = roof ? rise / ${EDGE_STEPS.toFixed(1)} : vec4(rise.xy * .1, rise.z / ${BAY_STEPS.toFixed(1)}, rise.w);
+  vRise = roof ? rise / ${EDGE_STEPS.toFixed(1)} : vec4(rise.xy * .1, rise.z / ${BAY_STEPS.toFixed(1)}, base);
 }
 `
-const CUT_FRAGMENT = `varying vec4 vRise;
+const CUT_FRAGMENT = `const float BASE = .82;
+varying vec4 vRise;
 varying vec4 vCut;
 varying vec4 vStorey;
 // The share of a pixel 'f' wide that lies in the opening of its cell, from 'a' to 'b' of it.
@@ -240,9 +245,13 @@ float cutFacade(vec3 up) {
   if (vCut.x <= 0.) return 1.;
   float bay = max(length(vec2(dFdx(vRise.z), dFdy(vRise.z))), 1e-4);
   float rise = max(length(vec2(dFdx(vRise.x), dFdy(vRise.x))), 1e-4);
-  bool shop = vRise.x < vStorey.x;
+  // the storeys stand on the base, a plain wall a shade darker
+  float over = vRise.x - vRise.w;
+  float under = vRise.w > 0. ? clamp(.5 - over / rise, 0., 1.) : 0.;
+  if (under == 1.) return BASE;
+  bool shop = over < vStorey.x;
   float size = shop ? vStorey.x : vStorey.z;
-  float y = shop ? vRise.x / size : (vRise.x - vStorey.x) / size;
+  float y = shop ? over / size : (over - vStorey.x) / size;
   float f = rise / size;
   float fade = 1. - smoothstep(.25, .5, max(bay, f));
   if (fade <= 0. || (!shop && y > vStorey.y)) return 1.;
@@ -265,7 +274,7 @@ float cutFacade(vec3 up) {
   float whole = wide * (to - from);
   float bare = (wide - side) * (to - from - down);
   float tone = (1. - dark * open - shade * (open - clear)) / (1. - .8 * (dark * whole + shade * (whole - bare)));
-  return mix(1., tone, fade);
+  return mix(mix(1., tone, fade), BASE, under);
 }
 // A flat roof: the parapet around it in the light, the shade it throws inside, and on large
 // roofs scored panels or the painted outline of the plant.

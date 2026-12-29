@@ -2,9 +2,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from './vendor/three/three.module.js'
-import { segmentGeometry } from './segments.js'
+import { segmentGeometry, segmentStyle } from './segments.js'
 import { Squares } from './raster.js'
-import { MARKS, NATURAL_LAND, Raster, TYPES, YOUNG, landTurn, naturalEdge, naturalHouses, patch, ribbonLook, siteWoods } from './natural.js'
+import { ROAD_CLASSES } from './reader.js'
+import { deckKind, roadKind } from './paints.js'
+import { MARKS, NATURAL_LAND, Raster, TYPES, YOUNG, landTurn, naturalEdge, naturalHouses, naturalPaints, patch, ribbonLook, siteWoods } from './natural.js'
 import { NaturalLighting, NaturalLook, cascades, noisePixels, offFaces, skyOf } from './natural-materials.js'
 import { CELL_M, NaturalTrees, broadleaf, bulgeAt, conifer, pictured, shapesAt, sharesAt, squareTrees } from './natural-trees.js'
 import { withLevels } from './levels.js'
@@ -117,6 +119,7 @@ test('forest trees stand inside forest, off water, roads, houses and pitches', (
   assert.equal(at(350), 0) // another kind of green
   assert.deepEqual([at(255, 195), at(273, 195), at(290, 195)], [0, 0, 255]) // a house and the ground beside it
   assert.deepEqual([at(260, 320), at(260, 40)], [0, 255]) // a pitch, and a use that is none
+  assert.deepEqual([at(238.1, 320), at(233, 320)], [0, 255]) // the cell the pitch begins in, and the one beside it
   assert.ok(siteWoods(extent, 1, {}).forest.every(v => v === 0), 'no forest, no trees')
 })
 
@@ -148,6 +151,18 @@ test('ribbons carry their mark in the colour and their side in the parity', () =
   for (const c of [[176, 174, 168], [206, 204, 198], [150, 148, 142]]) assert.equal(ribbonLook(true).body(c, { light: true })[2] & 3, MARKS.none)
 })
 
+test('a road in one direction says so in its colour, on the ground and on a deck, a small street and a walk do not', () => {
+  const paints = naturalPaints(false)
+  for (const kindFor of [roadKind, deckKind]) {
+    const told = (name, oneway) => { const kind = kindFor(segmentStyle(1, Number(Object.keys(ROAD_CLASSES).find(code => ROAD_CLASSES[code] === name))), oneway); const [, g, b] = Array.from(paints.slice(3 * kind, 3 * kind + 3), v => Math.round(255 * v)); return { mark: b & 3, one: g & 1 } }
+    for (const name of ['motorway', 'primary', 'tertiary']) {
+      assert.deepEqual(told(name, false), { mark: MARKS.road, one: 0 })
+      assert.deepEqual(told(name, true), { mark: MARKS.road, one: 1 })
+    }
+    for (const name of ['residential', 'footway']) assert.deepEqual(told(name, true), told(name, false))
+  }
+})
+
 test('the cut sides of the ground follow its border down to one level', () => {
   const h = Float32Array.from([10, 12, 14, 20, 90, 22, 30, 32, 40])
   const { positions, triangles } = naturalEdge({ nx: 3, ny: 3, x0: -5, y0: 100, step: 5, h })
@@ -176,11 +191,14 @@ test("a square's trees are the same every time, inside it, and stay when the ori
   moved.forEach(([x, y], k) => assert.ok(Math.hypot(x - CELL_M - at[k][0], y - at[k][1]) < 1e-3))
 })
 
-test('mapped trees stand where the file has them', () => {
-  const [conifers, broadleaf] = squareTrees(0, 0, { stands: null, heightAt: () => 0, mapped: [[10, 20], [30, 40]] })
+test('mapped trees stand where they are set, of the size and tone of their numbers', () => {
+  const treesOf = mapped => squareTrees(0, 0, { stands: null, heightAt: () => 0, mapped })
+  const [conifers, broadleaf] = treesOf([[10, 20, 7], [30, 40, 0x51ed270b]])
   const n = (conifers.places.length + broadleaf.places.length) / 4
   assert.equal(n, 2)
   assert.ok([...conifers.kinds, ...broadleaf.kinds].filter((_, i) => i % 4 === 3).every(v => v === 255))
+  const sizes = kinds => kinds.flatMap(({ places }) => [...places].filter((_, i) => i % 4 === 3))
+  assert.deepEqual(sizes(treesOf([[60, 70, 7]])), sizes(treesOf([[10, 20, 7]])))
 })
 
 test('the near shadow map is finer than the far one and both hold the target', () => {
@@ -322,6 +340,33 @@ test('without shadows every shader that knows them still declares each value it 
   }
 })
 
+test('on a slope the rows of windows hang from the roof over a base, on level ground they stand on the ground', () => {
+  const { vertexShader } = Object.create(NaturalLook.prototype).building({ uniforms: {}, high: false, grid: null })
+  // the two lines of the shader, reckoned with here
+  const of = left => new RegExp(`${left} = (.+);`).exec(vertexShader)?.[1].replaceAll('whole.y', 'high').replaceAll('size.y', 'storey').replaceAll('blockLift', 'lift')
+  const rule = new Function('high', 'storey', 'lift', `
+    const { max, floor } = Math
+    const clamp = (v, a, b) => Math.min(Math.max(v, a), b)
+    const floors = ${of('float floors')}
+    return [floors, ${of('vBase = base')}]`)
+  const near = ([rows, base], [wantedRows, wanted]) => { assert.equal(rows, wantedRows); assert.ok(Math.abs(base - wanted) < 1e-9, `the base is ${base} m high`) }
+  near(rule(6, 2.8, 0), [1, 0])
+  // 6 m on ground that adds 1.3 or 2.2 m: two rows over just that; 5.5 m have room for a storey more
+  near(rule(7.3, 2.8, 1.3), [2, 1.3])
+  near(rule(8.2, 2.8, 2.2), [2, 2.2])
+  near(rule(11.5, 2.8, 5.5), [3, 11.25 - 3 * 2.8])
+  for (const storey of [2.8, 3.3, 3.6, 5]) {
+    for (let lift = 0; lift < 12; lift += 0.1) {
+      for (const height of [3, 6, 15]) {
+        const [rows, base] = rule(height + lift, storey, lift)
+        assert.ok(base <= lift && base <= storey + 0.25, 'no more than was added, and less than a storey')
+        assert.ok(rows === 1 || base + rows * storey <= height + lift, 'the rows have room above it')
+        assert.equal(rows, rule(height + lift, storey, 0)[0], 'and none is lost')
+      }
+    }
+  }
+})
+
 test('a light shown again takes the shadow settings back and draws only what waits', () => {
   const shadowMap = { enabled: false, type: null, autoUpdate: true, needsUpdate: true }
   const light = Object.create(NaturalLighting.prototype)
@@ -416,7 +461,7 @@ test('the forest has room for the trees there are, and makes more when more are 
   const made = most => {
     const look = { foliage: { leaves: [new THREE.Texture(), new THREE.Texture()], sheet: { texture: new THREE.Texture() } } }
     const site = { look, uniforms: { uReach: { value: 0 } }, sun: null, high: false }
-    const trees = new NaturalTrees(site, { stands: () => 1, holds: () => true, heightAt: () => 0, offset: [0, 0], mapped: [[10, 10], [-900, 10]], extent, most })
+    const trees = new NaturalTrees(site, { stands: () => 1, holds: () => true, heightAt: () => 0, offset: [0, 0], mapped: { places: [10, 10, -900, 10], seeds: [1, 2] }, extent, most })
     trees.select(camera, all, null, 600)
     return trees
   }

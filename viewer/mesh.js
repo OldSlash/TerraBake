@@ -267,7 +267,8 @@ export function housesSkyline (layer, features, unit, stands, cell) {
 
 /** The shapes of the given features as a part for blocks.js `joinBlocks`; `stands`: how they stand on the
  * ground (houses.js `buildingStands`), or null; `origin` in units and `isWet` as `factsOf` takes them;
- * `ranks`: of `ranksOf`. The steps of a house (houses.js `inSteps`) look as the house does. */
+ * `ranks`: of `ranksOf`. The steps of a house (houses.js `inSteps`) look as the house does, and where two of them meet the
+ * higher one alone has a wall. */
 export function buildingGeometry (layer, features, unit, stands = null, { origin = [0, 0], isWet = null, ranks = null } = {}) {
   const shapes = new Shapes(layer, features)
   const [index, squares] = [new Grow(Uint32Array), new Grow(Uint32Array)]
@@ -275,6 +276,8 @@ export function buildingGeometry (layer, features, unit, stands = null, { origin
     // on a slope its walls are higher than the file says, and it looks as what it is on level ground
     const facts = layer.of ? factsOf(layer.of, layer.whole[f], unit, origin, isWet) : factsOf(layer, f, unit, origin, isWet)
     if (ranks) facts[3] |= ranks[f] << FACTS.rank
+    if (stands) facts[3] |= Math.min(stands.lifts[f], 2047) << FACTS.lift
+    const inner = layer.beside && (v => layer.beside[v] >= 0 && roofOf(layer, layer.beside[v], stands) >= roofOf(layer, f, stands))
     const [foot, top] = heightsOf(layer, f)
     shapes.building(layer, f, stands ? stands.bases[f] : 0, foot, top + (stands ? stands.lifts[f] : 0), facts)
     for (const polygon of polygonsOf(layer, f)) {
@@ -286,7 +289,7 @@ export function buildingGeometry (layer, features, unit, stands = null, { origin
           box = alongLongestEdge(ring)
           square = shapes.single && !polygon.holes.length && isSquare([ring])
         }
-        return shapes.ring(layer.x, layer.y, first, n, from, detailsOf(ring, from, box, square))
+        return shapes.ring(layer.x, layer.y, first, n, from, detailsOf(ring, from, box, square), inner)
       })
       // roof: the outer ring with its holes, triangulated
       if (square) for (const k of [0, 1, 2, 0, 2, 3]) squares.push(numbers[k])

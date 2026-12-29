@@ -22,7 +22,7 @@
 import * as THREE from 'three'
 import { MapControls } from './vendor/three/controls/MapControls.js'
 import { SOURCE_COLOURS } from './mesh.js'
-import { HEIGHT_SOURCES } from './reader.js'
+import { HEIGHT_SOURCES, isEnhanced } from './reader.js'
 import { CityLighting, dropMaps } from './lighting.js'
 import { ViewMotion } from './motion.js'
 import { landscapeSky } from './landscape.js'
@@ -42,7 +42,7 @@ import { tableOf } from './columns.js'
 import { screenOf } from './screen.js'
 import { Ground } from './drape.js'
 import { Pool, workerCount } from './pool.js'
-import { FAR, LAID, lookNeeds } from './prepare.js'
+import { FAR, LAID, OWN, lookNeeds, stays } from './prepare.js'
 import { RELIEF, buildMap, disposeGroup, disposeKept, deepAhead, edgesAhead, keep, keepOwn, rehearse, shadersAhead } from './scene.js'
 import { focalOf } from './detail.js'
 import { FULL, farPlane, fogOf } from './fog.js'
@@ -133,6 +133,27 @@ const lightThreads = () => (navigator.deviceMemory > 4 ? 3 : 2)
 const LIGHT_PIXELS = 1e6
 // How long a map begun for a card the pointer rested on is kept while nobody opens it.
 const AHEAD_MS = 15000
+
+// A map or a set of tiles whose data are not enhanced is drawn as they stand: what to do about that, until it is closed.
+function showHint ({ header, set, name }, { file }) {
+  if (set ? set.enhanced : !header || header.tile || isEnhanced(header)) return
+  const box = $('hint')
+  const text = document.createElement('p')
+  const command = document.createElement('code')
+  command.textContent = ['terrabake', 'enhance', file?.startsWith('/') ? decodeURI(file).slice(1).replace(/\/set\.json$/, '') : name].join(' ')
+  const close = document.createElement('button')
+  close.type = 'button'
+  close.textContent = '×'
+  close.addEventListener('click', () => { box.hidden = true })
+  const tell = () => {
+    text.textContent = say('page.enhance')
+    close.ariaLabel = close.title = say('page.enhance.close')
+  }
+  tell()
+  onLanguage(tell)
+  box.replaceChildren(text, command, close)
+  box.hidden = false
+}
 
 function makeRenderer ({ still }, light) {
   // without an alpha of its own: the soft edges of the trees would let the page shine through
@@ -502,9 +523,7 @@ async function begin (search, { params, light, pool, viewsRead, dropped = null }
   return { source, forward, cam, now }
 }
 
-// What only one look is drawn from, but for the pixels it takes once and keeps.
-const OWN = /^(plain|natural|model)\/(?!noise|canopy|leaves|material)[^:]*$/
-// Of these the page keeps what the threads made, some thirty megabytes for a city, so that no thread has
+// Of what only one look is drawn from the page keeps what the threads made, some thirty megabytes for a city, so that no thread has
 // to be woken when the look is chosen again: a look is given copies, which go to the graphics card and
 // are let go of there. The woods are only read.
 const copiesOf = held => ({
@@ -667,6 +686,7 @@ async function main () {
   pool ??= new Pool(threads)
   const [{ source, forward, cam, now: first }] = await Promise.all([ahead?.begun ?? begin(window.location.search, { params, light, pool, viewsRead, dropped }), named])
   state.file = source.name
+  state.enhanced = source.set ? source.set.enhanced : Boolean(source.header && isEnhanced(source.header)) // whether its data are enhanced
   const hashed = sha256(source.bytes).then(hash => { state.sha256 = hash })
   if (source.glb) {
     pool.close()
@@ -736,8 +756,9 @@ async function main () {
     shadersAhead({ code, renderer }, next)
     const early = [part.terrain && 'surface', ...(next.style === 'natural' ? ['natural/noise', 'natural/canopy', 'natural/leaves', 'natural/material'] : []), ...(next.flow ? ['flow/pattern'] : [])].filter(Boolean)
     // The page will stand still for these shaders: by then the threads are to have the longest ways to the picture in hand, and
-    // what they read is to be there of as many steps as may be.
-    if (!shown) held.hasten(name => name.startsWith('layer:'), urgent + 1)
+    // what they read is to be there of as many steps as may be: the layers, and all that the cuts of the roads wait for. That is the ground, for which
+    // these shaders wait too, and how wide the streets are.
+    if (!shown) held.hasten(name => name.startsWith('layer:') || name === 'fitted/cuts', urgent + 1)
     await held.want(early, urgent)
     const flow = await flowOf(held, next.flow)
     if (gone || trials.has(next.style) || looks.get(next.style)?.map) return
@@ -873,9 +894,8 @@ async function main () {
   tryOut(now, params, 3).catch(() => {}) // the map is built without it
   shown = await makeLook(now, params, 2, { tell: share => loading.progress(share, say('page.building')) })
   if (now.terrain) source.matched = params.terrain // the terrain that is known to belong to the city file
-  // What stands on the graphics card is let go of here; the layers stay, for another look, and
-  // what a set's tiles are assembled from.
-  const release = part => part.held.release(name => /^(layer:|city:|houses\/order|terrain:|surface|flow)/.test(name) || /^(heights|fitted|meets|joints)$/.test(name) || (OWN.test(name) && !part.at.kept.has(name)))
+  // what stands on the graphics card is let go of here, and what another look reads stays
+  const release = part => part.held.release(name => stays(name, drawn => part.at.kept.has(drawn)))
   const others = [...Object.keys(STYLES), null]
   release(now)
   // every shader is given to the driver before the first is waited for: it builds them side by side
@@ -1510,6 +1530,7 @@ async function main () {
       root.dataset.state = 'ready'
       loading.done()
       showNewArea(params, targetNow, system).catch(fail)
+      if (!params.still) showHint(source, params)
       if (params.still) pool.rest()
       else makeReady().catch(fail)
     })

@@ -25,6 +25,13 @@ pub const SUN: [f64; 3] = [-0.5, -0.35, 1.0];
 pub const LEVEL_SPACING_M: f64 = 5.0;
 pub const LEVEL_BEND_M: f64 = 0.1;
 pub const LEVEL_FACE_M: f64 = 0.5;
+/// The least step at a corner of a mouth that is closed, no multiple of the unit of the heights, at which a last bit
+/// would decide, and for every metre of it so many metres until the street
+/// has its own height again.
+pub const LEVEL_LEAN_M: f64 = 0.08;
+pub const LEVEL_LEAN_FOR: f64 = 15.;
+/// The least of that: a shorter street keeps its own height.
+pub const LEVEL_STEEP: f64 = 5.;
 
 /// The ground shaped for what lies on it (`shape`), in metres.
 pub mod shape {
@@ -42,6 +49,21 @@ pub mod shape {
     /// to its own.
     pub const BESIDE_M: f64 = 2.5;
     pub const BLEND_M: f64 = 6.0;
+    /// No street has a hump or a pit with both sides so steep, so high or deep and at most so wide: near a bridge the
+    /// elevation model has kept a part of it, or left a hole. Up to where the ground beside it is steeper than
+    /// `RIM` it goes.
+    pub const SIDE: f64 = 0.2;
+    pub const DEEP_M: f64 = 1.5;
+    pub const FAR_M: f64 = 160.0;
+    /// The sine of the angle from which on a way crosses another and does not run along it.
+    pub const ACROSS: f64 = 0.5;
+    pub const RIM: f64 = 0.1;
+    /// From where a deck begins, and beside a deck, that are near it.
+    pub const NEAR_M: f64 = 150.0;
+    pub const UNDER_M: f64 = 10.0;
+    /// Within so many metres before a deck a way falls from the edge of what the deck crosses, by so many at least.
+    pub const BRINK_M: f64 = 25.0;
+    pub const BANK_LOW_M: f64 = 1.0;
     /// At most between the places of a street or a shore.
     pub const STEP_M: f64 = 10.0;
     /// What the mesh may leave a street by, and how high a bank may stand above its water, before
@@ -72,8 +94,64 @@ pub mod house {
     pub const EACH_DM: f64 = 60.0;
     pub const STEPS: f64 = 5.0;
     pub const DEEP_M: f64 = 6.0;
+    /// A piece of a step less wide than that, in metres, goes with its neighbour.
+    pub const NARROW_M: f64 = 1.5;
     /// From this number on the source of a height says that nobody knows it.
     pub const ASSUMED: u8 = 3;
+}
+
+/// Of a building over a street, heights in decimetres.
+pub mod over {
+    /// The kind of a roof, a shelter, a garage.
+    pub const OUTBUILDING: i16 = 8;
+    /// The share of a roof that streets beneath it cover at least, and of a station on a viaduct.
+    pub const ROOF: f64 = 0.1;
+    pub const HALL: f64 = 0.3;
+    /// Metres of a railway that run through a station high up, and how high at least.
+    pub const RAILS_M: f64 = 10.0;
+    pub const HIGH: f64 = 25.0;
+    /// What is open over a street and over a walk.
+    pub const ROOM: f64 = 50.0;
+    pub const WALK: f64 = 25.0;
+    /// The least a roof is thick, and the most where its height is known.
+    pub const SLAB: f64 = 8.0;
+    pub const THICK: f64 = 30.0;
+    /// Of the grids.
+    pub const CELL_M: f64 = 40.0;
+}
+
+/// Of a building under a deck, heights in decimetres.
+pub mod under {
+    /// Of its outline that lies beneath decks at least.
+    pub const SHARE: f64 = 0.4;
+    /// How high they are over the ground at least, and between the roof and them.
+    pub const LOW: f64 = 25.0;
+    pub const GAP: f64 = 2.0;
+    /// The share of them that may lie lower than what is taken for their height.
+    pub const RAMP: f64 = 0.1;
+    /// So many railways that end in a building make it the hall of a terminus, over its tracks.
+    pub const ENDS: usize = 2;
+}
+
+/// Of the mouth of a passage through a building, heights in decimetres.
+pub mod mouth {
+    /// How high it is of a street, of a walk and of rails.
+    pub const ROAD: f64 = 45.0;
+    pub const WALK: f64 = 30.0;
+    pub const RAIL: f64 = 55.0;
+    /// Of wall over it at least; a lower one than `LEAST` is none, nor a narrower one than `WIDE_M`.
+    pub const ABOVE: f64 = 5.0;
+    pub const LEAST: f64 = 20.0;
+    pub const WIDE_M: f64 = 1.2;
+    /// The sine between way and wall: less, and it runs along the wall.
+    pub const SKIMS: f64 = 0.35;
+    /// How far inside a house the mark of a passage may begin, and how far from the end of a tunnel its mouth lies.
+    pub const REACH_M: f64 = 6.0;
+    pub const END_M: f64 = 10.0;
+    /// Before the wall.
+    pub const OFF_M: f64 = 0.1;
+    /// The cosine of the turn at which a wall ends.
+    pub const BEND: f64 = 0.7;
 }
 
 /// What the plain look multiplies the colours of a flat layer with, as linear light.
@@ -276,6 +354,9 @@ pub fn way_of(kind: i16, class: u8) -> Way {
     *table.get(usize::from(class)).unwrap_or(&table[0])
 }
 
+/// The class of the walks, whose colour the floor between the decks of a crossing has.
+pub const FOOTWAY: u8 = 11;
+
 /// The colour of a way on a bridge.
 pub fn bridge_tint(colour: Colour) -> Colour {
     let mix = |c: u8, with: u32| ((3 * u32::from(c) + with + 2) / 4) as u8;
@@ -292,6 +373,15 @@ pub mod span {
     pub const WIDTH: i32 = 4;
     pub const INDOOR: i32 = 5;
     pub const COVERED: i32 = 6;
+    /// The kinds that hold corrections (`corrections`), the first the least of them: on which sides the deck goes on beyond an
+    /// edge (`State::joined`), the corrected width, how far a stretch lies to the left of its place in the data, and how far
+    /// a vertex then lies east and north of there.
+    pub use terrabake_reader::{
+        SPAN_BESIDE as BESIDE, SPAN_EAST as EAST, SPAN_NORTH as NORTH, SPAN_SHIFT as SHIFT,
+        SPAN_WIDTH as CORRECTED,
+    };
+    /// The last three are given in centimetres, so many metres.
+    pub const FINE_M: f64 = 0.01;
     /// Numbers of a span: kind, value, first vertex, last vertex.
     pub const FIELDS: usize = 4;
 }
@@ -328,6 +418,10 @@ pub const KERB_M: f64 = 0.2;
 /// So far a carriageway lies below the walks and rails beside it on one deck, in the looks that draw it as
 /// wide as it has room.
 pub const SUNK_M: f64 = 0.12;
+/// A walk on a deck lies so far over tracks and lanes at its height.
+pub const WALK_M: f64 = 0.03;
+/// And tracks that run in streets, over the surface of a crossing, as on the ground.
+pub const RAIL_M: f64 = 0.09;
 /// The lowest underside of a deck that gets piers.
 pub const PIER_MIN_M: f64 = 3.0;
 pub const PIER_SPACING_ROAD_M: f64 = 30.0;
@@ -618,6 +712,11 @@ pub const TOWER_COLOUR: Colour = [118, 118, 126];
 
 /// Metres between the lines of the template trees' grid.
 pub const TREE_STEP_M: f64 = 20.0;
+/// Half the breadth a trunk keeps free beside a way, how far a mapped tree is moved off one at most, and from
+/// which height on a deck leaves room for a tree beneath it, in metres.
+pub const TRUNK_ROOM_M: f64 = 0.4;
+pub const TREE_BESIDE_M: f64 = 6.0;
+pub const TREE_UNDER_M: f64 = 8.0;
 pub const TREE_COLOUR: Colour = [70, 120, 62];
 pub const TRUNK_COLOUR: Colour = [110, 84, 60];
 /// A tree of size 1: a cone of seven sides over a trunk of five, 8 m high in all.

@@ -20,6 +20,7 @@ export const ARCHES = {
 }
 const STEP = 2.5 // between the places along a bridge that are looked at
 const CELL = 40
+const WIDE = 80 // m, of the wider squares that tell where there are none
 const BESIDE = 3 // from the edge of a deck a mapped support is still its own
 const isArch = structure => structure === ARCH || structure === HUMPBACK || structure === MASONRY || structure === STEEL
 const clamp = (v, low, high) => Math.max(low, Math.min(high, v))
@@ -41,7 +42,8 @@ export function bridgesOf (decks, all, size, { supports, across, groundAt, isWet
     for (const ox of [-CELL / 2, CELL / 2]) {
       for (const oy of [-CELL / 2, CELL / 2]) {
         for (const p of bodies.get(keyOf(x + ox, y + oy)) ?? []) {
-          const [ex, ey] = [x - p.x, y - p.y]
+          const ex = x - p.x
+          const ey = y - p.y
           const c = ey * p.dx - ex * p.dy
           if (Math.abs(p.top - top) < 1 && Math.abs(ex * p.dx + ey * p.dy) < STEP && c > p.right - more && c < p.left + more) return true
         }
@@ -49,7 +51,14 @@ export function bridgesOf (decks, all, size, { supports, across, groundAt, isWet
     }
     return false
   }
+  // Whether any of these places lies within so many metres of one, or not much farther.
+  const wide = new Set()
+  held.near = (x, y, reach) => {
+    if (wide.size) for (let gx = Math.floor((x - reach) / WIDE); gx <= (x + reach) / WIDE; gx++) for (let gy = Math.floor((y - reach) / WIDE); gy <= (y + reach) / WIDE; gy++) if (wide.has(gx * 1000003 + gy)) return true
+    return false
+  }
   const hold = p => {
+    wide.add(Math.floor(p.x / WIDE) * 1000003 + Math.floor(p.y / WIDE))
     const key = keyOf(p.x, p.y)
     if (!bodies.has(key)) bodies.set(key, [])
     bodies.get(key).push(p)
@@ -76,7 +85,14 @@ export function bridgesOf (decks, all, size, { supports, across, groundAt, isWet
     }
     narrowest(places)
     // the supports of this bridge, by the way along it
-    const own = supports.map(([x, y]) => placeOf(places, x, y)).filter(Boolean).sort((a, b) => a.s - b.s)
+    const xs = places.map(p => p.x)
+    const ys = places.map(p => p.y)
+    const far = Math.max(...places.map(p => Math.max(p.left, -p.right))) + BESIDE + STEP + 1
+    const x0 = Math.min(...xs) - far
+    const y0 = Math.min(...ys) - far
+    const x1 = Math.max(...xs) + far
+    const y1 = Math.max(...ys) + far
+    const own = supports.filter(([x, y]) => x > x0 && x < x1 && y > y0 && y < y1).map(([x, y]) => placeOf(places, x, y)).filter(Boolean).sort((a, b) => a.s - b.s)
     const at = own.filter((p, i) => !i || p.s - own[i - 1].s > 4).map(p => p.s)
     if (isArch(structure)) {
       places.filter(p => p.done).forEach(hold)
@@ -120,7 +136,8 @@ function chainsOf (decks, all, size) {
   // an end: where it is, how high, and the way out of the deck there
   const endOf = (d, last) => {
     const k = last ? d.to - size : d.from
-    const [dx, dy] = [all[k + 2] - all[k], all[k + 3] - all[k + 1]]
+    const dx = all[k + 2] - all[k]
+    const dy = all[k + 3] - all[k + 1]
     const by = (last ? 1 : -1) / Math.hypot(dx, dy)
     return { deck: d, last, x: all[k + (last ? 2 : 0)], y: all[k + (last ? 3 : 1)], top: all[k + (last ? 5 : 4)], dx: dx * by, dy: dy * by }
   }
@@ -150,7 +167,8 @@ function chainsOf (decks, all, size) {
     used.add(d)
     const chain = [{ deck: d, back: false }]
     for (const ahead of [true, false]) {
-      let [deck, last] = [d, ahead]
+      let deck = d
+      let last = ahead
       for (let end; (end = next(deck, last));) {
         used.add(end.deck)
         ahead ? chain.push({ deck: end.deck, back: end.last }) : chain.unshift({ deck: end.deck, back: !end.last });
@@ -172,7 +190,8 @@ function placesOf (chain, all, size) {
     if (back) edges.reverse()
     for (const k of edges) {
       const [a, b] = back ? [2, 0] : [0, 2]
-      const [dx, dy] = [all[k + b] - all[k + a], all[k + b + 1] - all[k + a + 1]]
+      const dx = all[k + b] - all[k + a]
+      const dy = all[k + b + 1] - all[k + a + 1]
       const long = Math.hypot(dx, dy)
       const n = Math.max(1, Math.ceil(long / STEP))
       for (let i = out.length ? 1 : 0; i <= n; i++) {
@@ -239,7 +258,8 @@ function pen (buffer, cls, tone) {
   const band = (list, part, above = false) => {
     const rows = list.map(({ p, low, high }) => [[p.left, p.liftLeft], [p.right, p.liftRight]].flatMap(([c, lift]) => [corner(p, c * part, low), corner(p, c * part, part === 1 ? high + lift : high)]))
     for (let i = 1; i < rows.length; i++) {
-      const [a, b] = [rows[i - 1], rows[i]]
+      const a = rows[i - 1]
+      const b = rows[i]
       quad(a[0], a[1], b[0], b[1])
       quad(a[2], a[3], b[2], b[3])
       quad(a[0], a[2], b[0], b[2])
@@ -257,14 +277,18 @@ function pen (buffer, cls, tone) {
 
 // The arches of a run of places, with piers at the mapped supports `at` and between them where the way is long.
 function arches ({ corner, quad, corners3, band, columns }, run, at, { free, isWet, most, steel }) {
-  const [first, last] = [run[0].s, run.at(-1).s]
-  const numbers = ['x', 'y', 'dx', 'dy', 'under', 'ground', 'left', 'right', 'liftLeft', 'liftRight']
+  const first = run[0].s
+  const last = run.at(-1).s
   const on = s => {
-    let i = run.findIndex(p => p.s >= s)
-    i = i < 0 ? run.length - 1 : Math.max(1, i)
-    const [p, q] = [run[i - 1], run[i]]
+    // the first place as far along, which go on from one another
+    let i = 0
+    let end = run.length
+    while (i < end) { const half = (i + end) >> 1; if (run[half].s >= s) end = half; else i = half + 1 }
+    i = i === run.length ? i - 1 : Math.max(1, i)
+    const p = run[i - 1]
+    const q = run[i]
     const t = clamp((s - p.s) / (q.s - p.s || 1), 0, 1)
-    return Object.fromEntries(numbers.map(n => [n, p[n] + t * (q[n] - p[n])]))
+    return { x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y), dx: p.dx + t * (q.dx - p.dx), dy: p.dy + t * (q.dy - p.dy), under: p.under + t * (q.under - p.under), ground: p.ground + t * (q.ground - p.ground), left: p.left + t * (q.left - p.left), right: p.right + t * (q.right - p.right), liftLeft: p.liftLeft + t * (q.liftLeft - p.liftLeft), liftRight: p.liftRight + t * (q.liftRight - p.liftRight) }
   }
   // how high the deck stands over most of a stretch
   const high = (a, b) => {
@@ -285,7 +309,8 @@ function arches ({ corner, quad, corners3, band, columns }, run, at, { free, isW
   const cuts = [first, ...at, last]
   const piers = [first]
   for (let i = 1; i < cuts.length; i++) {
-    const [a, b] = [cuts[i - 1], cuts[i]]
+    const a = cuts[i - 1]
+    const b = cuts[i]
     const span = spanOf(a, b)
     // the mapped ones say how long the arches are, and may be only some of them
     const n = usual ? (b - a < 2.2 * Math.max(span, usual) ? 1 : Math.round((b - a) / usual)) : Math.max(1, Math.round((b - a) / span))
@@ -314,14 +339,16 @@ function arches ({ corner, quad, corners3, band, columns }, run, at, { free, isW
     const p = on(s)
     const half = thick[i]
     const foot = p.ground - 1
-    const [from, to] = [i ? s - half : s, i < spans.length ? s + half : s]
+    const from = i ? s - half : s
+    const to = i < spans.length ? s + half : s
     if (open[i - 1] || open[i]) slab(clamp(s, first + half, last - half), 2 * half, 0.9, foot, p.under)
     if (open[i] === false || open[i - 1] === false) {
       for (const s of [from, to]) wall.push({ p: on(s), low: on(s).ground - 1, high: on(s).under })
       if (i && i < spans.length && isWet(p.x, p.y)) cutwaters(p, half, foot, p.ground + 0.45 * (p.under - p.ground))
     }
     if (i === spans.length) return close()
-    const [a, b] = [s + half, piers[i + 1] - thick[i + 1]]
+    const a = s + half
+    const b = piers[i + 1] - thick[i + 1]
     const w = b - a
     if (w < 1) return
     const middle = on((a + b) / 2)
@@ -360,7 +387,8 @@ function arches ({ corner, quad, corners3, band, columns }, run, at, { free, isW
     const posts = Math.round(w / clamp(w / 14, 4, 12))
     for (let k = 1; k < posts; k++) {
       const s = a + w * k / posts
-      const [q, low] = [on(s), lowAt(on(s), 2 * k / posts - 1) + rib - 0.2]
+      const q = on(s)
+      const low = lowAt(on(s), 2 * k / posts - 1) + rib - 0.2
       if (q.under - Math.max(low, q.ground) > 1) columns(q, low, q.under)
     }
   })

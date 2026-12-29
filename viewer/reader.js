@@ -9,10 +9,13 @@ import { deserializeTCompactProtocol } from './vendor/hyparquet/src/thrift.js'
 import { decompress } from './vendor/fzstd/index.mjs'
 
 export const FORMAT = 'citymap'
-export const FORMAT_VERSION = 0
+/** The version of the files the bake writes, and the oldest that is read. From 1 on the header says whether the data are enhanced (`isEnhanced`). */
+export const [FORMAT_VERSION, OLDEST_VERSION] = [1, 0]
 export const LAYER_NAMES = { 1: 'buildings', 2: 'segments', 3: 'water_areas', 4: 'water_lines', 5: 'green_areas', 6: 'trees', 7: 'walls', 8: 'land_use', 9: 'road_points', 10: 'terrain_points', 11: 'infrastructure' }
 export const TERRAIN_POINTS = 10
 export const INFRASTRUCTURE = 11
+export const SEGMENTS = 2
+const TREES = 6
 // Part roles: 0 outer and 1 hole in every layer; 2 line and 3 point in the infrastructure layer only
 export const ROLE_NAMES = { 0: 'outer', 1: 'hole', 2: 'line', 3: 'point' }
 // The line piece columns the segment, water line and wall layers may add, all four or none
@@ -27,10 +30,12 @@ const NULLABLE = new Set(['line_key', 'piece_start_dm'])
 export const CUT_CODES = { 0: 'line end', 1: 'cut at an added point', 2: 'cut at a vertex of the line' }
 // Columns each layer adds, by layer code: name -> 'int', 'bool', 'list' (of integers),
 // 'u32' (an unsigned 32-bit Number) or 'u64' (an unsigned 64-bit BigInt).
+// Buildings and trees have `spans` in a file with enhanced data alone (`correctedListError`).
 export const LAYER_COLUMNS = {
-  1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool' },
+  1: { height_dm: 'int', min_height_dm: 'int', height_source: 'int', has_parts: 'bool', spans: 'list' },
   2: { class: 'int', subclass: 'int', spans: 'list', zs: 'list', oneway: 'bool', ...PIECE, node_vertex: 'list', node: 'list' },
   4: { ...PIECE },
+  6: { spans: 'list' },
   7: { height_dm: 'int', height_source: 'int', ...PIECE },
   9: { marking: 'int' },
   // terrain points: the stated elevation in decimetres above sea level, one value or none
@@ -74,7 +79,17 @@ export const ROAD_CLASSES = {
 }
 export const RAIL_CLASSES = { 0: 'unknown', 1: 'standard_gauge', 2: 'narrow_gauge', 3: 'subway', 4: 'light_rail', 5: 'monorail', 6: 'tram', 7: 'funicular' }
 export const SUBCLASSES = { 0: 'none', 1: 'link', 2: 'sidewalk', 3: 'crosswalk', 4: 'parking_aisle', 5: 'driveway', 6: 'alley', 7: 'cycle_crossing' }
-export const SPAN_KINDS = { 1: 'bridge', 2: 'tunnel', 3: 'order', 4: 'width', 5: 'indoor', 6: 'covered', 7: 'structure' }
+export const SPAN_KINDS = { 1: 'bridge', 2: 'tunnel', 3: 'order', 4: 'width', 5: 'indoor', 6: 'covered', 7: 'structure', 8: 'beside', 9: 'corrected width', 10: 'shift', 11: 'east', 12: 'north' }
+/** The spans of what the bake has corrected of a road, in a file whose data are enhanced (`isEnhanced`). Their kinds come after those of the data, `first` on. `beside`:
+ * what goes on beside an edge of a deck, in bits, beyond the `left` and the `right` edge, and `up`, 4 and 8 for the two, a walk or rails, which lie a
+ * step above the carriageway. `width`: the corrected width, in decimetres. `shift`: how far the vertices from the first to the last lie to the left of
+ * their places in the data; `east` and `north`: how far one vertex lies off that place besides, all three in units of `unitM` metres. Of the first three
+ * a range from 0 to 0 is the whole line. They count the vertices with the points along the edges of decks (road-room.js). */
+export const CORRECTED = { first: 8, beside: 8, width: 9, shift: 10, east: 11, north: 12, unitM: 0.01, left: 1, right: 2, up: 4 }
+/** The numbers of a mouth before its points: how many of these it has, its height over the ground and how high it is (dm), the class of the
+ * way (that of rails with `rail` added) and which way it goes in, two thousandths. Its points are counted from the first corner of the house, in
+ * units of `unitM` metres. */
+export const MOUTH = { fields: 6, rail: 100, unitM: 0.001 }
 /** What a bridge is built as: the values of a span of kind 7. */
 export const STRUCTURES = { 1: 'arch', 2: 'humpback', 3: 'beam', 4: 'truss', 5: 'suspension', 6: 'cable-stayed', 7: 'masonry arch', 8: 'steel arch' }
 export const GREEN_KINDS = { 0: 'unknown', 1: 'park', 2: 'grass', 3: 'forest' }
@@ -158,14 +173,35 @@ export function readHeader (metadata) {
   }
   if (!header || typeof header !== 'object' || Array.isArray(header)) throw new CityFileError('header is not a JSON object')
   if (header.format !== FORMAT) throw new CityFileError(`not a city file: format is ${JSON.stringify(header.format)}`)
-  if (header.format_version !== FORMAT_VERSION) throw new CityFileError(`format version ${JSON.stringify(header.format_version)} is not supported`)
-  const problem = placeError(header) || tileGridError(header) || tileError(header) || cutAnchorsError(header) || anchorlessRowsError(header)
+  if (!isInt(header.format_version) || header.format_version < OLDEST_VERSION || header.format_version > FORMAT_VERSION) throw new CityFileError(`format version ${JSON.stringify(header.format_version)} is not supported`)
+  const problem = placeError(header) || enhancementError(header) || tileGridError(header) || tileError(header) || cutAnchorsError(header) || anchorlessRowsError(header)
   if (problem) throw new CityFileError(problem)
   return header
 }
 
 const finite = v => typeof v === 'number' && Number.isFinite(v)
 const whole = v => Number.isInteger(v)
+
+/** Whether the data of a file are enhanced: those of version 0 never are. */
+export const isEnhanced = header => header.format_version > 0 && header.data_enhancement === true
+
+/** What is wrong with the header's `data_enhancement`, which says that from version 1 on, or null. */
+export const enhancementError = header => (!(header.format_version > 0) || typeof header.data_enhancement === 'boolean' ? null : 'data_enhancement is neither true nor false')
+
+/** Whether a layer has a column in a file: `enhanced`, whether its data are. */
+export const isThere = (layer, name, enhanced) => name !== 'spans' || layer === SEGMENTS || enhanced
+
+/** What is wrong with the list the column `spans` holds for a building or a tree, or null. Of a building: nothing where the bake left it as it is, else 1
+ * where it stands over a street or ends under a deck, 2 a station, 0 neither, and after it its mouths, each `MOUTH.fields` numbers and two for
+ * each of its two and more points. Of a tree nothing, or the way to the place it is mapped at, in units. The list lies in `values` from `from` to
+ * before `end`. */
+export function correctedListError (layer, values, from, end) {
+  if (from === end) return null
+  if (layer === TREES) return end - from === 2 ? null : 'the place a tree is mapped at is not two numbers'
+  if (values[from] < 0 || values[from] > 2) return 'a building stands neither over a street nor beside it'
+  for (from++; from < end && values[from] >= 2;) from += MOUTH.fields + 2 * values[from]
+  return from === end ? null : "a building's mouths are not whole"
+}
 
 export const CUT_ANCHORS = 'cut_anchors'
 export const ANCHORLESS_ROWS = 'anchorless_rows'
@@ -590,7 +626,9 @@ async function readGroup (buffer, metadata, info, known, pieces) {
       } else if (type === 'list') {
         if (!Array.isArray(value) || value.some(v => !isInt(num(v)))) throw new CityFileError(`column ${name} is not a list of integers`, where)
         const list = value.map(num)
-        if (name === 'spans') checkSpans(list, xs.length, where)
+        if (name === 'spans' && info.layer === SEGMENTS) checkSpans(list, xs.length, where)
+        const problem = name === 'spans' && info.layer !== SEGMENTS ? correctedListError(info.layer, list, 0, list.length) : null
+        if (problem) throw new CityFileError(problem, where)
         if (name === 'zs' && info.layer === TERRAIN_POINTS && list.length > 1) throw new CityFileError('a terrain point holds more than one elevation', where)
         if (name === 'zs' && list.length !== 0 && list.length !== xs.length) throw new CityFileError("a feature's heights are neither empty nor one per vertex", where)
         ;(pieces.columns[name] ||= []).push(list)
@@ -649,13 +687,13 @@ function checkNumbering (layer) {
 }
 
 // Spans come in fields of four (kind, value, first, last), with first and last vertex inside
-// the feature and first not after last.
+// the feature and first not after last. Those of the corrections count other vertices.
 function checkSpans (list, vertices, where) {
   if (list.length % SPAN_FIELDS) throw new CityFileError("a feature's spans are not whole (four values per span)", where)
   for (let i = 0; i < list.length; i += SPAN_FIELDS) {
     const first = list[i + 2]
     const last = list[i + 3]
-    if (first < 0 || first > last || last >= vertices) throw new CityFileError("a span lies outside its feature's vertices", where)
+    if (first < 0 || first > last || (last >= vertices && list[i] < CORRECTED.first)) throw new CityFileError("a span lies outside its feature's vertices", where)
   }
 }
 
@@ -744,11 +782,11 @@ async function read (buffer) {
 
 /** The layers of some of an opened file's row groups (all without `groups`), in order of
  * their code, each with the rows those groups hold. */
-export async function readCityGroups ({ buffer, metadata, groups: all }, groups = all) {
+export async function readCityGroups ({ buffer, metadata, header, groups: all }, groups = all) {
   const names = new Set(metadata.schema.map(element => element.name))
   const byLayer = new Map()
   for (const info of groups) {
-    const known = Object.keys(LAYER_COLUMNS[info.layer] || {}).filter(name => names.has(name))
+    const known = Object.keys(LAYER_COLUMNS[info.layer] || {}).filter(name => names.has(name) && isThere(info.layer, name, isEnhanced(header)))
     if (!byLayer.has(info.layer)) byLayer.set(info.layer, { known, pieces: newPieces() })
     await readGroup(buffer, metadata, info, known, byLayer.get(info.layer).pieces)
   }

@@ -37,11 +37,28 @@ the page as well as in the console.
 - **WHEN** a city file is dropped onto the folder list
 - **THEN** the list is hidden and the file is drawn
 
+### Requirement: Maps without enhanced data
+
+The viewer SHALL draw a joined map of version 0 or 1, or a set of tiles, whose data are not enhanced as its data stand, and SHALL say once, in the page's language, that
+its data are not enhanced and which command does that, with the path of the map or of the set's folder, until the reader closes it. It SHALL say nothing of a map or a set with
+enhanced data, of a single tile, or with `still=1`. Of a line that enhanced tiles have in pieces it SHALL draw the corrections of every piece.
+
+#### Scenario: Old map opened
+
+- **WHEN** `?file=/data/baked/boston.city.parquet` names a file of version 0
+- **THEN** the map is drawn, and the page shows `terrabake enhance data/baked/boston.city.parquet`
+
+#### Scenario: Set opened
+
+- **WHEN** `?file=/data/baked/boston/set.json` names a set whose data are not enhanced
+- **THEN** its tiles are drawn, and the page shows `terrabake enhance data/baked/boston`
+
 ### Requirement: Buildings drawn
 
 The viewer SHALL draw each building as its outline extruded from its lower height to its
 height, with holes open and every outer ring drawn, on a flat ground plane covering the
-area's extent (`extent_m`).
+area's extent (`extent_m`). A height the file only assumes, and the lower height of a building that has none, SHALL give way to a street
+beneath it or a deck above it as the requirements on streets and buildings in one place say.
 
 #### Scenario: Courtyard
 
@@ -241,8 +258,8 @@ size factor, as instances of a single mesh, using the depth buffer.
 
 ### Requirement: No trees on roads or trails
 
-The viewer SHALL leave out a tree whose position lies on the drawn ribbon of a road,
-rail or trail.
+The viewer SHALL leave out a template tree whose trunk would stand on the drawn ribbon of a road, rail or trail or on the surface of a
+junction.
 
 #### Scenario: Trail through forest
 
@@ -291,8 +308,8 @@ rail deck SHALL have none: the tracks of a viaduct are separate lines side by si
 ### Requirement: Piers under decks
 
 Under each deck whose underside lies more than 3 m above the ground, the viewer SHALL place one row of piers for all lines of the deck: on
-land every 30 m for roads, 12 m for rail and 15 m for light ways. None SHALL stand on a drawn road, walk or railway beneath, on the
-ground or on a lower deck: a pier SHALL stand beside it, be narrower, two columns, or left out. Piers SHALL depend on the file alone.
+land every 30 m for roads, 12 m for rail on its own ground and 15 m for light ways. None SHALL stand on a drawn road, walk or railway
+beneath, on the ground or on a lower deck, nor in the surface of a crossing on one: a pier SHALL stand beside it, be narrower, two columns, or left out. Piers SHALL depend on the file alone.
 
 #### Scenario: Same piers on reload
 
@@ -303,6 +320,11 @@ ground or on a lower deck: a pier SHALL stand beside it, be narrower, two column
 
 - **WHEN** a pier position falls on a street that runs under the deck
 - **THEN** no pier stands on the street
+
+#### Scenario: Corner of a crossing on a lower deck
+
+- **WHEN** a pier position falls into the round corner of a crossing whose roads lie on a deck beneath
+- **THEN** the pier stands clear of the corner and its railing
 
 #### Scenario: Pier of a sidewalk
 
@@ -333,15 +355,26 @@ translucent ribbons over the flat layers.
 - **THEN** the subway lines under Tokyo Station are drawn as translucent ribbons over the
   map, and the buildings still hide what lies behind them
 
-### Requirement: Indoor and covered stretches hidden
+### Requirement: Indoor stretches hidden, covered ones drawn
 
-Stretches with an indoor or a covered span SHALL be hidden by default. A switch and
-`?indoor=1` SHALL show them.
+Stretches with an indoor span SHALL be hidden by default. A covered stretch SHALL be drawn like any other on the ground and
+on a bridge, and hidden only where what covers it hides it: below the ground, and raised without a bridge span inside a building.
+A switch and `?indoor=1` SHALL show the hidden ones.
 
 #### Scenario: Station passages
 
 - **WHEN** the Tokyo `tokyo-station` view is shown without `?indoor=1`
 - **THEN** no footway with an indoor span is drawn
+
+#### Scenario: Shopping street under a roof
+
+- **WHEN** a pedestrian street on the ground has a covered span
+- **THEN** the street is drawn between the shops
+
+#### Scenario: Covered footbridge
+
+- **WHEN** a footbridge over an avenue has a covered span
+- **THEN** its deck is drawn at its height
 
 ### Requirement: Ribbons in a fixed number of draws
 
@@ -2630,3 +2663,409 @@ joined in every look.
 
 - **WHEN** a junction lies on the border of two loaded tiles
 - **THEN** it is drawn as in the joined file
+
+### Requirement: Continuous pavement edges
+
+At bends, forks and changes of width the drawn edges SHALL follow the connected route without spikes, folded corners or exposed wedges of ground. A correction SHALL preserve the mapped connections, islands and separate paths.
+
+#### Scenario: Narrow branch on a bend
+
+- **WHEN** a narrow street leaves the outside of a bend
+- **THEN** the street opens into the bend and the walk follows the corner without a tip projecting into the street
+
+#### Scenario: Tight return
+
+- **WHEN** two arms of a hairpin run close together
+- **THEN** their ends stay connected around the turn and the space between the arms stays open
+
+### Requirement: Paint follows the visible roadway
+
+Every source of drawn road paint SHALL respect the same paved edges and openings at its own level. A line interrupted by a crossing SHALL leave no detached stub in the opening. Valid through lines at shallow forks SHALL continue.
+
+#### Scenario: Road over a crossing
+
+- **WHEN** a bridge passes over a street junction
+- **THEN** paint stops at the street openings below and the through lines on the bridge remain intact
+
+### Requirement: Clearance at the edges of structures
+
+Where routes are separated in height, the visible space for the lower route SHALL extend to its outer edges, including its walks. Added supports and side faces SHALL keep that space clear. At connected branches the exposed edges SHALL remain continuous. Independent spans SHALL keep their real gaps.
+
+#### Scenario: Crossing at an angle
+
+- **WHEN** the centre of a lower road clears a support but its pavement edge would run through it
+- **THEN** the support leaves the full passage open
+
+#### Scenario: Branch on the same deck
+
+- **WHEN** a connected ramp leaves a deck at the same height
+- **THEN** the deck edges meet without an internal wall or blinking overlap and the outer barrier continues along the exposed edge
+
+### Requirement: Supports above a ramp or an underpass
+
+Above a ramp or an underpass that runs along beneath a deck, supports SHALL stand beside it or a little farther along, and under a railway above the underpass in the very middle of its street as frames over the whole of that. Where these find no room and a road or a railway would hang long between two supports, the stated width of the lower route SHALL give way: a support stands clear of the lanes its class has, or else where it would stand without the lower route.
+
+#### Scenario: Underpass along beneath a railway
+
+- **WHEN** an elevated railway runs along above the lanes of an underpass in the middle of a street, with a carriageway on either side
+- **THEN** no column stands in the lanes, and frames with their columns behind both kerbs carry the railway
+
+#### Scenario: Ramp as wide as the whole street beneath an overpass
+
+- **WHEN** the file gives a ramp the width of the whole street, so that no support finds room beneath an overpass beside it for more than 60 m
+- **THEN** supports stand beside the lanes of the ramp, no more than it takes to carry the overpass
+
+### Requirement: Ambiguous overlaps retain mapped features
+
+A drawing correction SHALL distinguish an inferred extent from a mapped boundary and a shared level from a crossing at different heights. A plan overlap alone SHALL NOT remove a feature, invent a structure or close a passage.
+
+#### Scenario: Road through a building
+
+- **WHEN** the data describes a covered passage or a tunnel and the way goes through the wall of a building at its own height
+- **THEN** the building remains and a dark mouth as wide as the way shows in the wall where it goes in and where it comes out
+
+#### Scenario: Unmarked way through a building
+
+- **WHEN** a way runs through the outline of a building and nothing says that it is covered
+- **THEN** the building remains, the way runs up to its wall and no opening is made up
+
+#### Scenario: Bridge beside a building
+
+- **WHEN** an inferred pier would intersect a mapped building
+- **THEN** the building retains its outline and the pier does not extend through its roof, nor touch its wall with a corner
+
+#### Scenario: Apparent height outlier
+
+- **WHEN** the drawn height differs from its neighbours but the building has a recorded height
+- **THEN** the recorded height remains in use and the comparison alone does not change its source
+
+### Requirement: Roofs and stations above a street leave it open
+
+A mapped roof, shelter or carport over a street or a walk SHALL stand above it, so that the way beneath is open. A station of assumed
+height on a viaduct that lies along a street SHALL stand above the street and reach up to its tracks. A building with a recorded height or
+known floors SHALL keep the height of its roof.
+
+#### Scenario: Arcade
+
+- **WHEN** the outline of a roof covers a shopping street
+- **THEN** the street is open beneath it from one end to the other, also where it climbs
+
+#### Scenario: Station over an avenue
+
+- **WHEN** a station of assumed height lies on a viaduct above an avenue
+- **THEN** the lanes run on beneath it, and columns may stand between them
+
+#### Scenario: Street across a viaduct
+
+- **WHEN** a street only crosses beneath a viaduct with a building in it
+- **THEN** the building stands on the ground as before
+
+### Requirement: Buildings of assumed height end under the deck above them
+
+A building whose height is only assumed and most of which lies beneath a deck SHALL end below the deck. The hall of a terminus, in which tracks end, SHALL stay over them, and a recorded height or known floors SHALL NOT change.
+
+#### Scenario: Shops under a railway
+
+- **WHEN** shops of assumed height lie in the arches of a viaduct
+- **THEN** the tracks run unbroken above their roofs
+
+#### Scenario: Terminus
+
+- **WHEN** two railways end inside a building of assumed height
+- **THEN** the building keeps its height
+
+### Requirement: Vegetation respects visible boundaries
+
+The position of each drawn trunk, mapped or generated, SHALL respect the full paved area at its level, including the space between the arms of a junction. A planted island SHALL remain eligible for trees.
+
+#### Scenario: Planted island beside a turn
+
+- **WHEN** trees stand inside a planted island and a candidate trunk falls on the turning lane beside it
+- **THEN** the island keeps its trees and the lane has no trunk even where a crown overhangs it
+
+### Requirement: Mapped trees beside the paved ground
+
+A mapped tree whose trunk would stand on a way at its level, on the surface of a junction, in a house or in water SHALL be drawn at the
+nearest place that is free of all of them, at most 6 m away, and SHALL be left out when there is none. The place SHALL be the same in every
+look, in a joined file and in its tile set.
+
+#### Scenario: Row of street trees under a wide roadway
+
+- **WHEN** the trees of a street are mapped where the drawn roadway covers them
+- **THEN** they stand beside it in their row, and none stands in a lane
+
+#### Scenario: Tree beside a tunnel or under a high deck
+
+- **WHEN** a tree is mapped over a tunnel, or under a deck 8 m up
+- **THEN** it stands where it is mapped
+
+#### Scenario: Narrow gap between a kerb and a walk
+
+- **WHEN** the gap beside a kerb is too narrow for a trunk with room on both sides
+- **THEN** the trunk stands at the very edge of the walk, and never at that of the roadway
+
+#### Scenario: Tree on a plaza
+
+- **WHEN** a tree is mapped on a plaza, a pitch or a parking lot, away from every way
+- **THEN** it stays where it is mapped
+
+### Requirement: Stated widths end at rows of trees
+
+On the ground a road that is wider than its class, and a walk whose stated width is wider than that of the class, SHALL end beside a row of mapped trees
+that runs along the way, and SHALL NOT become narrower than 0.8 of the width of the class. The side without trees SHALL stay as it is.
+
+#### Scenario: Planted median between two carriageways
+
+- **WHEN** both carriageways of a street state a width that reaches over the trees of the median between them
+- **THEN** both end before the trees, and the median lies between them
+
+#### Scenario: Carriageway with trees on one side
+
+- **WHEN** a carriageway has a row of trees at its median and a walk along its other side
+- **THEN** it ends before the trees, and on the side of the walk at the kerb before it
+
+#### Scenario: Trees that are no row
+
+- **WHEN** one tree alone, or two at the end of a stretch, stand within a stated width
+- **THEN** the road is drawn as wide as it was
+
+### Requirement: Stable boundaries between visible surfaces
+
+Where land, vegetation, paving and water meet, their visible boundaries SHALL remain stable during a pan or zoom. Removing an overlap SHALL preserve genuine narrow features and openings.
+
+#### Scenario: River beside a wooded bank
+
+- **WHEN** the camera moves along a narrow bank between woods and water
+- **THEN** the bank remains visible while it can be resolved and no competing surface flashes across the water
+
+#### Scenario: Edge across a tile boundary
+
+- **WHEN** the same shore crosses two loaded tiles
+- **THEN** the shore continues without a bright slit or duplicate strip and matches the joined view
+
+### Requirement: Columns carry a head
+
+An inferred column under a road or railway deck wider than itself SHALL carry a head that reaches to the edges of the deck, its top at the underside of the deck. Over a roadway the head SHALL leave the room traffic needs.
+
+#### Scenario: Railway above a strip
+
+- **WHEN** an elevated railway runs above the strip between two carriageways
+- **THEN** single columns stand on the strip, each with a head beneath the deck, and none on the walks
+
+#### Scenario: Deck too low for a head
+
+- **WHEN** the head would leave a lane beneath less room than traffic needs
+- **THEN** the head is lower, ends before the lane or is missing, and the column stands
+
+### Requirement: Columns between carriageways without a strip
+
+Where two carriageways run along beneath a deck and their drawn edges leave no strip or overlap a little, inferred columns SHALL stand on the line between them.
+
+#### Scenario: Two carriageways edge to edge
+
+- **WHEN** an elevated railway runs above two carriageways whose drawn edges touch
+- **THEN** its columns stand on the line between them and none stands farther in a lane
+
+### Requirement: Step of the columns under a railway above a street
+
+Under a railway that runs along above a street, with a carriageway of that street reaching beneath the deck, inferred columns on land SHALL stand 30 m apart, and those of tracks side by side at the same places. Under a railway on its own ground they SHALL stand 12 m apart.
+
+#### Scenario: Railway above the strip of a street
+
+- **WHEN** an elevated railway runs above the strip of a street and a carriageway reaches beneath its deck
+- **THEN** its columns stand 30 m apart, and one that finds no room stands a little farther along
+
+#### Scenario: Viaduct on its own ground
+
+- **WHEN** an elevated railway runs beside a street that does not reach beneath its deck, or across one
+- **THEN** its columns stand 12 m apart
+
+### Requirement: Supports of a deck that would hang long
+
+Where a road or a railway would hang over 60 m between two supports, or a railway above a street over 50 m, a support SHALL be looked for a little farther along and then off the middle of the deck. An island in the middle of a crossing SHALL be taken only after the places before and behind the crossing. Beneath a deck above a ramp a column SHALL stand beside the lanes of the ramp or at their edge before it stands in them.
+
+#### Scenario: Crossing beneath a long span
+
+- **WHEN** a deck would hang long over a crossing with an island in its middle and there is room right behind the crossing
+- **THEN** the column stands behind the crossing and the island stays free
+
+### Requirement: Frames only over a street whose middle is a trench
+
+A frame SHALL stand only under a railway that follows a street whose very middle is a trench or an underpass with lanes over a long way, with a carriageway on either side of it and room for a column right behind both kerbs. Such frames SHALL stand in a row at even steps. Under road decks, at ramps beside a deck and at single crossings there SHALL be none.
+
+#### Scenario: Railway above an underpass
+
+- **WHEN** an elevated railway runs along above an underpass with a carriageway on either side
+- **THEN** a row of frames stands over the whole street, its columns behind the kerbs and none in a lane or in the underpass, and a higher track stands on blocks upon the beams
+
+#### Scenario: Ramp beside a deck
+
+- **WHEN** a ramp runs beneath a road deck or along one side of a railway
+- **THEN** no frame stands there, and the deck is no longer without a support than it was
+
+### Requirement: A frame carries its deck
+
+A frame SHALL have a column on either side and one unbroken beam over both, whose top is the underside of the deck.
+
+#### Scenario: No room on one side
+
+- **WHEN** a house reaches to the kerb on one side of such a street
+- **THEN** no frame stands there and none with a column on the other side alone
+
+### Requirement: Junctions on a deck drawn as one surface
+
+Where roads meet on a deck, all pieces of the roads that join near one another at one level SHALL be drawn as one paved surface with rounded corners in place of the pieces: at one even height, without slits, steps or lines within it, its lines beginning on the arms outside it. Ways that part at a narrow angle SHALL lie over one another without one. A railing SHALL stand along the outer edge of the whole alone. What the decks around such a junction enclose SHALL be floor unless it is large. A walk beside the lanes SHALL lie on the surface, one that crosses lanes or tracks SHALL not be drawn over them, and tracks SHALL run over the paving. The GLB export SHALL draw the same.
+
+#### Scenario: Four arms on a bridge
+
+- **WHEN** four roads and their walks meet on a deck
+- **THEN** no edge, wall or railing of one lies across another
+
+#### Scenario: Short pieces at every angle
+
+- **WHEN** a dozen pieces of road of a few metres join on a deck at heights that differ by decimetres
+- **THEN** every place between them is covered by one surface once, and no railing stands within it
+
+#### Scenario: Corner between a walk and two roads
+
+- **WHEN** a walk on a deck leads around the corner of such a junction and leaves a hole of some metres between itself and the roads
+- **THEN** the hole is floor, without a railing round it
+
+### Requirement: Bridges over a cut stand on the ground of their streets
+
+On terrain, decks that hang together and lie for the greater part over land lower than the streets they come down to SHALL have one ground, that of these streets. They SHALL be only as much higher as what they cross needs room beneath and the cut does not give.
+
+#### Scenario: Crossing above a motorway in a cut
+
+- **WHEN** the pieces of a crossing begin partly on the street and partly above a motorway that lies 7 m lower
+- **THEN** all of them lie at the height of the street
+
+### Requirement: Feet of ramps lie on the ground
+
+Beside the foot of a ramp the ground SHALL be no higher on either side than in its middle, and a deck that leaves a street SHALL not lie in the ground before that falls away. A ramp SHALL not lie beneath the land it runs through. The GLB export SHALL draw the same.
+
+#### Scenario: Ramp on a slope
+
+- **WHEN** a ramp comes down to a junction and the land rises by half a metre across it
+- **THEN** the ramp is seen over its whole width down to the junction
+
+#### Scenario: Embankment under a ramp
+
+- **WHEN** the elevation data have an embankment that lies a metre over the straight way from the foot of a ramp to its deck
+- **THEN** the ramp goes over the embankment and is seen all the way
+
+### Requirement: Banks reach the deck
+
+Where a street, a railway or a walk falls steeply within its last metres before a deck, the ground beneath it SHALL go on at the height at which the fall begins, unless another street lies lower beside it there.
+
+#### Scenario: Bridge mapped to begin within the cut
+
+- **WHEN** the elevation data have a slope of 8 m at the edge of a cut and a bridge begins 10 m within it
+- **THEN** the street stays level up to the bridge and the deck does not hang down at that end
+
+### Requirement: Nothing stands over a low bridge
+
+Where a bridge lies as low as its road, the water it crosses SHALL be drawn beneath its deck, and so SHALL the ground, whatever the elevation data have there. Other water SHALL keep its level. The GLB export SHALL draw the same.
+
+#### Scenario: Garden pond with trees on its islands
+
+- **WHEN** the elevation data have a pond 4 m higher than its banks and a footbridge crosses it from bank to bank
+- **THEN** the pond lies beneath the bridge
+
+### Requirement: A carriageway no wider than its street
+
+The viewer SHALL doubt a stated width on the ground, too large or too small, that the mapped walks beside the road, its twin carriageway or its class contradict. It SHALL draw such a road up to the kerb that these show, shared with a twin carriageway where there is one, and SHALL show what is mapped between them. Pavement that a motorway shares with its ramps SHALL stay unbroken.
+
+#### Scenario: Width of a whole square on one line
+
+- **WHEN** a one-way carriageway states 47 m and the pieces before and after it 7 to 10 m
+- **THEN** it is drawn about as wide as they are, with a taper, and the island beside it shows
+
+#### Scenario: Stated width far too small
+
+- **WHEN** a carriageway states 4.5 m and the mapped walks beside it lie 14 m apart
+- **THEN** it is drawn about as wide as the room between the kerbs
+
+#### Scenario: Broad motorway
+
+- **WHEN** a motorway and a ramp beside it lie on one pavement
+- **THEN** no gap opens between them, also where the stated width is doubted
+
+### Requirement: No house on an assumed roadway
+
+Where the width of a road is only assumed, the road SHALL give way to the houses beside it evenly from junction to junction, down to a least width of its class. The outline of a house SHALL NOT change.
+
+#### Scenario: House in a fork
+
+- **WHEN** a house stands between two streets shortly before they meet
+- **THEN** both streets pass beside it and the paved wedge begins behind it
+
+#### Scenario: House over the middle of a road
+
+- **WHEN** the outline of a house reaches over the middle line of a road by more than a metre on both sides
+- **THEN** neither the house nor the road is changed
+
+#### Scenario: Stairs of an underpass beside a street
+
+- **WHEN** a mapped walk goes below the ground 6 m from the middle line of a street that could be 8 m wide on that side
+- **THEN** the street ends before the stairs, as before a house
+
+### Requirement: Kerbs told by what lies beside a street
+
+Where a road on the ground states no width, each of its sides SHALL reach up to the kerb that a mapped walk beside it, or beside the same street
+before or behind it, shows; else as far as its class. Its line SHALL lie in the middle of the two. A street SHALL end before rails beside it and
+before the columns of a viaduct along it, unless they stand in its lanes.
+
+#### Scenario: Walks at unlike distances
+
+- **WHEN** a street has a walk 8 m to its left and one 4 m to its right
+- **THEN** its roadway reaches about 6.4 m to the left and 3 m to the right of its line
+
+#### Scenario: Street beneath a viaduct
+
+- **WHEN** a railway on a viaduct runs along a street, 6 m to its side
+- **THEN** the street ends before the columns that stand beneath the middle of the viaduct
+
+### Requirement: One width between two junctions
+
+Between two junctions a street SHALL have one width, and a short stretch at a crossing SHALL have that of the street it goes on in.
+
+#### Scenario: Between the carriageways of a cross street
+
+- **WHEN** a street 6 m wide crosses a divided road and the 25 m between its two carriageways have the walks of the crossing 13 m to either side
+- **THEN** the street is no wider there than before and behind
+
+### Requirement: Widths led evenly over a junction
+
+Every street SHALL come to a junction along its own line. Where a street goes straight on with another width or a little aside, the edge of the paved
+surface SHALL lead from one to the other without a step or a notch. The middle that the four carriageways of two divided roads enclose where they cross
+SHALL be paved; the island of a roundabout SHALL stay.
+
+#### Scenario: Street that gets narrower at a fork
+
+- **WHEN** a street forks into one as wide as before and one whose edge lies 3 m farther in
+- **THEN** the edge comes over to it within some metres
+
+#### Scenario: Two broad divided roads
+
+- **WHEN** two divided roads cross, with 20 m between their carriageways
+- **THEN** no piece of ground is left in the middle of the crossing
+
+### Requirement: Carriageways part at their own halves
+
+Where a deck of both directions goes on in carriageways of one direction that part at a narrow angle, each SHALL begin at the half of the deck it belongs
+to and come back to its own line within some tens of metres. The GLB export SHALL draw the same.
+
+#### Scenario: Divided bridge
+
+- **WHEN** a bridge 14 m wide goes on in two carriageways of 7 m whose lines begin at one point in its middle
+- **THEN** their outer edges go on from those of the bridge, without a neck or a step
+
+### Requirement: Lanes of a one-way road
+
+In the natural look a road of one direction SHALL have dashes between its lanes and no line along its middle, with as many lanes of 3.25 m as its drawn width holds between two edges of half a metre.
+
+#### Scenario: Three lanes in one direction
+
+- **WHEN** a one-way carriageway is drawn 11 m wide
+- **THEN** it has two rows of dashes and no whole line

@@ -107,8 +107,8 @@ developer program `terrabake-dev`, which the package does not hold.
 | Part | Is | Depends on |
 |---|---|---|
 | `reader/` | the city and terrain file formats, read: layouts, checks, selective reads, snapshots | the Parquet and Arrow crates |
-| `glb/` | a city file and its terrain made into a GLB for other 3D programs: a library and the program `terrabake-glb` | `reader/` |
-| `native/` | the bake and the program `terrabake`: fetch, projection, geometry, heights, tiles, layers, figures, join, terrain, world, publication, the bake server; the browser build | `reader/`, `geo` and `i_overlay`, the Parquet and Arrow crates, DuckDB (not in the browser build) |
+| `glb/` | a city file and its terrain made into a GLB for other 3D programs: a library and the program `terrabake-glb`; the corrections of the data that the join makes | `reader/` |
+| `native/` | the bake and the program `terrabake`: fetch, projection, geometry, heights, tiles, layers, figures, join, terrain, world, publication, the bake server; the browser build | `reader/`, the library of `glb/`, `geo` and `i_overlay`, the Parquet and Arrow crates, DuckDB (not in the browser build) |
 | `devkit/` | synthetic inputs, bake cases, tests, `terrabake-dev` | `native/`, `reader/` |
 | `viewer/` | a static page that imports nothing from the crates, has no build step, and has its own reader of both file kinds | libraries copied into `viewer/vendor/` |
 

@@ -30,6 +30,14 @@ fn ours() -> Map<String, Value> {
             rules::LEVEL_FACE_M
         ]),
     );
+    put(
+        "mouths: lean, lean for, steep",
+        json!([
+            rules::LEVEL_LEAN_M,
+            rules::LEVEL_LEAN_FOR,
+            rules::LEVEL_STEEP
+        ]),
+    );
     use rules::{house, shape};
     put(
         "the shaped ground",
@@ -41,6 +49,15 @@ fn ours() -> Map<String, Value> {
             shape::LIES_M,
             shape::BESIDE_M,
             shape::BLEND_M,
+            shape::SIDE,
+            shape::DEEP_M,
+            shape::FAR_M,
+            shape::ACROSS,
+            shape::RIM,
+            shape::NEAR_M,
+            shape::UNDER_M,
+            shape::BRINK_M,
+            shape::BANK_LOW_M,
             shape::STEP_M,
             shape::OFF_M,
             shape::BANK_M,
@@ -59,6 +76,7 @@ fn ours() -> Map<String, Value> {
             house::EACH_DM,
             house::STEPS,
             house::DEEP_M,
+            house::NARROW_M,
         ]),
     );
     for [east, north] in [
@@ -224,6 +242,7 @@ fn ours() -> Map<String, Value> {
     put("colour of a tower", json!(rules::TOWER_COLOUR));
 
     put("step of the template trees", json!(rules::TREE_STEP_M));
+    put("room of a trunk", json!(rules::TRUNK_ROOM_M));
     put("corners of a tree", corners_of_a_tree());
     out
 }

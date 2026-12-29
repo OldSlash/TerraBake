@@ -238,15 +238,24 @@ impl JoinFigures {
 // Morton ties are broken by the earliest contributing tile row.
 // Keep this independent of the representative ID and geometry traversal.
 type Piece = (usize, Row);
-fn weld(mut pieces: Vec<Piece>, figures: &mut JoinFigures) -> Vec<Piece> {
+fn weld(pieces: Vec<Piece>, figures: &mut JoinFigures) -> Vec<Piece> {
+    let runs = welded(pieces, figures).into_iter();
+    runs.map(|(piece, _)| piece).collect()
+}
+/// The pieces of one key joined, for `enhance`: every line with the numbers of its pieces, one after the other along it.
+pub fn lines_of(pieces: Vec<(usize, Row)>) -> Vec<(Row, Vec<usize>)> {
+    let runs = welded(pieces, &mut JoinFigures::default()).into_iter();
+    runs.map(|((_, row), of)| (row, of)).collect()
+}
+fn welded(mut pieces: Vec<Piece>, figures: &mut JoinFigures) -> Vec<(Piece, Vec<usize>)> {
     pieces.sort_by_key(|(_, r)| r.distance());
     let mut pieces = pieces.into_iter().map(Some).collect::<Vec<_>>();
     fn row(p: &Option<Piece>) -> &Row {
         &p.as_ref().unwrap().1
     }
-    let mut runs = Vec::<Piece>::new();
+    let mut runs = Vec::<(Piece, Vec<usize>)>::new();
     for n in 0..pieces.len() {
-        if let Some((_, prev)) = runs.last()
+        if let Some(((_, prev), _)) = runs.last()
             && prev.cuts[1] != 0
             && !goes_on(prev, row(&pieces[n]))
         {
@@ -261,10 +270,11 @@ fn weld(mut pieces: Vec<Piece>, figures: &mut JoinFigures) -> Vec<Piece> {
             }
         }
         let (position, r) = pieces[n].take().unwrap();
-        if let Some((first, prev)) = runs.last_mut()
+        if let Some(((first, prev), of)) = runs.last_mut()
             && goes_on(prev, &r)
         {
             *first = (*first).min(position);
+            of.push(position);
             let code = prev.cuts[1];
             // a joint at a cut, or the next part of a line
             if code == 0 {
@@ -275,10 +285,10 @@ fn weld(mut pieces: Vec<Piece>, figures: &mut JoinFigures) -> Vec<Piece> {
             extend(prev, r, code);
             continue;
         }
-        runs.push((position, r));
+        runs.push(((position, r), vec![position]));
     }
-    if runs.len() == 1 && runs[0].1.distance() == 0 && runs[0].1.cuts == [0, 0] {
-        runs[0].1.line = None;
+    if runs.len() == 1 && runs[0].0.1.distance() == 0 && runs[0].0.1.cuts == [0, 0] {
+        runs[0].0.1.line = None;
         figures.whole += 1;
     } else {
         figures.cut += runs.len();
@@ -390,6 +400,10 @@ fn polygons(src: Vec<Piece>, n: i32, figures: &mut [JoinFigures; 12]) -> Result<
     Ok(out)
 }
 fn validate_tile(header: &Value, g: &Grid, t: Q, set: &Value) -> Result<()> {
+    ensure!(
+        header[ENHANCEMENT] != true,
+        "the data of tile {t:?} are enhanced, and a join enhances the whole map: join the set it was made of"
+    );
     ensure!(
         header["tile"] == g.tile(t)
             && header["system"] == g.system()
@@ -519,41 +533,22 @@ pub fn city(
     let first = owner(lo.map(|x| x * g.n), n);
     let last = owner(hi.map(|x| (x + 1) * g.n), n);
     let nx = last[0] - first[0] + 1;
+    let blocks = enhance::Blocks { first, last, nx, n };
     for (_, r) in &mut all {
-        let bb = bounds(r.points());
-        let p = owner(center(bb), n);
-        r.block = if r.layer == 10 || (0..2).any(|k| bb[1][k] - bb[0][k] > n) {
-            -1
-        } else {
-            (p[1].clamp(first[1], last[1]) - first[1]) * nx + p[0].clamp(first[0], last[0])
-                - first[0]
-        };
+        r.block = blocks.block(r);
     }
-    all.sort_by_cached_key(|(position, r)| {
-        let b = r.block.max(0);
-        let k = [b % nx, b / nx];
-        let origin = [(first[0] + k[0]) * n, (first[1] + k[1]) * n];
-        (
-            r.layer,
-            r.block < 0,
-            morton(k, [0, 0]),
-            morton(r.location(), origin),
-            *position,
-        )
-    });
+    all.sort_by_cached_key(|(position, r)| (blocks.place(r), *position));
     let mut all = all.into_iter().map(|(_, r)| r).collect::<Vec<_>>();
     number_nodes(&mut all);
     let mut grid = g.tile(lo);
     for k in ["corner", "i", "j"] {
         grid.as_object_mut().unwrap().remove(k);
     }
-    let names = datasets(&all);
     let release = h["release"].as_str().context("missing release")?.to_owned();
     let mut header = json!({
         "tile_grid":grid, "unit_m":g.unit, "block_m":block, "block_min":first, "blocks_x":nx,
         "system":g.system(),"extent_m":extent,"box":g.bbox(extent),"release":release,
-        "area":area_label(args,name)?,"settings":h["settings"],"attribution":credit(&release,&names),
-        "license":"ODbL-1.0","tool":producer()
+        "area":area_label(args,name)?,"settings":h["settings"],"license":"ODbL-1.0","tool":producer()
     });
     let kept = all
         .iter()
@@ -577,6 +572,16 @@ pub fn city(
         }
         seams.put(&mut header);
     }
+    let mut enhanced = None;
+    if s.data_enhancement.enabled {
+        check(cancel)?;
+        let (rows, counts) = enhance::rows(&mut header, all, &blocks)?;
+        all = rows;
+        figures[6].written = all.iter().filter(|r| r.layer == 6).count();
+        enhanced = Some(counts);
+    }
+    let names = datasets(&all);
+    header["attribution"] = json!(credit(&release, &names));
 
     let bytes = codec::city(
         &all,
@@ -654,7 +659,7 @@ pub fn city(
         "the first source of its first piece in the order of the tiles (by j, then i) and of \
          the rows in a tile; the set has no id files, which alone name the Overture ids"
     };
-    let joined = json!({
+    let mut joined = json!({
         "area": name, "name": label["name"], "release": release, "tool": tool(),
         "settings": h["settings"], "joined_from": from,
         "extent_m": extent, "block_m": block, "block_min": first, "blocks_x": nx,
@@ -662,6 +667,9 @@ pub fn city(
         "sources": credits.report(),
         "total_seconds": clock.elapsed().as_secs_f64(), "memory": report::memory(),
     });
+    if let Some(counts) = enhanced {
+        joined[ENHANCEMENT] = counts;
+    }
     json_file(&out.join(format!("{name}.report.json")), &joined)?;
     Ok(())
 }

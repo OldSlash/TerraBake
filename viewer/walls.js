@@ -80,7 +80,8 @@ const OVER_WATER = 0.6 - 1e-6
 export function parapetWalls (layer, unit, decks, isWet) {
   const out = new Set()
   const cell = 50 / unit
-  const [near, far] = [1.5 / unit, 8 / unit]
+  const near = 1.5 / unit
+  const far = 8 / unit
   const grid = new Buckets(take => {
     for (let k = 0; k < decks.length; k += 5) {
       const more = decks[k + 4] + far
@@ -94,7 +95,8 @@ export function parapetWalls (layer, unit, decks, isWet) {
     if (!grid.at(Math.floor(x / cell) * 1000003 + Math.floor(y / cell))) return false
     for (let i = grid.from; i < grid.to; i++) {
       const k = grid.values[i]
-      const [ex, ey] = [decks[k + 2] - decks[k], decks[k + 3] - decks[k + 1]]
+      const ex = decks[k + 2] - decks[k]
+      const ey = decks[k + 3] - decks[k + 1]
       const long = Math.hypot(ex, ey)
       const s = ((x - decks[k]) * ex + (y - decks[k + 1]) * ey) / (long || 1)
       if (Math.abs(ex * dx + ey * dy) > 0.97 * long && s >= -beside && s <= long + beside && Math.abs((x - decks[k]) * ey - (y - decks[k + 1]) * ex) < (decks[k + 4] + beside) * long) return true
@@ -103,16 +105,21 @@ export function parapetWalls (layer, unit, decks, isWet) {
   }
   for (let f = 0; f < layer.featureCount; f++) {
     if (isCliff(layer, f)) continue
-    let [whole, on, wet, over] = [0, 0, 0, 0]
+    let whole = 0
+    let on = 0
+    let wet = 0
+    let over = 0
     for (let p = layer.partOffsets[f]; p < layer.partOffsets[f + 1]; p++) {
       for (let v = layer.vertexOffsets[p]; v + 1 < layer.vertexOffsets[p + 1]; v++) {
-        const [dx, dy] = [layer.x[v + 1] - layer.x[v], layer.y[v + 1] - layer.y[v]]
+        const dx = layer.x[v + 1] - layer.x[v]
+        const dy = layer.y[v + 1] - layer.y[v]
         const long = Math.hypot(dx, dy)
         if (!long) continue
         const n = Math.max(1, Math.round(long * unit / 4))
         for (let i = 0; i < n; i++) {
           const t = (i + 0.5) / n
-          const [x, y] = [layer.x[v] + t * dx, layer.y[v] + t * dy]
+          const x = layer.x[v] + t * dx
+          const y = layer.y[v] + t * dy
           whole += long / n
           if (!along(x, y, dx / long, dy / long, far)) continue
           const inWater = isWet(x * unit, y * unit)

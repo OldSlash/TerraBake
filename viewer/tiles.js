@@ -14,6 +14,7 @@
 
 import { Told, say } from './language.js'
 import { Flags, Lists, Nulls, Some, listOf, mostly } from './lists.js'
+import { DRAWN, drawnOfPieces } from './road-room.js'
 export class SetError extends Told {}
 const refuse = (what, values) => { throw new SetError(say(`set.${what}`, values)) }
 
@@ -37,7 +38,7 @@ const finite = value => typeof value === 'number' && Number.isFinite(value)
 /**
  * The fields of a set's set.json the viewer uses, checked: { mode, strip, sizeM, unitM, edge
  * (the tile edge in units), system (a point set's; null for the grid, whose tiles say it),
- * hasTerrain }. A set.json without a city part is refused, a grid's without a strip too.
+ * enhanced (whether the data of its tiles are), hasTerrain }. A set.json without a city part is refused, a grid's without a strip too.
  */
 export function readSet (json, link = 'set.json', strip = null) {
   const wrong = field => refuse('not_a_set', { file: link, field })
@@ -59,6 +60,7 @@ export function readSet (json, link = 'set.json', strip = null) {
     unitM: json.unit_m,
     edge,
     system: mode === 'point' ? json.system : null,
+    enhanced: json.data_enhancement === true,
     hasTerrain: Boolean(json.terrain && typeof json.terrain === 'object')
   }
 }
@@ -351,6 +353,7 @@ export function joinPieces (pieces, unit) {
     const whole = runs.length === 1 && first.columns.piece_start_dm === 0 && first.columns.cut_start === 0 && end.columns.cut_end === 0
     return {
       first,
+      pieces: r.pieces,
       parts,
       spans,
       zs: zsAll.some(z => z !== 0) ? zsAll : [],
@@ -411,7 +414,8 @@ export function compareFeatures (p, q) {
     if (d) return d
   }
   if (p.kind !== q.kind) return p.kind - q.kind
-  const names = [...new Set([...Object.keys(p.columns), ...Object.keys(q.columns)])].sort()
+  // (what is drawn of a line last, for a map without corrections has its lines in the same order)
+  const names = [...new Set([...Object.keys(p.columns), ...Object.keys(q.columns)])].sort((a, b) => (a === DRAWN) - (b === DRAWN) || (a < b ? -1 : 1))
   for (const name of names) {
     const d = compareValues(p.columns[name], q.columns[name])
     if (d) return d
@@ -680,6 +684,8 @@ function joinLayer (features, unit) {
     for (const row of joinPieces(pieces, unit)) {
       const first = row.first
       const columns = { ...first.columns, spans: first.columns.spans ? row.spans : first.columns.spans, zs: first.columns.zs ? row.zs : first.columns.zs }
+      // and what the bake has corrected of the pieces is that of the line
+      if (columns[DRAWN] !== undefined && row.pieces.length > 1) columns[DRAWN] = drawnOfPieces(row.pieces.map(({ parts, columns: { spans, zs, [DRAWN]: drawn } }) => ({ parts, spans, zs, drawn })), row, unit)
       columns.line_key = row.whole ? null : k
       columns.piece_start_dm = row.whole ? null : first.columns.piece_start_dm
       columns.cut_start = row.cutStart

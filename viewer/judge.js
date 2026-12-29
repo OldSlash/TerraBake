@@ -64,9 +64,13 @@ function cutOff (quads, cut, out) {
     const j = side ? 4 : 2
     if (t > 0.001 && t < 0.999) {
       // a cross-section between two vertices stands square to the way, as it is drawn
-      const [mx, my, nx, ny] = [(c[0] + c[6]) / 2, (c[1] + c[7]) / 2, (c[2] + c[4]) / 2, (c[3] + c[5]) / 2]
+      const mx = (c[0] + c[6]) / 2
+      const my = (c[1] + c[7]) / 2
+      const nx = (c[2] + c[4]) / 2
+      const ny = (c[3] + c[5]) / 2
       const long = Math.hypot(nx - mx, ny - my) || 1
-      const [dx, dy] = [(nx - mx) / long, (ny - my) / long]
+      const dx = (nx - mx) / long
+      const dy = (ny - my) / long
       const w = between((c[0] - mx) * -dy + (c[1] - my) * dx, (c[2] - nx) * -dy + (c[3] - ny) * dx, t) * (side ? -1 : 1)
       AT[0] = between(mx, nx, t) - w * dy
       AT[1] = between(my, ny, t) + w * dx
@@ -79,7 +83,8 @@ function cutOff (quads, cut, out) {
     if (border && cut.far === (side ? 'r' : 'l')) {
       const beyond = border.findIndex(([at]) => at >= s - 1e-6)
       const n = beyond < 0 ? border.length - 1 : Math.max(1, beyond)
-      const [a, b] = [border[n - 1], border[n]]
+      const a = border[n - 1]
+      const b = border[n]
       const t = Math.max(0, Math.min(1, (s - a[0]) / (b[0] - a[0] || 1)))
       for (let k = 0; k < 3; k++) AT[k] = between(a[k + 1], b[k + 1], t)
       return
@@ -90,7 +95,8 @@ function cutOff (quads, cut, out) {
     if (heights) AT[2] = heights[side]
   }
   for (let n = 0; n + 1 < own.length; n++) {
-    const [a, b] = [own[n], own[n + 1]]
+    const a = own[n]
+    const b = own[n + 1]
     if (b - a < 1e-3) continue
     while (q + 1 < quads.length && quads[q].s1 <= (a + b) / 2) q++
     PIECE.length = 0
@@ -239,7 +245,8 @@ function covered (laid, ways, but, x, y, z, most = 1, of = null, ground = 0) {
 
 // How far a place lies from the way between two of the corners in P.
 function beside (P, p, q, x, y) {
-  const [dx, dy] = [P[q] - P[p], P[q + 1] - P[p + 1]]
+  const dx = P[q] - P[p]
+  const dy = P[q + 1] - P[p + 1]
   const t = Math.max(0, Math.min(1, ((x - P[p]) * dx + (y - P[p + 1]) * dy) / (dx * dx + dy * dy || 1)))
   return Math.hypot(P[p] + t * dx - x, P[p + 1] + t * dy - y)
 }
@@ -249,7 +256,8 @@ function beside (P, p, q, x, y) {
 function beyond (ways, count, own, ux, uy) {
   const { dx, dy } = ways[own]
   const t = Math.max(0, ux * dx + uy * dy)
-  const [ex, ey] = [t * dx - ux, t * dy - uy]
+  const ex = t * dx - ux
+  const ey = t * dy - uy
   for (let b = 0; b < count; b++) {
     if (b === own) continue
     const by = ways[b]
@@ -290,7 +298,10 @@ export class Judge {
   of (ways, x, y, reach, groundAt = null) {
     const { alone, joined, changes } = this
     const n = Math.min(ways.length, ARMS)
-    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
+    let x0 = Infinity
+    let y0 = Infinity
+    let x1 = -Infinity
+    let y1 = -Infinity
     for (let a = 0; a < n; a++) {
       const { quads, own, cut } = ways[a]
       changes[a] = Boolean(cut) || own !== quads
@@ -310,7 +321,8 @@ export class Judge {
     }
     // no farther than the joint reaches
     ;[x0, y0, x1, y1] = [Math.max(x0, x - reach), Math.max(y0, y - reach), Math.min(x1, x + reach), Math.min(y1, y + reach)]
-    const [nx, ny] = [Math.min(MOST, Math.ceil((x1 - x0) / CELL)), Math.min(MOST, Math.ceil((y1 - y0) / CELL))]
+    const nx = Math.min(MOST, Math.ceil((x1 - x0) / CELL))
+    const ny = Math.min(MOST, Math.ceil((y1 - y0) / CELL))
     const grid = { x0, y0, nx, ny }
     alone.lay(n, grid, changes)
     joined.lay(n, grid, changes, alone)
@@ -327,7 +339,8 @@ export class Judge {
       if (changes[a]) count = marked(A, B, a * size, size, changed, cells, count)
     }
     const goneAt = c => {
-      const [px, py] = [x0 + (c % nx + 0.5) * CELL, y0 + (Math.floor(c / nx) + 0.5) * CELL]
+      const px = x0 + (c % nx + 0.5) * CELL
+      const py = y0 + (Math.floor(c / nx) + 0.5) * CELL
       const ground = groundAt ? groundAt(px, py) : -Infinity
       for (let a = 0; a < n; a++) {
         const h = alone.z[a * size + c]
@@ -347,16 +360,20 @@ export class Judge {
         const { list: P, along, length } = joined.laid[a]
         for (let k = 0, n2 = 0; k < length; k += 12, n2 += 2) {
           // by the parapet that goes on from its ends nothing looks open
-          const [s0, s1] = [Math.max(from > 0 ? from + BESIDE : 0, along[n2]), Math.min(to - BESIDE, along[n2 + 1])]
+          const s0 = Math.max(from > 0 ? from + BESIDE : 0, along[n2])
+          const s1 = Math.min(to - BESIDE, along[n2 + 1])
           if (s1 - s0 < 0.05) continue
           const [p, q] = side ? [k + 3, k + 9] : [k, k + 6]
           const long = Math.hypot(P[q] - P[p], P[q + 1] - P[p + 1])
           if (long < 1e-3) continue
-          const [ox, oy] = [(P[q + 1] - P[p + 1]) / long * (side ? 1 : -1), -(P[q] - P[p]) / long * (side ? 1 : -1)]
+          const ox = (P[q + 1] - P[p + 1]) / long * (side ? 1 : -1)
+          const oy = -(P[q] - P[p]) / long * (side ? 1 : -1)
           const parts = Math.ceil((s1 - s0) / CELL)
           for (let i = 0; i < parts; i++) {
             const t = (s0 + (i + 0.5) * (s1 - s0) / parts - along[n2]) / (along[n2 + 1] - along[n2])
-            const [x, y, z] = [between(P[p], P[q], t), between(P[p + 1], P[q + 1], t), between(P[p + 2], P[q + 2], t)]
+            const x = between(P[p], P[q], t)
+            const y = between(P[p + 1], P[q + 1], t)
+            const z = between(P[p + 2], P[q + 2], t)
             if (!covered(joined.laid, n, a, x + 0.15 * ox, y + 0.15 * oy, z) && !covered(joined.laid, n, a, x + 0.4 * ox, y + 0.4 * oy, z)) open += (s1 - s0) / parts
           }
         }
@@ -389,12 +406,15 @@ export class Judge {
           const [p, q] = side ? [k + 3, k + 9] : [k, k + 6]
           const long = Math.hypot(P[q] - P[p], P[q + 1] - P[p + 1])
           if (long < 1e-3) continue
-          const [ox, oy] = [(P[q + 1] - P[p + 1]) / long * (side ? 1 : -1), -(P[q] - P[p]) / long * (side ? 1 : -1)]
+          const ox = (P[q + 1] - P[p + 1]) / long * (side ? 1 : -1)
+          const oy = -(P[q] - P[p]) / long * (side ? 1 : -1)
           const parts = Math.ceil(long / CELL)
           for (let i = 0; i < parts; i++) {
             const t = (i + 0.5) / parts
             if (between(along[m], along[m + 1], t) > reach) break
-            const [x, y, z] = [between(P[p], P[q], t), between(P[p + 1], P[q + 1], t), between(P[p + 2], P[q + 2], t)]
+            const x = between(P[p], P[q], t)
+            const y = between(P[p + 1], P[q + 1], t)
+            const z = between(P[p + 2], P[q + 2], t)
             let moved = true
             for (let b = 0; b < before && moved; b += 12) moved = beside(Q, side ? b + 3 : b, side ? b + 9 : b + 6, x, y) > MOVED
             if ((moved || guarded(x, y)) && !covered(joined.laid, n, a, x + 0.15 * ox, y + 0.15 * oy, z) && !covered(joined.laid, n, a, x + 0.4 * ox, y + 0.4 * oy, z)) open += long / parts

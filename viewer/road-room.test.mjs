@@ -1,106 +1,116 @@
 // Tests of viewer/road-room.js: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { JOINED, fitRoads, withPoints } from './road-room.js'
-import { KERB_M, PARAPET_M, SUNK_M, edgeStates, segmentGeometry, segmentStyle, halfWidth } from './segments.js'
+import { apart, asMapped, drawnRoads } from './road-room.js'
+import { CORRECTED } from './reader.js'
+import { drawnOfPieces } from './road-room.js'
+import { KERB_M, PARAPET_M, SUNK_M, edgeStates, segmentGeometry } from './segments.js'
 
 const UNIT = 0.1
-const BRIDGE = 1
-const WIDTH = 4
-const TRUNK = 2 // codes of the class table in reader.js
-const FOOTWAY = 11
+const [BRIDGE, WIDTH, STRUCTURE] = [1, 4, 7]
+const [TRUNK, FOOTWAY] = [2, 11] // codes of the class table in reader.js
 
-// lines along x at `y` metres: { y, code, kind, width, high, bridge, oneway, length }
+const { beside: BESIDE, width: CORRECT, shift: SHIFT, east: EAST, north: NORTH } = CORRECTED
+
+// lines of points in metres, 6.5 m up: { points, code, kind, width, high, bridge, structure, more: the spans of the corrections }
 function layerOf (lines) {
   const layer = { featureCount: lines.length, kind: [], block: [], roles: [], partOffsets: [0], vertexOffsets: [0], x: [], y: [], columns: { class: [], subclass: [], spans: [], zs: [], oneway: [] } }
-  for (const { y, code = TRUNK, kind = 1, width = 0, high = 65, bridge = true, oneway = true, length = 200 } of lines) {
+  for (const { points, code = TRUNK, kind = 1, width = 0, high = 65, bridge = true, structure = 0, more = [] } of lines) {
+    const last = points.length - 1
     layer.kind.push(kind)
     layer.block.push(0)
     layer.roles.push(0)
-    layer.x.push(0, length * 10)
-    layer.y.push(y * 10, y * 10)
+    for (const [x, y] of points) { layer.x.push(10 * x); layer.y.push(10 * y) }
     layer.vertexOffsets.push(layer.x.length)
     layer.partOffsets.push(layer.vertexOffsets.length - 1)
     layer.columns.class.push(code)
     layer.columns.subclass.push(0)
-    layer.columns.spans.push([...(bridge ? [BRIDGE, 1, 0, 1] : []), ...(width ? [WIDTH, width * 10, 0, 1] : [])])
-    layer.columns.zs.push([high, high])
-    layer.columns.oneway.push(oneway)
+    layer.columns.spans.push([...(bridge ? [BRIDGE, 1, 0, last] : []), ...(width ? [WIDTH, width * 10, 0, last] : []), ...(structure ? [STRUCTURE, structure, 0, last] : []), ...more.flat()])
+    layer.columns.zs.push(points.map(() => high))
+    layer.columns.oneway.push(kind === 1 && code === TRUNK)
   }
   return layer
 }
+const drawnOf = layer => { const [mapped, drawn] = apart(asMapped(layer)); return drawnRoads(mapped, UNIT, drawn) }
+const metres = m => Math.round(m / CORRECTED.unitM)
+const along = (y, ...xs) => (xs.length ? xs : [0, 200]).map(x => [x, y])
 
-// the edges of the band of feature f, half way along: [low y, high y] in metres
-function bandOf (layer, f) {
-  const edges = edgeStates(layer, f)
-  const v = layer.vertexOffsets[layer.partOffsets[f]] + (edges.length >> 1)
-  const style = segmentStyle(layer.kind[f], layer.columns.class[f])
-  const half = halfWidth(style, edges[edges.length >> 1], layer.columns.oneway[f])
-  return [layer.y[v] * UNIT - half, layer.y[v] * UNIT + half]
-}
-const jointOf = (layer, f) => { const bits = layer.joined.get(f); return bits ? bits[bits.length >> 1] : 0 }
-
-test('a carriageway that states the width of its whole bridge ends at the rails and the walk beside it', () => {
-  const given = layerOf([{ y: -5.6, width: 30.5 }, { y: 0.3, kind: 2, code: 3, oneway: false }, { y: -12.1, code: FOOTWAY, oneway: false }])
+test('a line is drawn where the file has corrected it, and the layer of the data stays as it is', () => {
+  const given = layerOf([{ points: along(0, 0, 20, 40, 60), width: 9, more: [[CORRECT, 72, 1, 2], [SHIFT, metres(-1.2), 0, 1], [SHIFT, metres(0.4), 1, 3], [EAST, metres(0.5), 3, 3], [NORTH, metres(-0.2), 3, 3]] }, { points: along(40, 0, 20), more: [[CORRECT, 65, 0, 0], [SHIFT, metres(-0.7), 0, 0]] }, { points: [[0, 90], [20, 90], [20, 70]], more: [[SHIFT, metres(1), 0, 0], [NORTH, metres(0.3), 0, 0]] }])
   const before = JSON.stringify(given)
-  const fit = fitRoads(given, UNIT)
+  const drawn = drawnOf(given)
   assert.equal(JSON.stringify(given), before)
-  const [low, high] = bandOf(fit, 0)
-  assert.ok(low > -12.1 && low < -11, `south edge at ${low}`)
-  assert.ok(high > -2.1 && high < -0.7, `north edge at ${high}`)
-  assert.equal(jointOf(fit, 0), (JOINED.left + JOINED.right) * (1 + JOINED.up))
-  assert.equal(jointOf(fit, 2) & JOINED.left, JOINED.left)
+  const round = list => Array.from(list, v => +v.toFixed(3))
+  // two stretches, the second from the vertex the first ends at on; the whole line to its right; and round a corner; a single vertex goes on from there
+  assert.deepEqual(round(drawn.x), [0, 200, 400, 605, 0, 200, 0, 207.071, 210])
+  assert.deepEqual(round(drawn.y), [-12, 4, 4, 2, 393, 393, 913, 907.071, 700])
+  assert.deepEqual([0, 1].map(f => edgeStates(drawn, f).map(s => s.width)), [[9, 7.2, 9], [6.5]])
 })
 
-test('two carriageways with water between them stay two decks', () => {
-  const fit = fitRoads(layerOf([{ y: -10, width: 8 }, { y: 10, width: 8 }]), UNIT)
-  assert.deepEqual([bandOf(fit, 0), bandOf(fit, 1)], [[-14, -6], [6, 14]])
-  assert.deepEqual([jointOf(fit, 0), jointOf(fit, 1)], [0, 0])
+test('between two stretches a line goes over from the shift of the one to that of the other', () => {
+  // along a straight way with a vertex at 10, 40 and 60 m of 100; over the two points along a deck of 80 m; and a whole line
+  const drawn = drawnOf(layerOf([{ points: along(0, 0, 10, 40, 60, 100), more: [[SHIFT, metres(2), 0, 0], [SHIFT, metres(1), 3, 3], [SHIFT, 0, 4, 4]] }, { points: along(50, 0, 80), more: [[SHIFT, metres(-1), 0, 0], [SHIFT, metres(1), 3, 3]] }, { points: along(90, 0, 40, 80), more: [[SHIFT, metres(3), 0, 0]] }]))
+  assert.deepEqual(Array.from(drawn.y, v => +v.toFixed(3)), [20, 18.333, 13.333, 10, 0, 490, 496.667, 503.333, 510, 930, 930, 930])
 })
 
-test('a bridge has the width the file gives it, and two that would lie over one another meet between their lines', () => {
-  assert.deepEqual(bandOf(fitRoads(layerOf([{ y: 0, width: 17.3 }]), UNIT), 0), [-8.65, 8.65])
-  const fit = fitRoads(layerOf([{ y: -5, width: 14 }, { y: 5, width: 14 }]), UNIT)
-  assert.ok(Math.abs(bandOf(fit, 0)[1] - bandOf(fit, 1)[0]) < 0.15, `${bandOf(fit, 0)} ${bandOf(fit, 1)}`)
-  assert.ok(Math.abs(bandOf(fit, 0)[1]) < 0.15)
+test('the pieces a line has in tiles are drawn as the whole of it', () => {
+  // a line of 80 m, a point at 30 m; cut at 50 m, where the cut puts a point into the first piece and the second begins
+  const line = { parts: [[[0, 300, 800], [0, 0, 0]]], spans: [], zs: [] }
+  const first = { parts: [[[0, 300, 500], [0, 0, 0]]], spans: [], zs: [], drawn: [CORRECT, 90, 0, 0, SHIFT, 100, 0, 0, SHIFT, 40, 1, 1, SHIFT, 24, 2, 2] }
+  const second = { parts: [[[500, 800], [0, 0]]], spans: [], zs: [], drawn: [CORRECT, 90, 0, 0, SHIFT, 24, 0, 0] }
+  assert.deepEqual(drawnOfPieces([first, second], line, UNIT), [CORRECT, 90, 0, 2, SHIFT, 100, 0, 0, SHIFT, 40, 1, 1, SHIFT, 24, 2, 2])
+  // the same on a deck of 80 m in three parts of its own, whose pieces have two and one
+  const deck = [BRIDGE, 0, 0, 1]
+  const whole = { parts: [[[0, 800], [0, 0]]], spans: deck, zs: [65, 65] }
+  const pieces = [{ parts: [[[0, 533], [0, 0]]], spans: deck, zs: [65, 65], drawn: [BESIDE, 1, 0, 0, SHIFT, 30, 0, 0] }, { parts: [[[533, 800], [0, 0]]], spans: deck, zs: [65, 65], drawn: [SHIFT, 30, 0, 0] }]
+  assert.deepEqual(drawnOfPieces(pieces, whole, UNIT), [BESIDE, 1, 0, 2, SHIFT, 30, 0, 0])
+  // what is said of each piece as a whole is said of the line; but not where one has more to say
+  const all = [CORRECT, 90, 0, 0, SHIFT, 24, 0, 0]
+  assert.deepEqual(drawnOfPieces([{ ...first, drawn: all }, second], line, UNIT), all)
+  assert.deepEqual(drawnOfPieces([{ ...first, drawn: all }, { ...second, drawn: [CORRECT, 90, 0, 0] }], line, UNIT), [CORRECT, 90, 0, 2, SHIFT, 24, 0, 1])
+  // nothing is drawn otherwise of a line of which nothing is said
+  assert.deepEqual(drawnOfPieces([{ ...first, drawn: null }, { ...second, drawn: [] }], line, UNIT), [])
 })
 
-test('a walk beside the roadway on one bridge joins it, one a level higher does not', () => {
-  const near = fitRoads(layerOf([{ y: 0, width: 17.3 }, { y: 13, width: 2, code: FOOTWAY, oneway: false }]), UNIT)
-  assert.ok(jointOf(near, 0) && jointOf(near, 1))
-  assert.ok(bandOf(near, 1)[0] - bandOf(near, 0)[1] < 0.15, `${bandOf(near, 0)} ${bandOf(near, 1)}`)
-  const over = fitRoads(layerOf([{ y: 0, width: 17.3 }, { y: 13, width: 2, code: FOOTWAY, oneway: false, high: 130 }]), UNIT)
-  assert.equal(jointOf(over, 1), 0)
+test('no line, width or edge is made otherwise where the file has corrected nothing', () => {
+  // two carriageways that state the width of the whole bridge, a walk and rails close beside them, a road that turns back beside itself
+  const lines = [{ points: along(-5), width: 30 }, { points: along(5), width: 30 }, { points: along(12), code: FOOTWAY }, { points: along(-9), kind: 2, code: 3 }, { points: [[0, 90], [100, 90], [104, 94], [100, 98], [0, 98]], bridge: false, high: 0 }]
+  const given = layerOf(lines)
+  // (without `asMapped`, as of a file that has no corrections)
+  for (const drawn of [drawnRoads(given, UNIT)]) {
+    assert.deepEqual([...drawn.x], given.x)
+    assert.deepEqual([...drawn.y], given.y)
+    assert.deepEqual([...drawn.columns.spans], given.columns.spans)
+    assert.deepEqual([...drawn.vertexOffsets], given.vertexOffsets)
+    assert.equal(drawn.joined.size, 0)
+  }
 })
 
-test('a deck high above another road keeps its width', () => {
-  const fit = fitRoads(layerOf([{ y: 0, width: 20, high: 200 }, { y: 6, high: 0, bridge: false }]), UNIT)
-  assert.deepEqual(bandOf(fit, 0), [-10, 10])
+test('the edges beside which a deck goes on are those the file names', () => {
+  const drawn = drawnOf(layerOf([{ points: along(0, 0, 40, 80, 120), more: [[BESIDE, CORRECTED.left * (1 + CORRECTED.up), 0, 2], [BESIDE, CORRECTED.right, 2, 3]] }, { points: along(40, 0, 20), more: [[BESIDE, 1, 0, 0]] }]))
+  assert.deepEqual([...drawn.joined], [[0, Uint8Array.of(5, 5, 2)], [1, Uint8Array.of(1)]])
+  assert.deepEqual(edgeStates(drawn, 0).map(s => s.joined), [5, 5, 2])
 })
 
-test('on the ground a road gives way to its neighbour, a road alone keeps the width it states', () => {
-  const ground = { bridge: false, high: 0, width: 30 }
-  const fit = fitRoads(layerOf([{ y: -6, ...ground }, { y: 6, ...ground }, { y: 500, ...ground }]), UNIT)
-  assert.ok(bandOf(fit, 0)[1] < 6 && bandOf(fit, 1)[0] > -6)
-  assert.deepEqual(bandOf(fit, 2), [485, 515])
-  assert.equal(fit.counts.narrowed, 2)
-  assert.equal(fit.joined.size, 0)
-})
-
-test('points come only on long edges of decks off the ground, with their heights and spans', () => {
-  const layer = layerOf([{ y: 0, width: 8, length: 120 }, { y: 50, bridge: false, high: 0 }, { y: 90, high: 0 }])
-  layer.columns.zs[0] = [0, 80]
-  const out = withPoints(layer, UNIT)
-  assert.deepEqual([...out.x.slice(0, 5)], [0, 300, 600, 900, 1200])
-  assert.deepEqual(out.columns.zs[0], [0, 20, 40, 60, 80])
-  assert.deepEqual(out.columns.spans[0], [BRIDGE, 1, 0, 4, WIDTH, 80, 0, 4])
-  assert.deepEqual([...out.vertexOffsets], [0, 5, 7, 9])
+test('a walk stands on the ground of the road on whose deck it lies, by the places of the data', () => {
+  const walk = more => ({ points: along(12, 10, 50), code: FOOTWAY, ...more })
+  const road = { points: along(0, 0, 40, 80, 120), width: 20, more: [[SHIFT, metres(3), 0, 0]] }
+  const ridesOf = (...lines) => drawnOf(layerOf(lines)).rides
+  const rides = ridesOf(road, walk())
+  assert.deepEqual([...rides.keys()], [4, 5])
+  assert.deepEqual(rides.get(4), [0, 0, 0.25])
+  assert.deepEqual(rides.get(5), [0, 1, 0.25])
+  // not where it lies higher, off by itself, or on the ground
+  for (const other of [{ high: 130 }, { points: along(40) }, { bridge: false, high: 0 }]) assert.equal(ridesOf(road, walk(other)).size, 0)
+  // two carriageways of a bridge of a known kind stand on the ground of the longer one
+  const known = [{ points: along(0, 0, 40), structure: 3 }, { points: along(12, 5, 35), structure: 3 }]
+  assert.deepEqual([...ridesOf(...known).values()].map(([f]) => f), [0, 0])
+  assert.equal(ridesOf(known[0], { ...known[1], structure: 4 }).size, 0)
 })
 
 test('where decks join stands a kerb or nothing, on the open side a parapet; the carriageway lies lower', () => {
-  const layer = layerOf([{ y: 0 }])
-  const tops = joined => {
-    const { bodies } = segmentGeometry(joined === undefined ? layer : { ...layer, joined: new Map([[0, Uint8Array.of(joined)]]) }, [0], UNIT)
+  const tops = bits => {
+    const { bodies } = segmentGeometry(drawnOf(layerOf([{ points: along(0, 0, 20), more: bits ? [[BESIDE, bits, 0, 0]] : [] }])), [0], UNIT)
     const { positions } = bodies
     let left = -Infinity; let right = -Infinity
     for (let i = 0; i < positions.length; i += 3) {
@@ -109,34 +119,11 @@ test('where decks join stands a kerb or nothing, on the open side a parapet; the
     }
     return [left, right]
   }
-  const open = tops()
+  const open = tops(0)
   assert.ok(Math.abs(open[0] - open[1]) < 1e-4)
-  const kerb = tops(JOINED.left)
+  const kerb = tops(CORRECTED.left)
   assert.ok(Math.abs(open[0] - kerb[0] - (PARAPET_M - KERB_M + SUNK_M)) < 0.02, `${open} ${kerb}`)
-  const under = tops(JOINED.left * (1 + JOINED.up))
+  const under = tops(CORRECTED.left * (1 + CORRECTED.up))
   assert.ok(under[0] < kerb[0])
   assert.ok(Math.abs(under[1] - kerb[1]) < 1e-4)
-})
-
-// a road of the class trunk, both ways, up a slope in turns whose stretches lie `apart` metres from one another
-const turns = apart => {
-  const layer = layerOf([{ y: 0, bridge: false, high: 0, oneway: false }])
-  const points = [[0, 0], [100, 0], [100 + apart / 2, apart / 2], [100, apart], [0, apart], [-60, 60 + apart]]
-  Object.assign(layer, { x: points.map(p => 10 * p[0]), y: points.map(p => 10 * p[1]), vertexOffsets: [0, points.length] })
-  layer.columns.zs = [points.map(() => 0)]
-  return layer
-}
-
-test('a road that runs back beside itself in tight turns is as narrow as they leave it room, all of it', () => {
-  const wide = 2 * halfWidth(segmentStyle(1, TRUNK), { width: 0 }, false)
-  const widths = layer => edgeStates(fitRoads(layer, UNIT), 0).map(s => s.width)
-  assert.deepEqual(widths(turns(wide - 3)), new Array(5).fill(wide - 5))
-  // but never narrower than half its class, and as wide as ever where it has room
-  assert.deepEqual(widths(turns(4)), new Array(5).fill(wide / 2))
-  assert.deepEqual(widths(turns(wide + 3)), new Array(5).fill(0))
-  // stretches of a bridge lie above one another
-  const bridge = turns(wide - 3)
-  bridge.columns.spans[0] = [BRIDGE, 1, 0, 5]
-  bridge.columns.zs = [[65, 65, 65, 65, 65, 65]]
-  assert.ok(widths(bridge).every(width => width === 0 || width >= wide))
 })

@@ -1,20 +1,24 @@
 //! Roads and rail over, on and under the ground: made-up lines and the golden files.
 use anyhow::Result;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 use terrabake_glb::{
-    Cancel, City, Layer,
+    Cancel, City, Layer, buildings,
     city::Terrain,
     decks::layers,
     drape::Ground,
     ground::{Area, Openings},
     lines::{self, outline},
-    mesh::Paint,
+    mesh::{Mesh, Paint},
     roads::Roads,
     rules,
 };
 use terrabake_reader::{Part, Q, Road, Row};
 
+mod corrected;
 mod viewer;
 
 const PRIMARY: u8 = 3;
@@ -62,7 +66,7 @@ fn city(rows: Vec<Row>, slope: Option<fn(f64, f64) -> f64>) -> City {
             .collect(),
         anchors: Default::default(),
     });
-    City::of_rows(header, rows, terrain).expect("a made-up map")
+    corrected::city(header, rows, terrain)
 }
 
 fn roads(city: &City) -> Roads {
@@ -109,27 +113,24 @@ fn area(ring: &[[f64; 2]]) -> f64 {
 
 #[test]
 fn ribbon_on_the_ground() -> Result<()> {
-    let line = row(
-        1,
-        PRIMARY,
-        &along(&[0, 10, 20, 30, 40, 50]),
-        &[rules::span::WIDTH, 75, 2, 4],
-        &[],
-    );
-    let city = city(vec![line], None);
+    // two streets of a class 14 m wide that go on in one another, of which the file states less
+    let stated = |points: &[[i32; 2]], width: i32| {
+        let last = points.len() as i32 - 1;
+        let spans = [rules::span::WIDTH, width, 0, last];
+        row(1, PRIMARY, points, &spans, &[])
+    };
+    let wide = stated(&along(&[0, 10, 20]), 75);
+    let narrow = stated(&along(&[20, 30, 40, 50]), 55);
+    let city = city(vec![wide, narrow], None);
     let areas = ribbons(&city)?;
-    // the class is 14 m wide, the file states 7.5 m for the middle
-    let sizes: Vec<f64> = areas.iter().map(|a| area(&a.rings[0])).collect();
-    let strips = [sizes[0], sizes[1], sizes[6]];
-    for (size, wanted) in strips.into_iter().zip([20. * 14., 20. * 7.5, 10. * 14.]) {
-        assert!(near(size, wanted), "{sizes:?}");
+    let mut sizes: Vec<f64> = areas.iter().map(|a| area(&a.rings[0])).collect();
+    sizes.sort_by(f64::total_cmp);
+    // the narrower one begins as wide as the other and comes down to its width by a metre on either side in two: a wedge
+    // beside its end
+    assert_eq!(sizes.len(), 4, "{sizes:?}");
+    for (size, wanted) in sizes.iter().zip([1., 1., 20. * 7.5, 30. * 5.5]) {
+        assert!(near(*size, wanted), "{sizes:?}");
     }
-    // which comes down to its width by a metre on either side in two: a wedge beside each of its ends
-    assert_eq!(sizes.len(), 7);
-    assert!(
-        sizes[2..6].iter().all(|size| near(*size, 3.25 * 6.5 / 2.)),
-        "{sizes:?}"
-    );
     assert!(areas.iter().all(|a| a.paint
         == Paint {
             colour: [246, 200, 110],
@@ -139,7 +140,7 @@ fn ribbon_on_the_ground() -> Result<()> {
     assert!(layer.patches.is_empty() && openings.is_empty());
     assert_eq!(
         (layer.name, layer.drawn, layer.left_out.len()),
-        ("segments", 1, 0)
+        ("segments", 2, 0)
     );
     Ok(())
 }
@@ -400,14 +401,20 @@ fn piers_keep_off_the_street_below() {
     let street = row(1, RESIDENTIAL, &[[600, -300], [600, 300]], &[], &[]);
     let (layer, _) = decks(&city(vec![deck, street], None));
     let sides = faces(&layer, rules::PIER_COLOUR);
-    assert_eq!(sides.len(), 2 * 4 * 2); // at 30 m and at 90 m; the one at 60 m would stand on the street
+    // at 30 m and at 90 m, the one at 60 m would stand on the street: a column and a head on it, closed below
+    assert_eq!(sides.len(), 2 * (4 + 5) * 2);
+    let (under, head) = (10. - rules::DECK_THICKNESS_M, 1.2);
     for (at, out, _) in &sides {
         let middle = if at[0][0] < 60. { 30. } else { 90. };
         assert!((at[0][0] - middle) * out[0] >= 0. && at[0][2] * out[2] >= 0.);
-        assert!(
-            at.iter()
-                .all(|p| near(p[1], 0.) || near(p[1], 10. - rules::DECK_THICKNESS_M))
-        );
+        assert!(out[1] <= 0.);
+        let foot = at.iter().any(|p| near(p[1], 0.));
+        let across = at.iter().map(|p| p[2].abs()).fold(0., f64::max);
+        for p in at {
+            assert!(near(p[1], under - head) || near(p[1], if foot { 0. } else { under }));
+        }
+        // the head reaches to the edges of the deck, the column does not
+        assert!(near(across, if foot { 2.8 } else { 7. }), "{across}");
     }
     // none under a deck whose underside is no more than 3 m high
     let low = row(
@@ -418,6 +425,73 @@ fn piers_keep_off_the_street_below() {
         &[40, 40],
     );
     assert!(faces(&decks(&city(vec![low], None)).0, rules::PIER_COLOUR).is_empty());
+}
+
+#[test]
+fn rails_above_a_street_with_a_trench_stand_on_frames() {
+    let street = |z: i32| {
+        let side = |y: i32| {
+            let line = [[0, y], [2000, y]];
+            row(1, RESIDENTIAL, &line, &[], &[])
+        };
+        let trench = row(1, PRIMARY, &along(&[0, 200]), &[], &[z, z]);
+        let bridge = [rules::span::BRIDGE, 0, 0, 1];
+        let rails = row(2, STANDARD_GAUGE, &along(&[0, 200]), &bridge, &[200, 200]);
+        decks(&city(vec![rails, trench, side(140), side(-140)], None)).0
+    };
+    // the trench 7 m to either side, a gap, and a carriageway of 7 m behind it
+    let kerb = 14. + 3.5;
+    let under = 20. - rules::DECK_THICKNESS_M;
+    let layer = street(-60);
+    let of = faces(&layer, rules::PIER_COLOUR);
+    let beams: Vec<_> = of
+        .iter()
+        .filter(|(at, ..)| at.iter().all(|p| p[1] > 1.))
+        .collect();
+    // four sides, the underside and the top, for it reaches far beyond the deck; every 30 m
+    assert_eq!(beams.len(), 7 * 12);
+    for (at, ..) in &beams {
+        assert!(at.iter().all(|p| p[1] <= under + 1e-6));
+        assert!(at.iter().all(|p| p[2].abs() > kerb + 2.2));
+    }
+    // the columns behind the kerbs alone, none in the street
+    let columns = of
+        .iter()
+        .filter(|(at, ..)| at.iter().any(|p| near(p[1], 0.)));
+    assert_eq!(columns.clone().count(), 7 * 2 * 8);
+    for (at, ..) in columns {
+        assert!(at.iter().all(|p| (kerb..kerb + 3.3).contains(&p[2].abs())));
+    }
+    // over a street on the ground there is none
+    let level = street(0);
+    let wide = |(at, ..): &([[f64; 3]; 3], [f64; 3], bool)| at.iter().any(|p| p[2].abs() > 7.);
+    assert!(!faces(&level, rules::PIER_COLOUR).iter().any(wide));
+}
+
+#[test]
+fn rails_stand_farther_apart_above_a_street_than_on_their_own_ground() {
+    // how far along the columns stand under rails 300 m long, with a carriageway so far to either side
+    let columns = |sides: &[i32]| {
+        let side = |&y: &i32| row(1, RESIDENTIAL, &[[0, y], [3000, y]], &[], &[]);
+        let bridge = [rules::span::BRIDGE, 0, 0, 1];
+        let rails = row(2, STANDARD_GAUGE, &along(&[0, 300]), &bridge, &[140, 140]);
+        let rows = std::iter::once(rails).chain(sides.iter().map(side));
+        let (layer, _) = decks(&city(rows.collect(), None));
+        let mut at: Vec<_> = faces(&layer, rules::PIER_COLOUR)
+            .iter()
+            .filter(|(at, ..)| at.iter().any(|p| near(p[1], 0.)))
+            .map(|(at, ..)| (at.iter().map(|p| p[0]).sum::<f64>() / 3. / 3.).round() as i32)
+            .collect();
+        at.dedup();
+        at.sort_unstable();
+        at.dedup();
+        at
+    };
+    // the carriageways, 7 m wide, reach beneath the track or end beside it
+    let (above, beside) = (columns(&[50, -50]), columns(&[90, -90]));
+    assert_eq!(above.len(), 10, "{above:?}");
+    assert_eq!(beside, columns(&[]));
+    assert_eq!(beside.len(), 25, "{beside:?}");
 }
 
 #[test]
@@ -586,6 +660,25 @@ fn golden_file() -> Result<()> {
     Ok(())
 }
 
+/// The faces that close the houses over a street from beneath: the library has them with the houses, the viewer among its bodies.
+fn undersides(city: &City) -> Vec<viewer::Triangle> {
+    let (ground, cancel) = (Ground::new(city), Cancel::new());
+    let roads = roads(city);
+    let houses = buildings::layer(city, &roads.decks, &ground, &cancel).expect("houses");
+    let of = |mesh: &Mesh| {
+        let shades = mesh.shades.clone().unwrap_or_default();
+        let own = mesh.triangles.iter();
+        let own = own.filter(|t| shades[t[0] as usize] == rules::CONCRETE);
+        let corners = |t: &[u32; 3]| t.map(|k| mesh.places[k as usize]);
+        own.map(|t| viewer::Triangle {
+            corners: corners(t),
+            colour: rules::CONCRETE,
+        })
+        .collect::<Vec<_>>()
+    };
+    houses.patches.iter().flat_map(|p| of(&p.mesh)).collect()
+}
+
 /// Whether everything the viewer's own steps make of the decks, ramps, trenches and portals of a map is where
 /// the library has it: how many triangles there are; none where Node is missing.
 fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Result<Option<usize>> {
@@ -616,7 +709,29 @@ fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Result<Option<usize
     // viewer leaves the end of a trench open where nothing goes on
     let mut only = large(found.only_ours, 1e-2);
     only.retain(|t| t.colour != rules::TRENCH);
-    let missing = large(found.only_theirs, 1e-2);
+    // the undersides are cut into other triangles, over the same corners
+    let below = undersides(&city);
+    let corner = |p: &[f64; 3]| p.map(|v| (v * 100.).round() as i64);
+    let known: HashSet<[i64; 3]> = below.iter().flat_map(|t| &t.corners).map(corner).collect();
+    // a centimetre more or less, for the last bits
+    let there = |p: &[f64; 3]| {
+        (0..27).any(|k| {
+            let step = [k / 9, k / 3 % 3, k % 3];
+            let at = corner(p);
+            known.contains(&[0, 1, 2].map(|c| at[c] + step[c] - 1))
+        })
+    };
+    let (faces, missing): (Vec<_>, Vec<_>) = found
+        .only_theirs
+        .into_iter()
+        .partition(|t| t.colour == rules::CONCRETE && t.corners.iter().all(there));
+    let sum = |list: &[viewer::Triangle]| list.iter().map(area).sum::<f64>();
+    let (own_faces, their_faces) = (sum(&below), sum(&faces));
+    assert!(
+        (own_faces - their_faces).abs() <= 1e-3 * own_faces,
+        "undersides: {own_faces} m2 here, {their_faces} m2 in the viewer"
+    );
+    let missing = large(missing, 1e-2);
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     assert!(
         only.is_empty() && missing.is_empty(),
@@ -641,7 +756,7 @@ fn beside_the_viewer(file: &Path, terrain: Option<&Path>) -> Result<Option<usize
         stood.only_theirs.first()
     );
     println!(
-        "{name}, terrain {}: {} triangles, at most {:.6} m off, {} piers",
+        "{name}, terrain {}: {} triangles, at most {:.6} m off, {} piers, {own_faces:.0} m2 under houses",
         terrain.is_some(),
         found.same,
         found.farthest,

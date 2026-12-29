@@ -77,13 +77,20 @@ impl Areas {
     pub fn water(city: &City) -> Option<Self> {
         Self::of(city, city.layer("water_areas"))
     }
-    /// The houses near some boxes, each its lowest and its highest corner in metres; none where there are none.
-    pub fn houses(city: &City, near: impl Iterator<Item = [[f64; 2]; 2]>) -> Option<Self> {
+    /// The houses near some boxes, each its lowest and its highest corner in metres, but for those `left_out` by their numbers;
+    /// none where there are none.
+    pub fn houses(
+        city: &City,
+        near: impl Iterator<Item = [[f64; 2]; 2]>,
+        left_out: &HashSet<usize>,
+    ) -> Option<Self> {
         let near: HashSet<[i64; 2]> = near
             .flat_map(|[low, high]| squares(low, high, SQUARE_M))
             .collect();
         let size = SQUARE_M / city.unit;
-        let rows = city.layer("buildings").filter(|row| {
+        let rows = city.layer("buildings").enumerate();
+        let rows = rows.filter(|(n, _)| !left_out.contains(n));
+        let rows = rows.map(|(_, row)| row).filter(|row| {
             let mut points = row.points().map(|q| city.units(q));
             points.next().is_some_and(|first| {
                 let (low, high) = points.fold((first, first), |(low, high), p| {

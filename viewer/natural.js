@@ -8,7 +8,7 @@ import { mix32 } from './green.js'
 import { landKind, paintsOf } from './paints.js'
 import { FACTS } from './blocks.js'
 import { alongLongestEdge } from './mesh.js'
-import { Squares } from './raster.js'
+import { Squares, eachEdge, edgeReach } from './raster.js'
 
 // ------------------------------------------------------------------ colours
 
@@ -55,13 +55,19 @@ export const NATURAL_FACE = [132, 129, 122]
 export const MARKS = { none: 0, road: 1, rail: 2, stairs: 3, plot: 3, bays: 1, slabs: 2 }
 const MARKED = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary'])
 export const marked = ([r, g, b], mark) => [r, g, (b & 252) | mark]
+// A road's colour, whose lowest bit of green says that it runs in one direction: between its lanes are dashes alone.
+const oneWay = ([r, g, b], is) => [r, (g & 254) | (is ? 1 : 0), b]
+/** Whether the lane lines of a road are painted. */
+export const hasLanes = ({ name, group }) => group === 'road' && MARKED.has(name)
 
 /** The options of segments.js for the look; `high`: a map of mountains. */
 export function ribbonLook (high) {
   return {
-    colour: style => style.group === 'rail'
+    colour: (style, oneway) => style.group === 'rail'
       ? marked(NATURAL_RAIL, MARKS.rail)
-      : marked((high && TRAILS[style.name]) || NATURAL_ROADS[style.name] || NATURAL_ROADS.unknown, MARKED.has(style.name) ? MARKS.road : style.name === 'steps' ? MARKS.stairs : MARKS.none),
+      : hasLanes(style)
+        ? oneWay(marked(NATURAL_ROADS[style.name], MARKS.road), oneway)
+        : marked((high && TRAILS[style.name]) || NATURAL_ROADS[style.name] || NATURAL_ROADS.unknown, style.name === 'steps' ? MARKS.stairs : MARKS.none),
     // the ballast of tracks side by side meets; the rails of a track 4 m away stay clear
     half: (style, half) => (style.group === 'rail' ? half + 0.9 : half),
     // the sides of raised tracks are of the ballast's tone, so that a yard reads as one
@@ -124,9 +130,9 @@ export function landTurn (layer, unit) {
  * ground are drawn without it. */
 export function naturalPaints (high) {
   const { colour, body } = ribbonLook(high)
-  return paintsOf(({ name, colour: plain, land, style, part }) => {
+  return paintsOf(({ name, colour: plain, land, style, part, oneway }) => {
     if (part?.group) return body(plain, part)
-    if (style) return colour(style)
+    if (style) return colour(style, oneway)
     if (land) return NATURAL_LAND[land].map((c, k) => (k < 2 ? c & 252 : c))
     return name === 'face' ? NATURAL_FACE : plain
   })
@@ -437,6 +443,11 @@ export function siteWoods (extent, unit, { green, surfaces, water, buildings, ri
   for (let f = 0; green && f < green.featureCount; f++) if (isForest(f)) forests.add(boxOf(green, f))
   const beside = metres => (layer, f) => forests.besideFeature(layer, f, unit, metres)
   const free = cover(raster, surfaces?.layer, unit, wood.slice(), surfaces?.keep, 0)
+  // nor does a trunk stand in a cell that a paved area begins in
+  const rim = edgeReach(raster.cell)
+  for (let f = 0; surfaces && f < surfaces.layer.featureCount; f++) {
+    if (surfaces.keep(f) && beside(rim)(surfaces.layer, f)) eachEdge(surfaces.layer, f, unit, (x1, y1, x2, y2) => raster.stroke(free, x1, y1, x2, y2, rim))
+  }
   const narrow = half => half * unit <= 1.6
   // five numbers a line
   const near60 = ribbons(beside(60))

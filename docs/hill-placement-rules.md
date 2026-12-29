@@ -1,7 +1,7 @@
 # Houses, streets and water on hills: rules by case
 
 How houses, streets, banks and water sit on sloping ground in the viewer and in the GLB export, and why. The rules
-rest on fourteen hillside places compared with photographs (section 5) and on counts over eleven baked maps.
+rest on 28 hillside places compared with photographs (section 5) and on counts over eleven baked maps.
 
 How things are drawn is in [viewer-drawing.md](viewer-drawing.md), section "Terrain". Bridges, junctions and widths of
 roads are in [road-construction-rules.md](road-construction-rules.md).
@@ -17,7 +17,9 @@ welcome, and a rough likeness is enough.
 ## 1. What the photographs show
 
 1. **A house on a slope keeps its storeys.** Its foot goes down to the low side, and on the high side at least one
-   storey stands above the street. The roof is level.
+   storey stands above the street. The roof is level. Its rows of windows are level too, and under the lowest one stands a
+   blank base, often of stone, that grows down the slope from nothing to at most about a storey. Where there is room for more,
+   the front to the low side has a storey more, with windows.
 2. **Houses climb a street in steps.** Each has its own floor and roof line. No row leans.
 3. **A street is level across and even along**, and its sidewalks climb with it.
 4. **Between a street and the ground beside it** there is a short slope or a stone wall, and often nothing at all. In a
@@ -96,14 +98,25 @@ lies between. The terrain file stays as it is.
 - **What the height counts from:** a height that is known counts from the foot. One that the file only assumes (the class of
   the building or nothing says how high it is) counts from the middle between the lowest and the highest ground, once
   that rises by more than 2 m: nobody measured it, and the fronts then show about the storeys the photographs show.
-- **A bridge is no hill:** ground within 8 m of a deck does not count as the highest, for an elevation model may have kept the bridge as a ridge.
+- **A bridge is no hill:** ground within 8 m of a deck does not count as the highest, for an elevation model may have
+  kept the bridge as a ridge.
 - **Rows of houses** need nothing more: each outline has its own foot, so they climb in steps.
-- A lifted house has windows over its whole height. Its kind of front and of roof is that of the height in the file.
+- **Base:** where the slope makes a house higher over its foot than the file says, the wall has as many storeys with windows
+  as there is room for, counted from the roof down. What is left under the lowest one, of what the slope has added, is a base
+  without windows, less than a storey high: of stone in the natural look, a shade darker in the model look. Each look counts
+  with its own storeys, 2.8 to 5 m high by the kind of the house. The plain look, and with it the GLB, has no windows and no
+  base. On level ground, and where a known height clears the hill by itself, nothing is added and there is none.
+- Its kind of front and of roof is that of the height in the file.
 
 **Special case, a building that climbs in steps.** Where the ground rises by more than 12 m under one outline and the
 building is less than half as high as that, one level roof makes a tower of eight to twelve storeys. Such a building is
 cut across the slope into two to five houses, each of which climbs about 6 m and is at least 6 m deep. It is one house in
 nine in Positano, one in a hundred in Porto, one in Boston and none in Osaka.
+
+- A cut parts the building only where it runs inside it: a yard, closed or open to one side, stays open, and no wall crosses it.
+- Where two of the houses meet, the higher one alone has a wall, down to the roof of the lower one and behind it.
+- A piece less than 1.5 m wide on the mean is no house of its own: it goes with the neighbour it hangs on most. Only a
+  building thin all over, a wall for example, keeps such pieces.
 
 ### H3. A street on a slope
 
@@ -111,8 +124,31 @@ nine in Positano, one in a hundred in Porto, one in Boston and none in Osaka.
 - **Even along:** its height is that of the terrain, evened out over 20 m to each side, so that small bumps of the elevation
   model do not show. A real crest stays, a little rounder.
 - **Its walks belong to it:** they lie on the ground it has shaped.
-- **Where streets meet** they have one height.
+- **Where streets meet** they have one height. A side street comes into one that climbs with both its corners at the
+  height the road has there, one higher than the other, and is level across again some metres farther on. A street too
+  short for that keeps its own height.
 - **Stairs, paths and trails shape nothing.** They climb by themselves, whatever the ground does.
+
+**Special case, humps and pits at a bridge.** An elevation model may have kept a part of a bridge, and the street or the tracks
+beneath climb into its underside; or it has the cutting beneath a road that the map does not call a bridge, and the
+road drops into it. Within 150 m of the place where a deck begins, and beneath one, a hump or a pit is taken out when both its
+sides are steeper than 1 in 5, it is at least 1.5 m high or deep and at most 160 m wide, as is that of a crossing on a wide bridge: from one rim to the other the way goes
+straight on. No street is built so, while a real crest or an underpass has longer sides. Where another way runs over the hump
+evenly, at 30 degrees to it or more, it stays: a railway on its bank would else drop into the street that passes beneath, for the map has both on the
+ground there. A track beside another, whose line begins on the same hump, does not hold it. The bridge
+stays where it stands: its ends keep their height.
+
+**Special case, the bank before a bridge.** The end of a bridge is seldom mapped to the metre, and elevation data have no
+walls but slopes: the last metres of the street before a bridge then lie on the slope of the cut, and tied to the
+ground there the deck would hang down at that end. So a way that falls by more than 1 in 10 within the last 25 m before a
+deck, by a metre or more, and does not fall so before, goes on at the height at which it began to: the ground beneath it is
+raised as an abutment is. This holds for streets, rails and walks. Not where another street lies more than a metre lower beside it
+there, which the bank would cover; and a way that falls for longer is a slope. Beneath the last 25 m of a street before a deck the
+bank beside a water stands at the height of the street (H5 lowers it elsewhere), and the ground is drawn through the street there
+in flat country too: else the shadow of the deck would fall on the low ground and be painted across the road.
+
+**Special case, a bridge over a cut.** Where the elevation data have the cut that a bridge crosses, the bridge does not climb over it a
+second time: it lies as level as its streets, and only as much higher as the room beneath asks for where the cut is not deep enough.
 
 **Special case, a road that turns back beside itself.** In the turns of a mountain pass two stretches of one road lie nearer to
 one another than its class is wide, and the wall of the upper one would stand on the lower one. Such a road is as narrow as
@@ -123,6 +159,7 @@ at Stelvio 6.9 m for 12 m. Two stretches count when 60 m of road or more lie bet
 ### H4. Between a street and the ground
 
 - **Mostly nothing:** the ground itself is the slope, over the 6 m of H1.
+- **No wall stands in a mouth**, where another street, a drive or a walk comes in.
 - **A step of 0.5 m or more** that is left beside a street is closed by an upright wall. In the natural look it is of light grey
   stone in courses.
 - **Beside a path, a flight of stairs or a track** the natural and the model look draw a wall from 3 m on only: nobody builds
@@ -138,8 +175,13 @@ at Stelvio 6.9 m for 12 m. Two stretches count when 60 m of road or more lie bet
   one farther up. If all of them lie within 2 m, the water is level as a whole. One level for a connected water is wrong: in
   Tokyo the bay and a river that rises by some 15 m are one.
 - **None lies below** the height that 5 of 100 of its points lie below, for a dock pumped dry pulls no harbour down.
-- **The banks** lie at the level of the water for 5 m and rise to their own height over 10 m more; what an elevation model has kept
-  of a bridge goes with that.
+- **No water stands over a bridge** that lies as low as its road. Such a bridge runs from bank to bank, so that the water
+  is lower than both: where it would lie higher than the deck it lies 0.3 m beneath it, and with it all that is farther down.
+  Elevation models keep the trees and the islands of a garden pond and the walls of a moat, some 2 to 7 m above the water.
+  Nor does the ground beneath such a bridge stand over it.
+- **The last metres of a ramp**, up to 1.5 m high, show: the drawn ground is laid through them as through a street.
+- **The banks** lie at the level of the water for 5 m and rise to their own height over 10 m more; what an elevation
+  model has kept of a bridge goes with that.
 - **Streams that are lines** lie on the ground as it is, and some climb a little. Most of their rises are culverts that pass
   under a hill, where ground lowered to the stream would be a trench of up to 89 m.
 - **Streets and bridges do not read the level of the water**, so that the ends of a bridge stay where they are.
@@ -163,7 +205,7 @@ tells stairs from a ramp up to some 250 m away. From the side a flight is still 
 
 | Place | Centre (lat, lon) | What the photographs show | What still differs |
 |---|---|---|---|
-| Rua da Bica, Lisbon | 38.7091, −9.1467 | houses step up on both sides of a straight, even street; several storeys everywhere | two rows of windows for three to five storeys |
+| Rua da Bica, Lisbon | 38.7091, −9.1467 | houses step up on both sides of a straight, even street; several storeys everywhere; at the upper end one to three metres of blank wall under the lowest windows | two rows of windows for three to five storeys |
 | Alfama, Lisbon | 38.7115, −9.1300 | dense roofs in steps down to the river, three to five storeys | two rows of windows; large low outlines at the castle hill |
 | Guindais, Porto | 41.1415, −8.6090 | houses in terraces beside a stairway; funicular on its own slope below the wall | garden walls and terraces |
 | Dom Luís I Bridge, Porto | 41.1399, −8.6094 | level river; one deck above, one below | the arch of the bridge |
@@ -178,13 +220,33 @@ tells stairs from a ramp up to some 250 m away. From the side a flight is still 
 | Copp's Hill, Boston | 42.3668, −71.0560 | a burying ground on one smooth green rise; an even street between brick fronts | nothing of the slope |
 | Atago Hill, Tokyo | 35.6649, 139.7488 | one straight flight of stairs up a steep wooded hill above the street | the trees of the hill; low houses at its foot |
 
-The last three tune no rule: they are looked at when one changes, as places nobody had in mind.
+These show the base of a house and the cuts of a building that climbs in steps:
+
+| Place | Centre (lat, lon) | What the photographs show | What still differs |
+|---|---|---|---|
+| French House, Kobe | 34.7010, 135.1911 | a base of stone that grows down the street to some 2 m, two whole rows of windows above it | the houses stand off the pavement |
+| Cerro Concepción, Valparaíso | −33.0412, −71.6295 | a blank band under the lowest windows that grows downhill | rough stone for grey plaster |
+| São Bento station, Porto | 41.1455, −8.6095 | tracks and platforms run between two side wings, nothing stands across them | the glass roof of the hall |
+| Building with yards, Meguro, Tokyo | 35.6428, 139.7041 | open yards between wings whose roofs lie at several heights | the real roofs step wing by wing |
+| Long block, Akasaka, Tokyo | 35.6773, 139.7376 | one front along a bend, nothing beside it on the hollow side | one roof, not two |
+| Block of flats, Shinohara, Kobe | 34.7261, 135.2291 | even rows of balconies over a blank base one to two storeys high | a base of half a metre |
+| Stairs in Hiroo, Tokyo | 35.6533, 139.7163 | a blank wall beside the lower part of the stairs, storeys with windows above it | a lower base |
+| Embassy at Kurayamizaka, Tokyo | 35.6560, 139.7323 | a blank brick wall that grows as the street falls | a storey with windows in its place |
+| Somerville High School, Boston | 42.3868, −71.0957 | five to six rows of windows over a plain base at the low end | three rows of high windows |
+| Hotakadake-sansō, Kamikōchi | 36.2936, 137.6476 | two whole rows of windows above a terrace of stone | a base in the place of the terrace |
+| Street in Cerro Alegre, Valparaíso | −33.0418, −71.6290 | two whole rows of windows over a plain base that grows downhill | the houses stand apart |
+| Terraced block, Tarumi, Kobe | 34.7438, 135.1526 | a long wing that bends, nothing in the open beside it | steps along the slope, not at the joints |
+| Convent of la Concepción Francisca, Toledo | 39.8604, −4.0193 | wings with roofs at several heights | too many windows; the tower |
+| Buda Castle, Budapest | 47.4960, 19.0396 | a great open court between the wings, one line of roofs over a blank base | five steps, no base |
+
+Copp's Hill, Ribeira, Atago Hill and the last nine tune no rule: they are looked at when one changes, as places nobody
+had in mind.
 
 Toledo and Monaco were counted but no photograph found shows the slope well enough to judge them.
 
 ### Photographs
 
-All from [Wikimedia Commons](https://commons.wikimedia.org), by file name.
+From [Wikimedia Commons](https://commons.wikimedia.org), by file name, where nothing else is said.
 
 | Place | Files and licence |
 |---|---|
@@ -202,3 +264,17 @@ All from [Wikimedia Commons](https://commons.wikimedia.org), by file name.
 | Ribeira | `Ribeira Aerial.jpg`, `Ribeira from Dom Luis I bridge (1).jpg` (CC BY-SA 4.0) |
 | Copp's Hill | `Copp's Hill Burying Ground I - panoramio.jpg`, `Copp's Hill Burial Ground.jpg` (CC BY-SA 3.0), `2017 Old North Church from Hull Street.jpg` (CC BY-SA 4.0) |
 | Atago Hill | `Stairs to Atago Shrine 愛宕神社 - panoramio.jpg` (CC BY 3.0), `Atago Shrine against the tall buildings of Tokyo.jpg` (CC BY 4.0) |
+| French House | `French House in Kitano-cho, Kobe.jpg` (CC BY-SA 4.0) |
+| Cerro Concepción | as for Cerro Alegre |
+| São Bento | `Estação de São Bento, 2008.11.25 (5003673325).jpg` (CC BY-SA 2.0) |
+| Shinohara | `六甲の集合住宅 - panoramio.jpg` (CC BY 3.0) |
+| Hiroo | `Trap in een woonstraat in Hiroo 3-chōme, -19 januari 2025 16：45.jpg` (CC0) |
+| Kurayamizaka | `Embassy of Austria, Tokyo.jpg` (CC BY 2.0) |
+| Somerville High School | `New building of Somerville High School, December 2021.JPG` (CC BY-SA 4.0), `Somerville High School from Community Path July 2025.jpg` (CC BY 4.0) |
+| Hotakadake-sansō | `Hotakadake-sanso 01.jpg` (CC BY 3.0) |
+| Street in Cerro Alegre | `SAN-VAL-VDM-37 (26448104091).jpg` (CC BY 2.0) |
+| Toledo | `The rooftops of an old city - Flickr - Pedro Nuno Caetano.jpg` (CC BY 2.0), `Convento de la Concepción. Toledo.jpg` (CC BY 3.0) |
+| Buda Castle | `Buda Castle (Royal Palace) from across the Danube, Budapest (2025).jpg` (CC BY-SA 4.0), `Statue of Architecture, National Széchényi Library, Royal Palace, 2016 Budapest.jpg` (CC BY-SA 3.0) |
+
+Meguro, Akasaka and Tarumi: aerial images of the Geospatial Information Authority of Japan
+([seamless photo](https://maps.gsi.go.jp/development/ichiran.html#seamlessphoto)).

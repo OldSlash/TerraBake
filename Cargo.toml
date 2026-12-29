@@ -2,8 +2,8 @@
 # The root package is a member as the workspace's root; "." would make every folder under it
 # an explicit member and defeat `exclude`.
 members = ["devkit"]
-# The reader and the desktop client keep their own lock files and build folders.
-exclude = ["reader", "client"]
+# The reader, the GLB export and the desktop client keep their own lock files and build folders.
+exclude = ["reader", "client", "glb"]
 
 [package]
 name = "terrabake-native"
@@ -23,6 +23,8 @@ path = "native/main.rs"
 
 [dependencies]
 terrabake-reader = { path = "reader" }
+# The corrections of the data (glb/src/corrections.rs), worked out as the export draws a map.
+terrabake-glb = { path = "glb", default-features = false }
 anyhow = "1"
 base64 = "0.22"
 chrono = "0.4"

@@ -164,8 +164,10 @@ fn browser_manifest(folder: &Path) -> Result<PathBuf> {
         .context("package")?
         .remove("default-run");
     manifest.insert("workspace".into(), toml::Table::new().into());
-    manifest["dependencies"]["terrabake-reader"]["path"] =
-        repo().join("reader").to_string_lossy().into_owned().into();
+    for (name, own) in [("terrabake-reader", "reader"), ("terrabake-glb", "glb")] {
+        manifest["dependencies"][name]["path"] =
+            repo().join(own).to_string_lossy().into_owned().into();
+    }
     fs::create_dir_all(folder.join("src"))?;
     fs::write(folder.join("src/lib.rs"), "")?;
     fs::copy(repo().join("Cargo.lock"), folder.join("Cargo.lock"))?;

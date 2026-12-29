@@ -5,9 +5,9 @@ use arrow_schema::{DataType as D, Field, Schema};
 use arrow_writer::Writer;
 use std::sync::Arc;
 pub use terrabake_reader::codec::{
-    array, decode, element, inspect, rows, schema, terrain_schema, values,
+    array, corrections_of, decode, element, inspect, rows, schema, terrain_schema, values,
 };
-fn batch(s: Arc<Schema>, rows: &[Row]) -> Result<RecordBatch> {
+fn batch(s: Arc<Schema>, rows: &[Row], corrected: bool) -> Result<RecordBatch> {
     let mut cols: Vec<ArrayRef> = vec![];
     macro_rules! scalar {
         ($t:ty,$e:expr) => {
@@ -33,7 +33,10 @@ fn batch(s: Arc<Schema>, rows: &[Row]) -> Result<RecordBatch> {
                 Arc::new(b.finish())
             }
             "xs" | "ys" | "part_sizes" | "zs" | "node" | "node_vertex" | "spans"
-                if !f.is_nullable() || l == 2 || (k == "zs" && l == 10) =>
+                if !f.is_nullable()
+                    || l == 2
+                    || (k == "zs" && l == 10)
+                    || (k == "spans" && corrected && matches!(l, 1 | 6)) =>
             {
                 let mut b = ListBuilder::new(Int32Builder::new()).with_field(element(D::Int32));
                 for r in rows {
@@ -52,6 +55,7 @@ fn batch(s: Arc<Schema>, rows: &[Row]) -> Result<RecordBatch> {
                             }
                         }
                         "zs" => v.append_slice(&r.zs),
+                        "spans" if l != 2 => v.append_slice(&corrections_of(r)),
                         "spans" => v.append_slice(&r.road.as_ref().unwrap().spans),
                         _ => {
                             for &(i, n) in &r.road.as_ref().unwrap().nodes {
@@ -121,7 +125,12 @@ impl Encoder {
     pub fn finish(self, mut h: Value, kind: &str) -> Result<Vec<u8>> {
         h["row_groups"] = Value::Array(self.groups);
         h["format"] = json!(kind);
-        h["format_version"] = json!(0);
+        let city = kind == "citymap";
+        h["format_version"] = json!(if city { CITY_VERSION } else { TERRAIN_VERSION });
+        // every city file says whether its data are enhanced
+        if city && !h[ENHANCEMENT].is_boolean() {
+            h[ENHANCEMENT] = json!(false);
+        }
         self.writer
             .finish(Some((kind, &canonical::header(&h)?)), |data| {
                 Ok(data.to_vec())
@@ -129,14 +138,15 @@ impl Encoder {
     }
 }
 pub fn city(rows: &[Row], mut h: Value, graph: bool, level: i32) -> Result<Vec<u8>> {
-    let s = schema(rows, graph);
+    let corrected = h[ENHANCEMENT] == true;
+    let s = schema(rows, graph, corrected);
     let mut enc = Encoder::new(s.clone(), level)?;
     h["layers"] = json!({});
     h["settings"]["zstd_level"] = json!(level);
     for group in rows.chunk_by(|a, b| a.layer == b.layer && a.block == b.block) {
         let r = &group[0];
         h["layers"][r.name()] = json!(r.layer);
-        enc.push(batch(s.clone(), group)?, r.block, Some(r.layer))?;
+        enc.push(batch(s.clone(), group, corrected)?, r.block, Some(r.layer))?;
     }
     enc.finish(h, "citymap")
 }

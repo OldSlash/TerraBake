@@ -223,6 +223,18 @@ test('building on a slope stands at the lowest ground under it', () => {
   assert.ok(Math.abs(Math.max(...ups) - 17.5) < 1e-4) // and a storey of it above the 15 m
 })
 
+test('a deck stays on the ground beside its foot up to where that falls away', () => {
+  // level at 20 m up to x = 100 and a bank of 15 m beyond; the bridge begins to climb at x = 50 and comes down at 150
+  const ground = new Ground(terrain(x => (x <= 100 ? 20 : x >= 130 ? 5 : 20 - (x - 100) / 2)), 10)
+  const layer = layerOf([[[50, 100], [70, 100], [90, 100], [130, 100], [150, 100]]], { zs: [[0, 10, 20, 20, 0]], class: [3], spans: [[1, 0, 0, 4]] })
+  layer.kind = [1]
+  const tops = Array.from(segmentBases(layer, 0, 0.1, ground), (base, v) => base + [0, 1, 2, 2, 0][v])
+  assert.deepEqual(tops.map(h => +h.toFixed(2)), [20, 20.1, 20.1, 10, 5])
+  // nothing of it without heights in the file, and not from the other end, where it lies over the land
+  layer.columns.zs = [[0, 0, 0, 0, 0]]
+  assert.ok(segmentBases(layer, 0, 0.1, ground).every((base, v) => Math.abs(base - [20, 20, 20, 5, 5][v]) < 1e-4))
+})
+
 test('bridge over a valley runs straight between its ends', () => {
   const ground = new Ground(terrain((x) => 20 - 20 * Math.max(0, 1 - Math.abs(x - 100) / 50)), 10)
   // a road on a bridge from x = 50 to 150 (ground 20 m at both ends, 0 m at the middle)
@@ -235,10 +247,12 @@ test('bridge over a valley runs straight between its ends', () => {
   let top = -Infinity
   for (let v = 1; v < data.bodies.positions.length; v += 3) top = Math.max(top, data.bodies.positions[v])
   assert.ok(Math.abs(top - (20 + 6 + 1)) < 1e-3) // deck 6 m above its base, parapet 1 m
-  assert.equal(data.piers.length, 3)
-  for (const pier of data.piers) {
-    assert.ok(Math.abs(pier.bottom - ground.heightAt(pier.x, pier.y)) < 1e-6)
-    assert.ok(pier.height > 3) // the piers' rule: only under an underside more than 3 m up
+  const columns = data.piers.filter(pier => Math.abs(pier.bottom - ground.heightAt(pier.x, pier.y)) < 1e-6)
+  assert.equal(columns.length, 3)
+  assert.ok(data.piers.length > 3) // the heads under the deck
+  for (const pier of columns) {
+    const head = data.piers.find(other => other.x === pier.x && other.bottom > pier.bottom + 1)
+    assert.ok(pier.height + (head?.height ?? 0) > 3) // the piers' rule: only under an underside more than 3 m up
   }
 })
 
@@ -677,4 +691,20 @@ test('a flat layer cut in pieces takes the shade of the whole: the ground\'s own
   }
   // at a node of the ground the shade is the node's own
   assert.equal(ground.meshShadeAt(60, 60), ground.shadeAt(60, 60))
+})
+
+test('the corners of an end lie as high as told and lean back over fifteen metres a metre, a street too short for that keeps its height', () => {
+  const flat = new Ground({ header: { cell_m: 5, height_unit_m: 0.1, first_point: [0, 0] }, heights: Int32Array.from({ length: 41 * 41 }, (_, i) => (i % 41 < 1 ? [0, 10][Math.floor(i / 41) % 2] : 0)), pointsX: 41, pointsY: 41 }, 5)
+  // places on the west side: every other row is a metre high
+  const rests = [{ at: [20, 100], whole: false, sides: [[0, 105], [0, 100]] }, null]
+  const line = levelLine([20, 100], [100, 100], flat, 4, rests)
+  assert.ok(Math.abs(line.left[0] - 1) < 1e-6 && Math.abs(line.right[0]) < 1e-6)
+  const at = line.xs.findIndex(x => x >= 20 + LEVEL.leanFor)
+  for (const list of [line.left, line.right]) for (const h of list.slice(at)) assert.equal(h, 0)
+  // four metres of room for a metre
+  assert.equal(levelLine([20, 29], [100, 100], flat, 4, rests).left, undefined)
+  // under the other for ten metres it has its height up to there, by a point of its own
+  const under = levelLine([20, 100], [100, 100], flat, 4, [{ ...rests[0], hold: 10 }, null])
+  const out = under.xs.indexOf(30)
+  assert.ok(out > 0 && Math.abs(under.left[out] - 1) < 1e-6 && Math.abs(under.left[0] - 1) < 1e-6)
 })

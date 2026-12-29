@@ -9,7 +9,7 @@ geometry in a local grid with their attributes, readable without the tool that w
 
 ### Requirement: Header facts
 
-Every city file SHALL state: the format name and format version, starting at 0; the
+Every city file SHALL state: the format name and the format version; the
 coordinate unit in metres; the block edge in metres and the block grid; the coordinate
 system; the area's extent in metres; the box the data was fetched for, in degrees; the
 Overture release; the data licence `ODbL-1.0`; the attribution line; the tool name and
@@ -141,11 +141,11 @@ there and SHALL NOT rely on any other key-value entry.
 
 - **WHEN** the file's key-value metadata is read
 - **THEN** the entry `citymap` holds a JSON object whose `format` is `citymap` and whose
-  `format_version` is 0
+  `format_version` is 1
 
 ### Requirement: Header fields of place and units
 
-The header SHALL hold `format` (string, `citymap`), `format_version` (integer, 0),
+The header SHALL hold `format` (string, `citymap`), `format_version` (integer, "Format versions"),
 `unit_m` and `block_m` (numbers, metres), `system` (object, see "Coordinate system of the
 file"), `extent_m` (west, south, east, north of the area in metres from the system's
 origin), `box` (west, south, east, north of the box the data was fetched for, degrees),
@@ -388,7 +388,12 @@ on the ground, and its one-way flag.
 
 The span kind code table SHALL be: 1 bridge (no value), 2 tunnel (no value), 3 order
 (value: the drawing level, signed), 4 width (value: decimetres), 5 indoor (no value),
-6 covered (no value). A reader SHALL keep and ignore spans of a kind it does not know.
+6 covered (no value), 7 structure (value: what a bridge is built as), 8 beside (value: on
+which sides of an edge the deck goes on: 1 left, 2 right, and 4 or 8 more where a walk or
+rails lie there), 9 corrected width (value: decimetres), 10 shift, 11 east and 12 north
+(values: centimetres).
+Kinds 8 to 12 SHALL be in a file with enhanced data only ("Corrected data").
+A reader SHALL keep and ignore spans of a kind it does not know.
 
 #### Scenario: Negative order
 
@@ -427,7 +432,7 @@ in order: kind code, value (0 for kinds without a value), first vertex and last 
 ### Requirement: Spans checked by the readers
 
 A reader SHALL refuse a `spans` list whose length is not a multiple of four, or a span
-whose first vertex is negative, after its last vertex, or whose last vertex is not a
+whose first vertex is negative, after its last vertex, or, of kinds under 8, whose last vertex is not a
 vertex of its feature.
 
 #### Scenario: Span outside its feature
@@ -553,6 +558,79 @@ order over all its parts, or empty when every height is 0; and `oneway` (BOOLEAN
 - **WHEN** a segment whose every vertex has height 0 is written
 - **THEN** its `zs` list is empty, and both readers return height 0 for every vertex
 
+### Requirement: Format versions
+
+The bake SHALL write city files of version 1, whose header SHALL hold `data_enhancement`, true where the data
+of the file are enhanced ("Corrected data") and false in any other. A reader SHALL read version 0 as well, whose data are never
+enhanced, and SHALL refuse any other version, naming it, and a file of version 1 whose `data_enhancement` is neither true
+nor false. Terrain files keep version 0.
+
+#### Scenario: Older map
+
+- **WHEN** a joined file of version 0 is read
+- **THEN** both readers give its rows, and it counts as one whose data are not enhanced
+
+#### Scenario: Newer map
+
+- **WHEN** a file says version 2
+- **THEN** both readers refuse it, naming the version
+
+### Requirement: Corrected data
+
+A file whose data are enhanced SHALL hold `data_enhancement` true and what was corrected in the lists below; any other city file
+SHALL hold none of these lists.
+
+- Segments: a row SHALL keep the vertices, heights, nodes and spans of kinds 1 to 7 of the data. The
+  corrections SHALL stand in `spans` after them, as kinds 8 to 12. Their first and last vertex
+  SHALL count the vertices of the line once every edge with a bridge span and without a tunnel span
+  whose heights are not both 0 is divided into round(length / 30 m) equal parts, halves rounded up;
+  the points between the parts SHALL NOT be stored. For kinds 8 and 9, and for the only span of kind 10 of a line, the range 0 to 0
+  SHALL stand for the whole line. A vertex in a span of kind 10 SHALL lie so far to the left of its place in the data,
+  square to the way from the vertex before it to the one behind it in its part of the line, in the places of the data;
+  between two such spans, which SHALL stand in the order of the line, the shift SHALL go over from the one to the other
+  evenly by the length of the way in the data; before the first and behind the last there SHALL be none, and of a vertex in two the later one SHALL
+  count. Kinds 11 and 12 SHALL be added to that.
+- Buildings: `height_dm` and `min_height_dm` SHALL hold the corrected top and foot. `spans` SHALL be
+  empty for a building without a correction, else hold 1 for one that stands over a street
+  or ends under a deck, 2 for a station over a street and 0 for any other, and then, for every mouth of a
+  passage in its walls, the number of points n, at least 2, the height of its foot over the
+  ground and its own height in decimetres, the class of the way (that of a railway plus 100),
+  the way into the building as two numbers in thousandths, east and north, and n times x and y in
+  millimetres from the building's first vertex.
+- Pieces: the spans of a line that a tile has a piece of SHALL count the vertices of that piece.
+- Trees: a tree SHALL lie at its corrected place; one without room SHALL be left out. `spans` SHALL
+  be empty for a tree that was not moved, else hold how far east and north of it, in units, the place
+  lies it is mapped at.
+
+In any other file `spans` SHALL be null in the rows of buildings and trees. A reader SHALL refuse mouths that
+are not whole and a tree with another count than two numbers. The dump SHALL print `spans` of a building or a tree only where
+it is not null.
+
+#### Scenario: Street beside its place in the data
+
+- **WHEN** a street of two vertices lies 1.5 m to the right of its place in the data and is 8 m wide where the data state 12
+- **THEN** its vertices are those of the data and the dump holds `attr spans 4 120 0 1 9 80 0 0 10 -150 0 0`
+
+#### Scenario: Shift that changes along the line
+
+- **WHEN** a line of three vertices, 10 m and 30 m apart, has spans of kind 10 of 200 at vertex 0 and of 0 at vertex 2
+- **THEN** its middle vertex is drawn 1.5 m to the left of its place
+
+#### Scenario: Divided deck
+
+- **WHEN** a deck of one edge of 90 m has a span of kind 8 from vertex 2 to vertex 3
+- **THEN** the row holds two vertices, both readers return the span, and it holds for the last 30 m
+
+#### Scenario: Moved tree
+
+- **WHEN** a tree stands 0.9 m east and 3.1 m south of where it is mapped
+- **THEN** its `spans` are −9 and 31, and those of a tree that was not moved are empty
+
+#### Scenario: Lists of the wrong length
+
+- **WHEN** a mouth lacks its last number, or the list of a tree holds one number
+- **THEN** both readers fail with their format error naming the row group
+
 ### Requirement: Heights checked by the readers
 
 A reader SHALL refuse a `zs` list that is neither empty nor as long as its feature's
@@ -661,7 +739,8 @@ column `marking`: 0 unknown, 1 none, 2 marked without a stated kind, 3 zebra, 4 
 
 The green layer (code 5) SHALL store its kind in the common column `kind` and add no
 column of its own; the tree point layer (code 6) SHALL store one part of one vertex per
-tree and kind 0, and add no column of its own. The header SHALL hold no tree spacing.
+tree and kind 0, and add no column of its own but the list of "Corrected data". The header
+SHALL hold no tree spacing.
 
 #### Scenario: Tree in the dump
 

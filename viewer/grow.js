@@ -7,9 +7,58 @@ import { free } from './free.js'
 
 const moves = typeof ArrayBuffer.prototype.transfer === 'function'
 
-// The code of a list for one kind of array: each kind has a copy of its own, so that the engine knows what
-// it writes to.
-const codeFor = () => class {
+// The code of a list, written out twice. The engine makes one code of a line for all the kinds of arrays that ever come by it in a
+// thread, whoever made the lists: it is fast for up to four kinds and some twenty times as slow from the fifth on, for all of them.
+class Reals {
+  constructor (list) {
+    this.list = list
+    this.length = 0
+  }
+
+  push (a) {
+    const n = this.length
+    if (n + 1 > this.list.length) this.list = resized(this.list, 2 * n + 2)
+    this.list[n] = a
+    this.length = n + 1
+  }
+
+  push2 (a, b) {
+    const n = this.length
+    if (n + 2 > this.list.length) this.list = resized(this.list, 2 * n + 2)
+    const list = this.list
+    list[n] = a
+    list[n + 1] = b
+    this.length = n + 2
+  }
+
+  push3 (a, b, c) {
+    const n = this.length
+    if (n + 3 > this.list.length) this.list = resized(this.list, 2 * n + 3)
+    const list = this.list
+    list[n] = a
+    list[n + 1] = b
+    list[n + 2] = c
+    this.length = n + 3
+  }
+
+  /** Room for so many numbers more, 0 until they are written straight into `list`: where they begin. */
+  more (count) {
+    const n = this.length
+    if (n + count > this.list.length) this.list = resized(this.list, 2 * n + count)
+    this.length = n + count
+    return n
+  }
+
+  /** What was pushed, in an array of its own that is exactly as long; the list is empty after. */
+  take () {
+    const out = this.length === this.list.length ? this.list : resized(this.list, this.length)
+    this.list = new out.constructor(0)
+    this.length = 0
+    return out
+  }
+}
+
+class Wholes {
   constructor (list) {
     this.list = list
     this.length = 0
@@ -66,11 +115,10 @@ function resized (list, room) {
   return out
 }
 
-const codes = new Map()
+const codes = new Map([...[Float64Array, Float32Array, Int32Array, Int16Array].map(List => [List, Reals]), ...[Uint32Array, Uint16Array, Uint8Array].map(List => [List, Wholes])])
 /** A typed array that grows: `List` is its kind, `room` for how many numbers it begins with. */
 export class Grow {
   constructor (List, room = 64) {
-    if (!codes.has(List)) codes.set(List, codeFor())
     return new (codes.get(List))(new List(room))
   }
 }

@@ -8,12 +8,18 @@ use std::collections::BinaryHeap;
 
 pub mod bridges;
 mod levels;
+mod order;
 
 #[derive(Clone, Copy, Default)]
 struct Edge {
     cat: u8,
     /// a level above 0 and no flag: a deck where it is held up, else ground (`levels`)
     alone: bool,
+    /// flagged as a bridge, and as one whose level the data do not say
+    bridge: bool,
+    unsaid: bool,
+    /// a short bridge that lies as low as its road (`order`)
+    low: bool,
     level: i32,
     target: f64,
 }
@@ -52,6 +58,12 @@ pub struct Segment {
     clearance: f64,
     thickness: f64,
     humps: Vec<(usize, f64)>,
+    /// the vertices at which it runs along the ground beneath a deck
+    beneath: Vec<usize>,
+    /// where its deck crosses over a line near a tunnel it goes into, with the height that needs
+    over: Vec<(usize, f64)>,
+    /// the ends of its edges that cross over a line, with the height that leaves them
+    needs: Vec<(usize, f64)>,
     facts: report::SegmentFacts,
 }
 fn cumulative(pts: &[P], metric: fn(P, P) -> f64) -> Vec<f64> {
@@ -384,6 +396,8 @@ fn road_edges(road: &Road, h: &Heights, count: usize) -> Vec<Edge> {
     for e in &mut edges {
         let l = e.level as f64;
         e.alone = l > 0. && e.cat == 0;
+        e.bridge = e.cat & 1 != 0;
+        e.unsaid = e.bridge && l == 0.;
         (e.cat, e.target) = if l < 0. && e.cat & 2 != 0 {
             (TUNNEL, l * h.tunnel_depth_per_level_m)
         } else if e.cat & 1 != 0 || l > 0. {
@@ -528,6 +542,9 @@ pub fn parse(
         offsets,
         ids: vec![],
         humps: vec![],
+        beneath: vec![],
+        over: vec![],
+        needs: vec![],
         facts,
         clearance: if rail {
             h.clearance_rail_m
@@ -556,20 +573,42 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
     }
     i
 }
-/// The connectors that join a walk on a bridge with a street that runs through beneath it: the data hold such
-/// ones where the two only cross, and the street would climb to the bridge there.
+/// The connectors that join a walk on a bridge with a street or a railway that runs through beneath it, or a railway on
+/// one with streets that all lie on the ground: the data hold such ones where the two only cross, and what runs beneath
+/// would climb to the bridge there.
 fn mistaken(lines: &[Segment]) -> std::collections::HashSet<u64> {
-    let mut found = [(); 2].map(|_| std::collections::HashSet::new());
-    for l in lines.iter().filter(|l| levels::kind(l) != 1) {
+    let mut found = [(); 5].map(|_| std::collections::HashSet::new());
+    let [walks, rails, through, streets, decks] = &mut found;
+    let ground = |e: &Edge| e.cat == GROUND && !e.alone;
+    for l in lines {
+        let road = levels::kind(l) == 0;
         for &(i, key) in &l.connectors {
-            let street = !l.light && inside(l, i, |e| e.cat == GROUND && !e.alone);
-            if street || l.light && over(l, i) {
-                found[usize::from(street)].insert(key);
+            if parts(l) && over(l, i) {
+                if l.light { &mut *walks } else { &mut *rails }.insert(key);
+            }
+            if !l.light && inside(l, i, ground) {
+                through.insert(key);
+            }
+            if road {
+                let own = &l.edges[i.saturating_sub(1)..(i + 1).min(l.edges.len())];
+                if own.iter().all(ground) {
+                    &mut *streets
+                } else {
+                    &mut *decks
+                }
+                .insert(key);
             }
         }
     }
-    let [walks, streets] = found;
-    walks.intersection(&streets).copied().collect()
+    let beneath = |key: &&u64| {
+        walks.contains(key) && through.contains(key)
+            || rails.contains(key) && streets.contains(key) && !decks.contains(key)
+    };
+    walks.union(rails).filter(beneath).copied().collect()
+}
+/// Whether a line crosses streets without meeting them: a walk, or a railway that runs in no street.
+fn parts(l: &Segment) -> bool {
+    l.light || levels::kind(l) == 1 && !levels::in_street(l)
 }
 /// Whether a line runs through one of its vertices on such edges.
 fn inside(l: &Segment, i: usize, such: impl Fn(&Edge) -> bool) -> bool {
@@ -588,7 +627,7 @@ fn connect(lines: &mut [Segment]) -> usize {
     for l in lines.iter_mut() {
         l.ids = (offset..offset + l.pts.len()).collect();
         for &(i, key) in &l.connectors {
-            let apart = l.light && mistaken.contains(&key) && over(l, i);
+            let apart = parts(l) && mistaken.contains(&key) && over(l, i);
             if let Some(j) = map.insert((key, apart), i + offset) {
                 let a = root(&mut parent, i + offset);
                 let b = root(&mut parent, j);
@@ -637,6 +676,13 @@ struct Node {
     peak: f64,
     /// of a walk with the height of the road whose bridge it lies on, or that goes on from one
     shared: bool,
+    /// a line on the ground passes beneath a deck here, and the highest it may lie for that
+    beneath: bool,
+    most: Option<f64>,
+    /// the height a deck needs here over the line it crosses, near a tunnel
+    over: f64,
+    /// and that which a crossing near by leaves it
+    need: f64,
 }
 fn pins(lines: &[Segment], nodes: &mut [Node], portal_depth_m: f64) {
     for (j, l) in lines.iter().enumerate() {
@@ -653,6 +699,17 @@ fn pins(lines: &[Segment], nodes: &mut [Node], portal_depth_m: f64) {
                     nodes[a].heavy |= !l.light;
                 }
             }
+        }
+        for &i in &l.beneath {
+            nodes[l.ids[i]].beneath = true;
+        }
+        for &(i, h) in &l.over {
+            let v = &mut nodes[l.ids[i]];
+            v.over = v.over.max(h);
+        }
+        for &(i, h) in &l.needs {
+            let v = &mut nodes[l.ids[i]];
+            v.need = v.need.max(h);
         }
         for &(i, h) in &l.humps {
             let v = &mut nodes[l.ids[i]];
@@ -698,7 +755,7 @@ fn pins(lines: &[Segment], nodes: &mut [Node], portal_depth_m: f64) {
             if cat <= OPEN && !l.light {
                 hg += 1;
             }
-            n.alone |= e.alone;
+            n.alone |= e.alone || e.unsaid;
             if e.laid() {
                 n.laid = true;
                 n.walk |= l.light && !l.steps;
@@ -716,6 +773,7 @@ fn pins(lines: &[Segment], nodes: &mut [Node], portal_depth_m: f64) {
                 || n.ground && (d > 0 || t > 0));
         let portal = t > 0 && degree > t && !lands && !n.through && light == 0;
         // stretches with only a level hold nothing down where they meet: a street does
+        n.beneath &= g == degree;
         let zero = lands
             || o > 0 && g > 0 && d + t == 0
             || degree >= 3 && g == degree && (!n.laid || streets > 0);
@@ -754,10 +812,10 @@ impl Ord for Step {
         self.0.total_cmp(&b.0).then_with(|| b.1.cmp(&self.1))
     }
 }
-/// For every node the highest bound (with `sign` −1 the lowest, negated) and the allowance its
-/// path used of `limit`; a path that starts at or comes to a stretch with only a level, or once the
-/// decks are settled (not `heavy`) one that starts at a walk on a road's bridge, has used at least
-/// `toll`.
+/// For every node the highest bound (with `sign` −1 the lowest, negated) and the climb of its path. A path
+/// ends where it has used `limit`; one that starts at or comes to a stretch with only a level, or once
+/// the decks are settled (not `heavy`) one that starts at a walk on a road's bridge, has used at least
+/// `toll` of it.
 fn bound(
     nodes: &[Node],
     lines: &[Segment],
@@ -775,10 +833,19 @@ fn bound(
     };
     let above = |n: &Node, v: f64| n.rises && sign < 0. && v > 0.;
     let mut best = vec![(f64::NEG_INFINITY, 0.); nodes.len()];
+    // what is used of the limit
+    let mut spent = vec![0.; nodes.len()];
     let mut heap = BinaryHeap::new();
     for (i, n) in nodes.iter().enumerate() {
-        if (n.pinned || n.deck && sign > 0.) && n.edges.iter().any(|&(j, _, _)| !nodes[j].pinned) {
-            best[i] = (n.z * sign, least(n));
+        let most = n.most.filter(|_| sign < 0. && !n.pinned);
+        if let Some(z) = most {
+            best[i] = (-z, 0.);
+            heap.push(Step(-z, i));
+        } else if (n.pinned || n.deck && sign > 0.)
+            && n.edges.iter().any(|&(j, _, _)| !nodes[j].pinned)
+        {
+            best[i] = (n.z * sign, 0.);
+            spent[i] = least(n);
             heap.push(Step(n.z * sign, i));
         }
     }
@@ -798,10 +865,21 @@ fn bound(
                 continue;
             }
             let cost = l.grade * len(l.pts[e], l.pts[e + 1]);
-            let used = best[i].1 + cost;
-            if used <= limit && v - cost > best[j].0 && !above(&nodes[j], v - cost) {
-                best[j] = (v - cost, used.max(least(&nodes[j])));
-                heap.push(Step(v - cost, j));
+            let used = spent[i] + cost;
+            let mut there = v - cost;
+            if sign > 0. {
+                there = there.min(nodes[j].most.unwrap_or(there));
+            }
+            if used <= limit && there > best[j].0 && !above(&nodes[j], there) {
+                // from where it is held down it starts anew
+                let climb = if there < v - cost {
+                    0.
+                } else {
+                    best[i].1 + cost
+                };
+                best[j] = (there, climb);
+                spent[j] = used.max(least(&nodes[j]));
+                heap.push(Step(there, j));
             }
         }
     }
@@ -964,13 +1042,15 @@ pub fn bake(
     }
     bridges::one_deck(&mut lines, &bridges.outlines, &s.bridges);
     bridges::built_as(&mut lines, &bridges.outlines);
+    levels::divide(&mut lines);
     let mut count = connect(&mut lines);
     let held = s.heights.held_m;
-    if crossings(&mut lines, count, held, &mut counts, &mut found)? {
+    if crossings(&mut lines, count, &s.heights, &mut counts, &mut found)? {
         count = connect(&mut lines);
     }
     let mut nodes: Vec<_> = (0..count).map(|_| Node::default()).collect();
     pins(&lines, &mut nodes, s.heights.portal_depth_m);
+    order::beneath_decks(&mut nodes, &lines);
     let reach = s.heights.reach_m;
     let limit = reach * s.heights.lowest_grade();
     // A target set by `levels` depends on the network within the distance it looks. A bound of the
@@ -997,6 +1077,11 @@ pub fn bake(
             || (!heavy).then(|| clashes(&nodes, &lines, limit)),
         );
         clash = found.unwrap_or(clash);
+        let held = if heavy {
+            order::held_over(&nodes, &lines, limit / 2.)
+        } else {
+            vec![]
+        };
         for (i, n) in nodes.iter_mut().enumerate() {
             if n.pinned || heavy && !n.deck {
                 continue;
@@ -1012,6 +1097,11 @@ pub fn bake(
             if heavy {
                 n.pinned = true;
                 n.deck = false;
+            }
+        }
+        if heavy {
+            for (i, z) in held {
+                nodes[i].z = nodes[i].z.max(z);
             }
         }
     }
@@ -1069,7 +1159,9 @@ pub fn bake(
                         || i > 0 && i < l.edges.len() && (n.through || n.laid_through));
                 z.push(if flat { 0. } else { n.z });
             }
-            let moving = z.iter().any(|v| v.abs() > 1e-9);
+            // a bridge between two places on the ground is a deck too
+            let deck = |e: &Edge| e.cat == DECK && e.bridge && !l.steps;
+            let moving = z.iter().any(|v| v.abs() > 1e-9) || l.edges.iter().any(deck);
             let mut pts = vec![l.pts[0]];
             let mut heights = vec![z[0]];
             let mut ids = vec![0];
@@ -1078,9 +1170,22 @@ pub fn bake(
                 let a = l.pts[i];
                 let b = l.pts[i + 1];
                 let d = at[i + 1] - at[i];
-                let left = (z[i] - e.target).abs() / l.grade;
-                let right = (z[i + 1] - e.target).abs() / l.grade;
-                if let Some(points) = shared.get(&(k, i)) {
+                let [mut left, mut right] =
+                    [z[i], z[i + 1]].map(|z| (z - e.target).abs() / l.grade);
+                let mut target = e.target;
+                if deck(e) && left + right >= d - 0.05 && z[i] == 0. && z[i + 1] == 0. {
+                    // it cannot climb to its height and goes from bank to bank
+                    target = order::LOW_M;
+                    (left, right) = (target / l.grade, target / l.grade);
+                }
+                // (what it shares with a bridge that lies on the ground is no height)
+                let flat = |points: &&Vec<(f64, f64)>| {
+                    deck(e)
+                        && z[i] == 0.
+                        && z[i + 1] == 0.
+                        && points.iter().all(|p| p.1 < order::LOW_M)
+                };
+                if let Some(points) = shared.get(&(k, i)).filter(|points| !flat(points)) {
                     for &(x, h) in points {
                         if x > 0.05 && d - x > 0.05 {
                             pts.push(lerp(a, b, x / d));
@@ -1092,7 +1197,7 @@ pub fn bake(
                     for x in [at[i] + left, at[i + 1] - right].map(round6) {
                         if x - at[i] > 0.05 && at[i + 1] - x > 0.05 {
                             pts.push(lerp(a, b, (x - at[i]) / d));
-                            heights.push(e.target);
+                            heights.push(target);
                         }
                     }
                 }
@@ -1262,7 +1367,7 @@ struct Crossing {
 fn crossings(
     lines: &mut [Segment],
     nodes: usize,
-    held_m: f64,
+    heights: &Heights,
     counts: &mut BTreeMap<&'static str, usize>,
     found: &mut Vec<Crossing>,
 ) -> Result<bool> {
@@ -1314,9 +1419,10 @@ fn crossings(
                             .iter()
                             .any(|n| l.ids[j..=j + 1].contains(n))
                     {
-                        if level > e.level {
+                        if level > e.level || e.cat != DECK {
+                            // of one level the bridge goes over what is none
                             pairs.push((level, k, m, i, j));
-                        } else if e.cat == DECK {
+                        } else {
                             level_pairs.push(((k, m).min((i, j)), (k, m).max((i, j))));
                         }
                     }
@@ -1393,15 +1499,23 @@ fn crossings(
         .collect();
     // decks of one level that meet, and those of which one has only a level
     let mut equal = 0;
+    let mut parted_decks = 0;
     let mut level = vec![];
+    let mut meet_level = vec![];
     for (a, b) in level_pairs {
         let ends = |(k, m): (usize, usize)| (lines[k].pts[m], lines[k].pts[m + 1]);
         let ((p, q), (v, w)) = (ends(a), ends(b));
         if meet(p, q, v, w).is_none() {
             continue;
         }
+        meet_level.extend([a, b]);
         let alone = [a, b].iter().any(|&(k, m)| lines[k].edges[m].alone);
-        if let Some(point) = alone.then(|| place(a, b)).flatten() {
+        if !alone
+            && let Some(upper) = place(a, b).and_then(|point| order::above(lines, a, b, point))
+        {
+            parted_decks += 1;
+            meetings.push(upper);
+        } else if let Some(point) = alone.then(|| place(a, b)).flatten() {
             level.push(levels::Meeting {
                 order: (lines[a.0].edges[a.1].level, true),
                 upper: a,
@@ -1413,13 +1527,27 @@ fn crossings(
         }
     }
     // before a line gets vertices its nodes do not know
-    let over = meetings.iter().map(|m| m.upper).collect();
+    let mut over: std::collections::HashSet<_> = meetings.iter().map(|m| m.upper).collect();
     let lowered = bridges::lower_what_only_joins(lines, nodes, &over);
     if lowered > 0 {
         counts.insert("stretches whose level only orders the drawing", lowered);
     }
+    over.extend(meet_level);
+    let short = order::short_bridges(lines, nodes, &over);
     // what a level alone comes to; from here on a stretch on the ground is ground
-    let (parted, flat) = levels::settle(lines, nodes, &mut meetings, &mut level, held_m);
+    let held_m = heights.held_m;
+    let (parted, flat, nodes) = levels::settle(lines, nodes, &mut meetings, &mut level, held_m);
+    order::between_banks(lines, &short);
+    let raised = levels::unsaid(lines, nodes, &meetings, held_m, heights.height_per_level_m);
+    for (what, n) in [
+        ("bridges as low as their road", short.len()),
+        ("bridges without a level over roads", raised),
+        ("decks of one level parted", parted_decks),
+    ] {
+        if n > 0 {
+            counts.insert(what, n);
+        }
+    }
     for mut m in level {
         let laid = |(k, m): (usize, usize)| lines[k].edges[m].laid();
         match (laid(m.upper), laid(m.lower)) {
@@ -1444,6 +1572,12 @@ fn crossings(
         counts.insert("crossings on the ground between two streets", flat);
     }
     let mut humps = BTreeMap::<usize, Vec<(usize, f64, f64)>>::new();
+    // along the lines the places at which one passes beneath a deck, and those at which a deck near a
+    // tunnel crosses over a line, with the height it needs
+    let mut beneath = BTreeMap::<usize, Vec<f64>>::new();
+    let mut above = BTreeMap::<usize, Vec<(f64, f64)>>::new();
+    let mut needs: Vec<(usize, usize, f64)> = vec![];
+    let portals = order::Portals::of(lines, nodes, heights.portal_depth_m);
     let mut stretches = BTreeSet::new();
     let mut checked = 0;
     // positions along the lines as the height graph gives them
@@ -1480,6 +1614,18 @@ fn crossings(
             }
         }
         let need = below + u.thickness + l.clearance;
+        if l.edges[j].cat == GROUND {
+            beneath.entry(i).or_default().push(lower_s);
+        }
+        for v in [m, m + 1] {
+            let left = need - u.grade * len(u.pts[v], point);
+            if left > 0. {
+                needs.push((k, v, left));
+            }
+        }
+        if !u.light && u.edges[m].cat == DECK && portals.near(point, need, u.grade) {
+            above.entry(k).or_default().push((upper_s, need));
+        }
         if need > u.edges[m].target + 1e-9 {
             humps.entry(k).or_default().push((m, upper_s, need));
             let e = u.edges[m];
@@ -1500,19 +1646,37 @@ fn crossings(
     if over > 0 {
         counts.insert("crossings a level alone rises over", over);
     }
-    if humps.is_empty() {
+    for (k, v, z) in needs {
+        lines[k].needs.push((v, z));
+    }
+    if humps.is_empty() && beneath.is_empty() {
         return Ok(parted);
     }
-    // every hump's point made a vertex of its line
+    // every such point made a vertex of its line
     let mut placed = vec![];
-    for (i, hs) in humps {
+    let touched: BTreeSet<usize> = (humps.keys().chain(beneath.keys()).chain(above.keys()))
+        .copied()
+        .collect();
+    for i in touched {
+        let hs = humps.remove(&i).unwrap_or_default();
+        let under = beneath.remove(&i).unwrap_or_default();
+        let over = above.remove(&i).unwrap_or_default();
         let l = &mut lines[i];
         let at = cumulative(&l.pts, len);
-        let (pts, _, ids) = insert(&l.pts, &at, hs.iter().map(|x| x.1).collect(), 0.05);
+        let points = (hs.iter().map(|x| x.1))
+            .chain(under.iter().copied())
+            .chain(over.iter().map(|x| x.0));
+        let (pts, _, ids) = insert(&l.pts, &at, points.collect(), 0.05);
         *counts.entry("crossing vertices inserted").or_default() += pts.len() - l.pts.len();
         l.pts = pts;
         remap(l, &ids);
         let at = cumulative(&l.pts, len);
+        l.needs.iter_mut().for_each(|n| n.0 = ids[n.0]);
+        l.beneath = under.iter().map(|&pos| nearest(&at, pos)).collect();
+        l.over = over
+            .iter()
+            .map(|&(pos, h)| (nearest(&at, pos), h))
+            .collect();
         for (m, pos, h) in hs {
             let vertex = nearest(&at, pos);
             let mut a = m;

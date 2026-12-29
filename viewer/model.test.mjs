@@ -5,8 +5,8 @@ import assert from 'node:assert/strict'
 import * as THREE from './vendor/three/three.module.js'
 import { Bits, Raster, Squares, blur, shoreAt, shoreField, softCover, tidy, SHORE_LAND, SHORE_STEPS, SHORE_WATER } from './raster.js'
 import { linear, modelHouses, paintTable, repaint, PARK, LAND, ROADS } from './model-paint.js'
-import { CELL_M, CONIFER, LEADER, TreeField, crownCells, crownShapes, forestCrowns, forestShare, mappedCrowns, swell } from './model-trees.js'
-import { SUN, ModelLighting, haze, hazeAll, modelRange, rockPixels, terrainPixels } from './model.js'
+import { CELL_M, CONIFER, LEADER, TreeField, crownCells, crownShapes, forestCrowns, crownsOf, forestShare, swell } from './model-trees.js'
+import { SUN, ModelLighting, ModelLook, haze, hazeAll, modelRange, rockPixels, terrainPixels } from './model.js'
 import { crownPart, isMountain, joinCrowns, kerbEdges, modelLand, modelRoadWidth, plinthData, shoreEdges, waterFor } from './model-fields.js'
 import { CUTS, modelRoofs } from './model-buildings.js'
 import { parseParams, toolDefault, ParamError } from './params.js'
@@ -16,7 +16,7 @@ import { EDGE_STEPS, PointReader, blockMeshes, cityOf, joinBlocks, joinRoofs } f
 import { batchTiles } from './assembly.js'
 import { PARK_COLOUR } from './green.js'
 import { LAND_USE_COLOURS } from './landuse.js'
-import { ROAD_CLASSES } from './reader.js'
+import { LAND_USE_KINDS, ROAD_CLASSES } from './reader.js'
 import { segmentStyle, bridgeTint, halfWidth } from './segments.js'
 
 // a polygon layer: features of parts of [x, y] points
@@ -225,9 +225,8 @@ test('forest crowns stand where they may, the same whatever part of the map is l
   assert.equal(none.length, 0)
 })
 
-test('mapped trees stand where the data has them, but for those covered', () => {
-  const layer = polygons([[[[100, 200]]], [[[300, 400]]]])
-  const list = mappedCrowns(layer, 0.1, [0, 0], x => x > 20, () => 7)
+test('mapped trees stand where they are set', () => {
+  const list = crownsOf({ places: [30, 40, 10, 20], seeds: [5, 6] }, [1], () => 7)
   assert.equal(list.length, 4)
   assert.deepEqual([...list.subarray(0, 3)], [10, 7, -20])
   assert.ok(list[3] < 0, 'a mapped tree never stands for others')
@@ -235,7 +234,7 @@ test('mapped trees stand where the data has them, but for those covered', () => 
 
 test('cells hold every tree once, the leaders and the mapped trees first', () => {
   const forest = forestCrowns([0, 0, 600, 600], 0.1, 100, [0, 0], () => true, () => 0)
-  const mapped = mappedCrowns(polygons([[[[100, 200]]]]), 0.1, [0, 0], () => false, () => 0)
+  const mapped = crownsOf({ places: [10, 20], seeds: [5] }, [0], () => 0)
   const { trees, cells } = crownCells([forest, mapped])
   assert.equal(trees.length, forest.length + mapped.length)
   assert.equal(cells.reduce((n, c) => n + c.end - c.start, 0), trees.length)
@@ -452,12 +451,12 @@ const house = { ...block([square(1000, 1000, 1200, 1200)], { height_dm: [90] }),
 const site = { unit: 0.1, extent: [0, 0, 600, 600], origin: [0, 0] }
 
 test('the crowns in bands are the crowns of the whole, mapped trees in the order of their layer', () => {
-  const mapped = polygons([[[[5000, 5500]]], [[[5000, 100]]], [[[1100, 1100]]], [[[5000, 3000]]]])
+  const mapped = { places: Float64Array.of(500, 550, 500, 10, 110, 200, 500, 300), seeds: Uint32Array.of(1, 2, 3, 4) }
   const input = { ...site, green: wood, mapped, buildings: house, cover: [[0, 3000, 4000, 3000, 20]], spacing: 80 }
   const whole = joinCrowns([crownPart(input)])
   const parts = Array.from({ length: 5 }, (_, k) => structuredClone(crownPart(input, k, 5)))
   assert.deepEqual(joinCrowns(parts), whole)
-  assert.deepEqual(parts.flatMap(p => [...p.which]).sort(), [0, 1, 3], 'the tree in the house is left out')
+  assert.deepEqual(parts.flatMap(p => [...p.which]).sort(), [0, 1, 2, 3])
   assert.ok(whole.trees.length / 4 > 2000)
   for (let k = 0; k < whole.trees.length; k += 4) {
     if (whole.trees[k + 3] < 0) continue
@@ -469,12 +468,11 @@ test('the crowns in bands are the crowns of the whole, mapped trees in the order
 test('what a tree asks of the water: nothing without water, else cell by cell', () => {
   const r = new Raster(site.extent, 2.5)
   const none = waterFor(r, { ...site })
-  assert.deepEqual([none.wet(0), none.bank(0), none.damp], [false, false, null])
+  assert.deepEqual([none.bank(0), none.damp], [false, null])
   const areas = polygons([[square(1000, 1000, 3000, 3000)]])
   const [city, mountain] = [false, true].map(mountain => waterFor(r, { ...site, areas, mountain }))
   const count = is => Array.from({ length: r.length }, (_, k) => is(k)).filter(Boolean).length
-  assert.equal(count(city.wet), 80 * 80)
-  assert.ok(count(mountain.bank) > count(city.bank) && count(city.bank) > count(city.wet))
+  assert.ok(count(mountain.bank) > count(city.bank) && count(city.bank) > 80 * 80)
   // a crown keeps five metres off a shore, a conifer eight
   const at = x => r.at(x, 200)
   assert.deepEqual([92, 96].map(x => city.bank(at(x))), [false, true])
@@ -484,11 +482,21 @@ test('what a tree asks of the water: nothing without water, else cell by cell', 
   const places = new Squares(site.extent)
   places.add([80, 180, 110, 220])
   const some = waterFor(r, { ...site, areas, places })
-  for (let x = 82; x < 120; x += 2.5) for (const y of [165, 200, 235]) assert.deepEqual([some.wet(r.at(x, y)), some.bank(r.at(x, y))], [city.wet(r.at(x, y)), city.bank(r.at(x, y))])
-  // a river mapped as a line has a bank too, but is no water for a single tree
+  for (let x = 82; x < 120; x += 2.5) for (const y of [165, 200, 235]) assert.equal(some.bank(r.at(x, y)), city.bank(r.at(x, y)))
+  // a river mapped as a line has a bank too
   const lines = { featureCount: 1, kind: [0], partOffsets: [0, 1], vertexOffsets: [0, 2], x: [0, 6000], y: [4000, 4000] }
   const river = waterFor(r, { ...site, lines })
-  assert.deepEqual([river.bank(r.at(300, 401)), river.wet(r.at(300, 401)), river.bank(r.at(300, 430))], [true, false, false])
+  assert.deepEqual([river.bank(r.at(300, 401)), river.bank(r.at(300, 430))], [true, false])
+})
+
+test('no trunk of a forest stands on a paved area, not even at its rim', () => {
+  // a plaza in the wood whose edges lie between the middles of the cells
+  const plaza = { ...polygons([[square(2010, 2010, 3010, 4010)]]), kind: [Number(Object.keys(LAND_USE_KINDS).find(code => LAND_USE_KINDS[code] === 'plaza'))] }
+  const treesOf = landUse => { const { trees } = joinCrowns([crownPart({ ...site, green: wood, landUse, spacing: 40 })]); return Array.from({ length: trees.length / 4 }, (_, n) => [trees[4 * n], -trees[4 * n + 2]]) }
+  const inside = ([x, y]) => x > 201 && x < 301 && y > 201 && y < 401
+  assert.ok(treesOf(null).filter(inside).length > 500)
+  assert.equal(treesOf(plaza).filter(inside).length, 0)
+  assert.ok(treesOf(plaza).some(([x, y]) => x > 301 && x < 305 && y > 201 && y < 401), 'the wood goes on right beside it')
 })
 
 test('no crown stands in the water or on its bank', () => {
@@ -559,6 +567,20 @@ test('the haze goes into the materials of the look alone, once', () => {
   assert.equal(compiled(c).fragmentShader, lines)
   assert.equal(new Set([a, b, c].map(m => m.customProgramCacheKey())).size, 3)
   assert.equal(THREE.ShaderChunk.fog_fragment, chunk)
+})
+
+test('in the model look the storeys of a house on a slope stand on a base', () => {
+  const material = new ModelLook({ unit: 0.1, origin: [0, 0], extent: [0, 0, 1000, 1000], fields: {} }).solid(true)
+  const shader = { uniforms: {}, vertexShader: 'void main() {\n#include <begin_vertex>\n}', fragmentShader: '' }
+  material.onBeforeCompile(shader)
+  // the line of the shader, reckoned with here
+  const line = /float base = (.+);/.exec(shader.vertexShader)[1].replaceAll('size.y', 'storey')
+  const rule = new Function('storey', 'lift', `const mod = (a, b) => a - b * Math.floor(a / b); return ${line}`)
+  assert.equal(rule(2.9, 0), 0)
+  assert.equal(rule(2.9, 2.2), 2.2)
+  assert.ok(Math.abs(rule(2.9, 5.5) - 2.6) < 1e-9)
+  // the towers have some storeys to an opening, their base is no higher than that of others
+  for (const { storey } of CUTS) for (let lift = 0; lift < 12; lift += 0.1) assert.ok(rule(storey, lift) <= Math.min(lift, 5))
 })
 
 test('a look shown again takes the renderer back', () => {

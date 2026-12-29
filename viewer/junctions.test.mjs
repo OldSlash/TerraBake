@@ -1,11 +1,11 @@
 // Tests of viewer/junctions.js: node --test "viewer/**/*.test.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { junctionKey, junctionsOf, laySurface, rampStarts, withStreets } from './junctions.js'
-import { withChosen } from './joints.js'
+import { deckJunctions, junctionKey, junctionsOf, laySurface, rampStarts, withStreets } from './junctions.js'
+import { Joints, STATED, withChosen } from './joints.js'
 import { meetingPoints, tablesOfParts } from './meets.js'
 import { cutPacked, packLayer, unpackLayer } from './prepare.js'
-import { newBuffer, segmentStyle } from './segments.js'
+import { newBuffer, segmentPart, segmentStyle } from './segments.js'
 import { Grow } from './grow.js'
 
 const UNIT = 0.1
@@ -85,6 +85,131 @@ test('at a fork the surface is short, so that the lines of the road go on', () =
   // of two that part by more it reaches past their corner
   const [other] = surfacesOf(star([0, 40, 180]))
   assert.ok(Math.max(...other.arms.map(arm => arm.ends[0])) > 12)
+})
+
+test('the needle of ground where a street leaves another at a narrow angle is paved as far as it is narrow', () => {
+  // both 10 m wide and 8 degrees apart: their edges part after some 70 m less a little, and bend away from there
+  const lines = [{ points: [[-60, 0], [0, 0], [120, 0]], code: PRIMARY }, { points: [[0, 0], [30, 10], [90, 16]] }]
+  const [surface] = surfacesOf(lines)
+  assert.equal(surface.noses.length, 1)
+  const [nose] = surface.noses
+  assert.equal(nose.points.length, looks.length)
+  // place by place the two edges lie farther from one another, and no farther than the limit
+  const across = Array.from({ length: nose.points[0].length / 4 }, (_, i) => Math.hypot(nose.points[0][4 * i] - nose.points[0][4 * i + 2], nose.points[0][4 * i + 1] - nose.points[0][4 * i + 3]))
+  across.forEach((wide, i) => assert.ok(wide <= 1.8 && (!i || wide > across[i - 1] - 1e-6), `${across}`))
+  assert.ok(across.at(-1) > 1)
+  // it begins on the edge of the road and lies between the two streets
+  for (let i = 0; i < nose.points[0].length; i += 4) assert.ok(Math.abs(nose.points[0][i + 1] - 4.95) < 0.1, `${nose.points[0]}`)
+  // the look with narrower roads has as many places, on its own edges
+  assert.equal(nose.points[2].length, nose.points[0].length)
+  assert.ok(Math.abs(nose.points[2][1] - 2.95) < 0.1)
+  // laid in the buffer no triangle has both sides of a ribbon
+  const buffer = newBuffer()
+  buffer.asides = new Grow(Int16Array)
+  laySurface(buffer, surface, 3, 0, v => Math.round(256 * v))
+  const { index } = buffer
+  for (let t = 0; t < index.length; t += 3) assert.equal(new Set([0, 1, 2].map(k => index.list[t + k] % 2)).size, 1)
+  // on terrain it lies there too, but not between two streets with a wall between them
+  const laid = climb => {
+    const own = newBuffer()
+    own.asides = new Grow(Int16Array)
+    own.pulls = new Grow(Float32Array)
+    const heightAt = (x, y) => (y > 5 ? climb * (y - 5) : 0)
+    laySurface(own, surface, 3, 0, v => Math.round(256 * v), { surfaceAt: heightAt, groundAt: heightAt, margin: 0.3, face: 0.5 })
+    return own.cls.length
+  }
+  assert.equal(laid(0), buffer.cls.length)
+  assert.equal(laid(0.5), buffer.cls.length - 8)
+})
+
+test('each street comes to a junction along its own line, and the edge goes along the one farther out up to the point', () => {
+  const lines = [{ points: [[-60, 0], [0, 0]], code: PRIMARY }, { points: [[0, 0], [60, 0]], code: PRIMARY }, { points: [[0, 0], [0, -60]] }]
+  const layer = layerOf(lines)
+  const table = withStreets(layer, meetingPoints(layer, UNIT), UNIT)
+  // the second one is moved 2 m to the left, to the middle of its room
+  for (const v of [2, 3]) layer.y[v] += 20
+  const [surface] = junctionsOf(layer, UNIT, table, looks)
+  sound(surface)
+  const ring = roundOf(surface)
+  // on the left up to the point the edge of the second, 7 m out, and from there over to that of the first
+  for (const p of [[0.5, 6.8], [-0.2, 6.5], [1, -2.8], [-1, -4.8]]) assert.ok(holds(ring, p), `${p}`)
+  assert.ok(!holds(ring, [Math.min(...ring.map(p => p[0])) + 0.2, 6.5]))
+  const arm = surface.arms.find(({ x }) => x > 1)
+  assert.ok(Math.abs(arm.y - 2) < 0.01, `it is left at ${arm.y}`)
+})
+
+test('at a fork the surface reaches along the narrower street as far as the wider one takes to come down to it', () => {
+  const layer = layerOf(star([0, 12, 180]))
+  const table = withStreets(layer, meetingPoints(layer, UNIT), UNIT)
+  const reach = () => { const [surface] = junctionsOf(layer, UNIT, table, looks); return surface.arms.find(({ x }) => x < 0).ends[0] }
+  assert.ok(reach() < 3)
+  // the street from the left now lies 3 m to the side: its edge comes over in 6 m
+  for (const v of [4, 5]) layer.y[v] -= 30
+  assert.ok(Math.abs(reach() - 6) < 0.5, `${reach()}`)
+})
+
+test('the middle of a crossing of two divided roads is paved, and no roundabout, nor a block between streets', () => {
+  const crossing = (d, far = 80) => [-d, d].flatMap(at => [{ points: [[-far, at], [-d, at], [d, at], [far, at]], code: PRIMARY }, ...[[-far, -d], [-d, d], [d, far]].map(([a, b]) => ({ points: [[at, a], [at, b]], code: PRIMARY }))])
+  const covered = (lines, p) => surfacesOf(lines).some(surface => holds(roundOf(surface), p))
+  const surfaces = surfacesOf(crossing(9))
+  assert.equal(surfaces.length, 4)
+  surfaces.forEach(sound)
+  for (const p of [[0, 0], [3, 0], [-3, 2], [0, -3.5]]) assert.ok(surfaces.some(surface => holds(roundOf(surface), p)), `${p}`)
+  assert.ok(!covered(crossing(18), [0, 0]), 'a block')
+  // four streets that come to a ring, none of which goes on straight
+  const ring = [[9, 9], [-9, 9], [-9, -9], [9, -9]]
+  const round = [...ring.map((at, i) => ({ points: [at, ring[(i + 1) % 4]] })), ...ring.map(([x, y]) => ({ points: [[x, y], [6 * x, 6 * y]] }))]
+  assert.ok(!covered(round, [0, 0]), 'a roundabout')
+})
+
+test('two carriageways that run on side by side keep the strip between them, and so does a corner that is round', () => {
+  // they part to a strip of 1 m and stay so for as far as one looks
+  const beside = [{ points: [[-60, 0], [0, 0], [200, 0]], code: PRIMARY }, { points: [[0, 0], [30, 11], [200, 11]] }]
+  assert.equal(surfacesOf(beside)[0].noses.length, 0)
+  // a corner of more than 30 degrees has its curve
+  assert.equal(surfacesOf([{ points: [[-60, 0], [0, 0], [60, 0]], code: PRIMARY }, { points: [[0, 0], way(60)] }])[0].noses.length, 0)
+})
+
+test('an arm that runs into a bridge has a surface up to the corners of the deck, one whose bridge begins farther on has not', () => {
+  const BRIDGE = 1
+  const at = bridge => surfacesOf([{ points: [[-60, 0], [0, 0]], code: PRIMARY }, { points: [[0, -60], [0, 0], [0, 60]], code: PRIMARY }, { points: [[0, 0], [bridge, 0], [bridge + 80, 0]], code: PRIMARY, spans: [BRIDGE, 0, 1, 2] }])[0]
+  const near = at(12)
+  const arm = near.arms.findIndex(arm => arm.x > 5)
+  assert.equal(near.arms[arm].ends[0], 12)
+  const ring = roundOf(near)
+  for (const y of [-5, 5]) assert.ok(ring.some(p => Math.hypot(p[0] - 12, p[1] - y) < 1e-6), `${ring}`)
+  sound(near)
+  const far = at(40)
+  assert.ok(Math.max(...far.arms.map(arm => arm.ends[0])) < 15)
+})
+
+test('the corner beside a bridge that turns off is that of the deck', () => {
+  const BRIDGE = 1
+  // the way to the bridge goes on to the north-east and turns to the east on it
+  const [surface] = surfacesOf([{ points: [[0, -60], [0, 0], [-60, 0]], code: PRIMARY }, { points: [[0, 0], [8, 8], [90, 8]], code: PRIMARY, spans: [BRIDGE, 0, 1, 2] }, { points: [[0, 0], [0, 60]], code: PRIMARY }])
+  const ring = roundOf(surface)
+  // its outer corner, on the north, lies square to it
+  assert.ok(ring.some(p => Math.hypot(p[0] - 8, p[1] - 13) < 1e-6) !== ring.some(p => Math.hypot(p[0] - 8, p[1] - 3) < 1e-6), `${ring}`)
+})
+
+test('two carriageways that begin beside one another and run on alike are two arms, a road mapped twice is none', () => {
+  // the road of both directions comes from the right, a side street from below; the carriageways lie 5.2 m to either side of their lines
+  const lines = [{ points: [[60, 0], [0, 0]] }, { points: [[0, 0], [-60, 0]] }, { points: [[-60, 0.2], [0, 0]] }, { points: [[0, 0], [0, -60]] }]
+  const made = by => {
+    const layer = layerOf(lines)
+    const table = withStreets(layer, meetingPoints(layer, UNIT), UNIT)
+    const y = Float64Array.from(layer.y)
+    for (const [f, d] of [[1, -by], [2, by]]) for (let v = layer.vertexOffsets[f]; v < layer.vertexOffsets[f + 1]; v++) y[v] += 10 * d
+    const counts = {}
+    return [junctionsOf({ ...layer, y }, UNIT, table, looks, counts), counts]
+  }
+  const [[one], counts] = made(5.2)
+  assert.equal(counts.twice, undefined)
+  sound(one)
+  // it reaches over both
+  for (const [x, y] of [[-2, 8], [-2, -8], [2, 3]]) assert.ok(holds(roundOf(one), [x, y]), `${x}, ${y}`)
+  const [none, twice] = made(0)
+  assert.deepEqual([none.length, twice.twice], [0, 1])
 })
 
 test('two junctions near one another meet, two far apart do not', () => {
@@ -180,4 +305,34 @@ test('a part of the roads draws the surfaces of the whole map, each once', () =>
     })
     assert.deepEqual(told(parts), whole, `${count} parts`)
   }
+})
+
+// four arms on a deck 6.5 m high, 60 m long
+const onDeck = (angles = [0, 90, 180, 270]) => angles.map(angle => { const [x, y] = way(angle); return { points: [[0, 0, 6.5], [x, y, 6.5]], spans: [1, 0, 0, 1] } })
+
+test('a junction on a deck has a surface of its own, and no junction on the ground has one there', () => {
+  const layer = layerOf([...onDeck(), ...star([0, 90, 180]).map(({ points }) => ({ points: points.map(([x, y]) => [x + 500, y]) }))])
+  const table = withStreets(layer, meetingPoints(layer, UNIT), UNIT)
+  assert.deepEqual([[...table.decks], [...table.streets].map(Boolean)], [[1, 0], [false, true]])
+  const { surfaceOf } = deckJunctions(layer, UNIT, table, looks)
+  const surface = surfaceOf(0)
+  sound(surface)
+  assert.equal(surface.arms.length, 4)
+  // a ramp that leaves a deck at a narrow angle has none
+  for (const angle of [15, 25]) {
+    const fork = layerOf(onDeck([0, angle, 180]))
+    assert.equal(deckJunctions(fork, UNIT, withStreets(fork, meetingPoints(fork, UNIT), UNIT), looks).surfaceOf(0), null)
+  }
+})
+
+test('a surface goes along a street that turns a little and a little only as far as it lies on it', () => {
+  // Chelsea Street in Boston: one street leaves the junction beside this one by 35 degrees, and the next junction is 40 m on, 5 m aside
+  const bend = [[0, 0], [14, 0], [28, 1.8], [40, 5]]
+  const layerOfBend = [{ points: [[-60, 0], [0, 0]], code: PRIMARY }, { points: [...bend, [90, 25]], code: PRIMARY }, { points: [[0, 0], [60, 42]], code: PRIMARY }, { points: [[40, 5], [50, -40]], code: PRIMARY }]
+  const half = looks[0].half(segmentStyle(1, PRIMARY), { width: 0 }, false)
+  // (the right edge of the street, which comes 1.8 m to the left on its first 28 m)
+  const [surface] = surfacesOf(layerOfBend).filter(own => Math.hypot(own.x, own.y) < 6)
+  const ends = roundOf(surface).filter(([x, y]) => x > 0 && y < 0)
+  assert.ok(ends.length > 0)
+  for (const [x, y] of ends) assert.ok(y > -half + Math.max(0, (x - 14) * 1.8 / 14) - 1.1, `${x}, ${y}`)
 })

@@ -11,8 +11,11 @@ use crate::{
     net::{self, P, hypot, round},
     rules::{self, shape as rule},
 };
+use std::collections::BTreeMap;
 use water::Waters;
 
+mod brinks;
+mod humps;
 mod water;
 
 /// The heights of the terrain file: whole numbers of `unit` metres, the south row first, a point
@@ -29,7 +32,12 @@ pub(crate) struct Grid {
 
 impl Grid {
     /// Bilinear at a place in metres, held to the edges.
-    pub fn height_on(&self, [x, y]: P) -> f64 {
+    pub fn height_on(&self, p: P) -> f64 {
+        self.height_with(p, &Before::new())
+    }
+
+    /// The same with some of its points as they were.
+    pub fn height_with(&self, [x, y]: P, before: &Before) -> f64 {
         let hold = |v: f64, k: usize| {
             let last = self.points[k].saturating_sub(1);
             let g = ((v - self.corner[k]) / self.cell).clamp(0., last as f64);
@@ -40,7 +48,7 @@ impl Grid {
         let (j, fy, north) = hold(y, 1);
         let at = j * self.points[0] + i;
         let north = north * self.points[0];
-        let h = |k: usize| f64::from(self.heights[k]);
+        let h = |k: usize| f64::from(*before.get(&k).unwrap_or(&self.heights[k]));
         let south = h(at) * (1. - fx) + h(at + east) * fx;
         self.unit
             * (south * (1. - fy) + (h(at + north) * (1. - fx) + h(at + north + east) * fx) * fy)
@@ -190,6 +198,8 @@ struct Streets {
     places: Vec<P>,
     halves: Vec<f64>,
     ends: Vec<usize>,
+    decks: humps::Decks,
+    brinks: brinks::Brinks,
 }
 
 impl Streets {
@@ -198,15 +208,42 @@ impl Streets {
         for row in city.layer("segments") {
             let road = row.road.as_deref();
             let way = rules::way_of(row.kind, road.map_or(0, |r| r.class));
-            if way.light {
+            let count: usize = row.parts.iter().map(|p| p.pts.len()).sum();
+            if way.light && (row.zs.is_empty() || row.zs.len() != count) {
                 continue;
             }
-            let count = row.parts.iter().map(|p| p.pts.len()).sum();
-            let states = net::states(road.map_or(&[][..], |r| &r.spans), count);
             let raised = |v: usize| row.zs.len() == count && row.zs[v] != 0;
+            let z = |v: usize| if raised(v) { f64::from(row.zs[v]) } else { 0. };
+            let states = net::states(road.map_or(&[][..], |r| &r.spans), count, z);
             let oneway = road.is_some_and(|r| r.oneway);
             // as `road_room` draws it
             let points: Vec<P> = row.points().map(|q| city.at(q)).collect();
+            if !row.zs.is_empty() && row.zs.len() == count {
+                let zs: Vec<f64> = row.zs.iter().map(|z| f64::from(*z)).collect();
+                let mut from = 0;
+                for part in &row.parts {
+                    let own = from..from + part.pts.len();
+                    from = own.end;
+                    let half =
+                        |v: usize| net::half_width(way.width, &states[own.start + v], oneway);
+                    out.decks.line(
+                        &points[own.clone()],
+                        &zs[own.clone()],
+                        &states[own.start..own.end - 1],
+                        way.light,
+                        half,
+                    );
+                    out.brinks.line(
+                        &points[own.clone()],
+                        &zs[own.clone()],
+                        &states[own.start..own.end - 1],
+                        half,
+                    );
+                }
+            }
+            if way.light {
+                continue;
+            }
             let lies: Vec<bool> = (0..count)
                 .map(|v| {
                     let state = states.get(v).copied().unwrap_or_default();
@@ -233,7 +270,7 @@ impl Streets {
             for part in &row.parts {
                 for (k, ends) in part.pts.windows(2).enumerate() {
                     let v = first + k;
-                    if states[v].hidden() || raised(v) || raised(v + 1) {
+                    if states[v].hidden() || !brinks::on_ground([z(v), z(v + 1)], &states[v]) {
                         out.stop();
                         continue;
                     }
@@ -259,6 +296,7 @@ impl Streets {
                 first += part.pts.len();
             }
         }
+        out.brinks.walks(city);
         out
     }
 
@@ -282,16 +320,13 @@ impl Streets {
             let places = &self.places[from..end];
             let halves = &self.halves[from..end];
             let n = places.len();
-            let h: Vec<f64> = places
-                .iter()
-                .map(|p| {
-                    if flat.at(grid, *p) {
-                        0.
-                    } else {
-                        grid.height_on(*p)
-                    }
-                })
-                .collect();
+            // one that lies in flat country as a whole stays as it is
+            if places.iter().all(|p| flat.at(grid, *p)) {
+                from = end;
+                continue;
+            }
+            // (of one that leaves it all heights count, or its first places on the hill would be evened out with none)
+            let h: Vec<f64> = places.iter().map(|p| grid.height_on(*p)).collect();
             let mut before = true;
             let mut last = 0.;
             for (i, &p) in places.iter().enumerate() {
@@ -328,14 +363,9 @@ impl Streets {
             }
             from = end;
         }
-        let wide = grid.points[0];
-        for ([i, j], [weight, sum, share]) in sheet.all() {
-            if *weight == 0. {
-                continue;
-            }
-            let own = &mut grid.heights[j * wide + i];
-            let h = f64::from(*own);
-            *own = round(h + share * (sum / weight / grid.unit - h) + TIE) as i32;
+        let heights: Vec<(usize, i32)> = settled(grid, &sheet).collect();
+        for (k, height) in heights {
+            grid.heights[k] = height;
         }
         out
     }
@@ -343,6 +373,20 @@ impl Streets {
 
 /// What lies between two units to the last bit goes up, whatever the sums end in.
 const TIE: f64 = 1e-6;
+
+/// The points of a grid that a street lies over, each with its new height.
+fn settled<'a>(
+    grid: &'a Grid,
+    sheet: &'a Sheet<[f64; 3]>,
+) -> impl Iterator<Item = (usize, i32)> + 'a {
+    let points = sheet.all().filter(|(_, [weight, ..])| *weight != 0.);
+    points.map(|([i, j], [weight, sum, share])| {
+        let k = j * grid.points[0] + i;
+        let h = f64::from(grid.heights[k]);
+        let height = round(h + share * (sum / weight / grid.unit - h) + TIE);
+        (k, height as i32)
+    })
+}
 
 /// The ground between two places of a street.
 fn beneath(
@@ -511,6 +555,8 @@ struct Fit<'a> {
     places: &'a [(P, P)],
     water: Option<&'a Waters>,
     mesh: Mesh,
+    /// The points of the grid beneath the streets that go onto a bridge.
+    held: &'a std::collections::HashSet<usize>,
     /// The points of the mesh that lie in water, which no street moves.
     wet: Vec<bool>,
     /// The squares that are cut finer.
@@ -676,7 +722,8 @@ impl Fit<'_> {
         })
     }
 
-    /// The height of a finer point: that of the water it lies in, or of the bank.
+    /// The height of a finer point: that of the water it lies in, or of the bank, which is high beneath a street that goes
+    /// onto a bridge.
     fn height_beside(&self, p: P) -> f64 {
         let own = self.grid.height_on(p);
         let Some(water) = self.water else { return own };
@@ -687,7 +734,9 @@ impl Fit<'_> {
         }
         let near = [i.min(grid.points[0] - 1), j.min(grid.points[1] - 1)];
         match water.shores.get(near[0], near[1]) {
-            Some([far, level]) if far.is_finite() => {
+            Some([far, level])
+                if far.is_finite() && !self.held.contains(&(j * grid.points[0] + i)) =>
+            {
                 let level = f64::from(*level) * grid.unit;
                 let up = (f64::from(*far) - rule::SHORE_M) / rule::SLOPE_M;
                 own.min(level + (own - level) * up.clamp(0., 1.))
@@ -768,18 +817,24 @@ impl Fit<'_> {
     }
 }
 
-/// The drawn ground of a map with a point every `step` metres, and the terrain's grid with the
-/// heights its streets give it. Without a map the terrain is drawn as it is.
-pub(crate) fn shaped(city: Option<&City>, mut grid: Grid, step: f64) -> (Mesh, Grid) {
+/// The points of a grid that were changed under decks, as they were.
+pub(crate) type Before = BTreeMap<usize, i32>;
+
+/// The drawn ground of a map with a point every `step` metres, the terrain's grid with the heights its streets give
+/// it, and what of these the decks that end above the ground do not take. Without a map the terrain is drawn as it is.
+pub(crate) fn shaped(city: Option<&City>, mut grid: Grid, step: f64) -> (Mesh, Grid, Before) {
     let Some(city) = city else {
-        return (Mesh::new(&grid, step), grid);
+        return (Mesh::new(&grid, step), grid, Before::new());
     };
     let flat = Flat::new(&grid);
-    let water = Waters::new(city, &grid, &flat);
-    let places = Streets::new(city).lay(&mut grid, &flat);
+    let streets = Streets::new(city);
+    let water = Waters::new(city, &grid, &flat, &streets.brinks.lows);
+    let mut places = streets.lay(&mut grid, &flat);
+    let before = streets.even_humps(&mut grid, &flat, &mut places);
+    let held = streets.hold_brinks(&mut grid, &flat, &mut places);
     let mut mesh = Mesh::new(&grid, step);
     if mesh.points.iter().any(|n| *n < 2) {
-        return (mesh, grid);
+        return (mesh, grid, before);
     }
     let mut wet = vec![false; mesh.heights.len()];
     if let Some(water) = &water {
@@ -797,6 +852,7 @@ pub(crate) fn shaped(city: Option<&City>, mut grid: Grid, step: f64) -> (Mesh, G
         grid: &grid,
         places: &places,
         water: water.as_ref(),
+        held: &held,
         cut: vec![false; (mesh.points[0] - 1) * (mesh.points[1] - 1)],
         mesh,
         wet,
@@ -808,5 +864,5 @@ pub(crate) fn shaped(city: Option<&City>, mut grid: Grid, step: f64) -> (Mesh, G
         fit.settle(&wishes);
         fit.refine(&start);
     }
-    (fit.mesh, grid)
+    (fit.mesh, grid, before)
 }

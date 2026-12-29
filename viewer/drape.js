@@ -43,6 +43,7 @@ export class Ground {
     // finer squares: { parts, at, h }, how many of them one of the mesh is cut into each way, by its square where its
     // points begin in `h`, or -1, and their heights, (parts + 1)^2 for each, south row first (shape.js)
     this.fine = null
+    this.before = null // { points, heights } of the grid that the streets have changed under decks (shape.js `evenHumps`)
     const extentX = (terrain.pointsX - 1) * cell
     const extentY = (terrain.pointsY - 1) * cell
     this.nx = Math.ceil(extentX / step - 1e-9) + 1
@@ -199,7 +200,10 @@ export class Ground {
     const fx = gx - i0
     const fy = gy - j0
     const { unit } = this
-    let [sw, se, nw, ne] = [j0 * pointsX + i0, j0 * pointsX + i1, j1 * pointsX + i0, j1 * pointsX + i1]
+    let sw = j0 * pointsX + i0
+    let se = j0 * pointsX + i1
+    let nw = j1 * pointsX + i0
+    let ne = j1 * pointsX + i1
     if (squares) {
       sw = placeIn(squares, wide, i0, j0)
       se = placeIn(squares, wide, i1, j0)
@@ -208,6 +212,28 @@ export class Ground {
     }
     const south = (heights[sw] + low) * unit * (1 - fx) + (heights[se] + low) * unit * fx
     const north = (heights[nw] + low) * unit * (1 - fx) + (heights[ne] + low) * unit * fx
+    return south * (1 - fy) + north * fy
+  }
+
+  /** The same for a deck that ends above the ground: with the humps and pits the streets do not have (shape.js `evenHumps`), so
+   * that it stands where it did. */
+  anchorAt (x, y) {
+    const { before, unit } = this
+    if (!before?.points.length) return this.surfaceAt(x, y)
+    const { heights, low = 0, pointsX, pointsY, squares = null, wide = 0 } = this.grid
+    const gx = Math.max(0, Math.min((x - this.x0) / this.cell, pointsX - 1))
+    const gy = Math.max(0, Math.min((y - this.y0) / this.cell, pointsY - 1))
+    const i0 = Math.max(0, Math.min(Math.floor(gx), pointsX - 2))
+    const j0 = Math.max(0, Math.min(Math.floor(gy), pointsY - 2))
+    const i1 = Math.min(i0 + 1, pointsX - 1)
+    const j1 = Math.min(j0 + 1, pointsY - 1)
+    const [a, b, c, d] = [[i0, j0], [i1, j0], [i0, j1], [i1, j1]].map(([i, j]) => found(before.points, j * pointsX + i))
+    if (a < 0 && b < 0 && c < 0 && d < 0) return this.surfaceAt(x, y)
+    const at = (n, i, j) => (n < 0 ? heights[squares ? placeIn(squares, wide, i, j) : j * pointsX + i] + low : before.heights[n]) * unit
+    const fx = gx - i0
+    const fy = gy - j0
+    const south = at(a, i0, j0) * (1 - fx) + at(b, i1, j0) * fx
+    const north = at(c, i0, j1) * (1 - fx) + at(d, i1, j1) * fx
     return south * (1 - fy) + north * fy
   }
 
@@ -220,8 +246,10 @@ export class Ground {
    */
   anchorHeight (x, y, unit) {
     const per = Math.round(this.cell / unit)
-    const ax = x + Math.round(this.origin[0] / unit)
-    const ay = y + Math.round(this.origin[1] / unit)
+    // (in whole millimetres, for a line that was moved to the middle of its street no longer lies on whole units)
+    const mm = unit * 1000
+    const ax = Math.round(x * mm) / mm + Math.round(this.origin[0] / unit)
+    const ay = Math.round(y * mm) / mm + Math.round(this.origin[1] / unit)
     const i = Math.floor(ax / per)
     const j = Math.floor(ay / per)
     const points = this.anchors.get(`${i},${j}`)
@@ -509,6 +537,9 @@ export const LEVEL = {
   bend: 0.1, // m, how far the surface or the drawn ground may leave an edge's straight line
   margin: 0.3, // m, added to the drawn ground's rise over a road for its pull
   face: 0.5, // m, the least gap between a road's edge and the drawn ground that gets a face
+  lean: 0.08, // m, the least step at a corner of a mouth that is closed; no multiple of the unit of the heights, at which a last bit would decide
+  leanFor: 15, // m, for every metre of it, until the street has its own height again
+  steep: 5, // m, the least of that: a shorter street keeps its own height
   pathFace: 3, // m, the same for paths, stairs and tracks in the natural and the model look: nobody builds a wall beside them
   // the same for a map drawn light, whose ground is coarser and where a metre is few pixels; the ground goes on
   // under a road, so that no face leaves a hole
@@ -582,8 +613,10 @@ function edgePoints (x0, y0, x1, y1, ground) {
  * road across its section (left edge, centre, right edge at `half` metres) there and as far
  * as the neighbouring points, plus the margin; vertexAt, the index of every input point. `rests`: for the
  * first and the last end null or { at, whole }: `at`, the place [x, y] whose surface height it takes, or
- * null: where a road is cut at the edge of another, it lies as high as that one does; `whole`: the
- * piece beside it gets no points, so that its edges run straight from its corners. `turns`: the miters
+ * null: where a road is cut at the edge of another, it lies as high as that one does; `sides`, the places of its
+ * left and its right corner, null for the same: where the other climbs, each corner lies as high as that does there, and the
+ * road, but for the first `hold` metres that lie under the other, comes to lie level across within some metres; its points then have the heights `left` and `right` too; `whole`: the
+ * piece beside it gets no points, so that its edges run straight from its corners; `corners`: where these lie, if farther out than square to the line. `turns`: the miters
  * (segments.js `mitersInto`), until the next line is laid.
  */
 export function levelLine (xs, ys, ground, half, rests = null) {
@@ -623,9 +656,11 @@ export function levelLine (xs, ys, ground, half, rests = null) {
   const count = px.length
   const rise = new Array(count)
   for (let i = 0; i < count; i++) rise[i] = over(px[i], py[i], gs[i], hs[i], turns.x[i] * half, turns.y[i] * half)
+  // the corners of an end that goes round a turn lie farther out
+  if (rests) for (const end of [0, 1]) for (const [x, y] of rests[end]?.corners ?? []) rise[end * (count - 1)] = Math.max(rise[end * (count - 1)], ground.heightAt(x, y) - hs[end * (count - 1)])
   // of a piece: the most at its ends and between them
   const places = PLACES.list
-  const pulls = new Array(count)
+  const pulls = []
   let before = 0
   for (let i = 0, k = 0; i < count; i++) {
     let along = 0
@@ -636,10 +671,68 @@ export function levelLine (xs, ys, ground, half, rests = null) {
       along = Math.max(rise[i], rise[i + 1])
       for (; k < ends[i]; k += 4) along = Math.max(along, over(places[k], places[k + 1], places[k + 3], hs[i] + places[k + 2] * (hs[i + 1] - hs[i]), ox, oy))
     }
-    pulls[i] = Math.max(rise[i], before, along) + LEVEL.margin
+    pulls.push(Math.max(rise[i], before, along) + LEVEL.margin)
     before = along
   }
-  return { xs: px, ys: py, hs, pulls, vertexAt, turns }
+  const line = { xs: px, ys: py, hs, pulls, vertexAt, turns, left: undefined, right: undefined }
+  if (rests) {
+    for (let end = 0; end < 2; end++) {
+      const sides = rests[end]?.sides
+      if (sides) leanTo(line, end, ground.surfaceAt(sides[0][0], sides[0][1]), ground.surfaceAt(sides[1][0], sides[1][1]), rests[end].hold ?? 0)
+    }
+  }
+  return line
+}
+
+// The two corners of an end lie as high as what it meets, `onLeft` and `onRight`, and so does the way that lies under that, `hold` metres, which has a
+// cross-section where it comes out; from there on it goes over to its own height, level across. Where that would be steep only
+// the end itself leans, or nothing.
+function leanTo (line, end, onLeft, onRight, hold) {
+  const { xs, ys, hs, pulls } = line
+  const n = xs.length
+  const step = end ? -1 : 1
+  const at = end ? n - 1 : 0
+  // most lie there already
+  if (!(hold > 0) && Math.max(Math.abs(onLeft - hs[at]), Math.abs(onRight - hs[at])) < LEVEL.lean) return
+  let long = 0
+  for (let i = at; i + step >= 0 && i + step < n; i += step) long += Math.hypot(xs[i + step] - xs[i], ys[i + step] - ys[i])
+  if (hold > 0.45 * long) return leanTo(line, end, onLeft, onRight, 0)
+  // its own height where it comes out
+  let i = at
+  let s = 0
+  let edge = Math.hypot(xs[i + step] - xs[i], ys[i + step] - ys[i])
+  while (hold > 0 && s + edge < hold) {
+    s += edge
+    i += step
+    edge = Math.hypot(xs[i + step] - xs[i], ys[i + step] - ys[i])
+  }
+  const t = hold > 0 ? (hold - s) / (edge || 1) : 0
+  const own = hs[i] + (t ? t * (hs[i + step] - hs[i]) : 0)
+  const most = Math.max(Math.abs(onLeft - own), Math.abs(onRight - own))
+  if (most < LEVEL.lean) return
+  if (LEVEL.steep * most > 0.45 * long - hold) {
+    if (hold > 0) leanTo(line, end, onLeft, onRight, 0)
+    return
+  }
+  if (hold - s > 0.5 && s + edge - hold > 0.5) {
+    const k = end ? i : i + 1 // the number of the new point
+    const x = xs[i] + t * (xs[i + step] - xs[i])
+    const y = ys[i] + t * (ys[i + step] - ys[i])
+    const pull = Math.max(pulls[i], pulls[i + step])
+    for (const [list, value] of [[xs, x], [ys, y], [hs, own], [pulls, pull], ...(line.left ? [[line.left, own], [line.right, own]] : [])]) list.splice(k, 0, value)
+    line.vertexAt = line.vertexAt.map(v => (v >= k ? v + 1 : v))
+    line.turns = null
+  }
+  line.left ??= hs.slice()
+  line.right ??= hs.slice()
+  const reach = Math.min(LEVEL.leanFor * most, 0.45 * long - hold)
+  for (let i = end ? xs.length - 1 : 0, s = 0; i >= 0 && i < xs.length && s < hold + reach; i += step) {
+    const share = Math.min(1, (hold + reach - s) / reach)
+    line.left[i] += share * (onLeft - hs[i])
+    line.right[i] += share * (onRight - hs[i])
+    pulls[i] += share * Math.max(Math.abs(onLeft - hs[i]), Math.abs(onRight - hs[i]))
+    if (xs[i + step] !== undefined) s += Math.hypot(xs[i + step] - xs[i], ys[i + step] - ys[i])
+  }
 }
 const TURNS = newMiters()
 const PLACES = new Grow(Float64Array, 1024)
@@ -705,7 +798,9 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
   const { parts, at } = ground.fine ?? { parts: 1, at: null }
   const fine = s / parts
   let klass = 0
-  let [red, green, blue] = [0, 0, 0]
+  let red = 0
+  let green = 0
+  let blue = 0
   const vertex = (x, y) => {
     positions.push3(x, ground.heightAt(x, y), -y)
     // flat layers are drawn unlit: the slope's shade is baked into their colour, the
@@ -737,7 +832,8 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
   let spare = new Float64Array(64)
   const corners = new Float64Array(6)
   const half = new Float64Array(64)
-  const [parted, parting] = [new Float64Array(64), new Float64Array(64)]
+  const parted = new Float64Array(64)
+  const parting = new Float64Array(64)
   const cut = (n, a, b, c) => {
     n = clip(piece, n, spare, a, b, c)
     const kept = spare
@@ -778,7 +874,10 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
           continue
         }
         // the finer squares of this one that the piece meets, each cut out of it
-        let [low, high, left, right] = [Infinity, -Infinity, Infinity, -Infinity]
+        let low = Infinity
+        let high = -Infinity
+        let left = Infinity
+        let right = -Infinity
         for (let k = 0; k < n; k++) {
           left = Math.min(left, piece[2 * k])
           right = Math.max(right, piece[2 * k])
@@ -786,12 +885,17 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
           high = Math.max(high, piece[2 * k + 1])
         }
         const within = v => Math.max(0, Math.min(parts - 1, Math.floor(v / fine)))
-        const [u0, u1, v0, v1] = [within(left - west), within(right - west), within(low - south), within(high - south)]
+        const u0 = within(left - west)
+        const u1 = within(right - west)
+        const v0 = within(low - south)
+        const v1 = within(high - south)
         for (let v = v0; v <= v1; v++) {
           for (let u = u0; u <= u1; u++) {
             let m = n
-            const [w, o] = [west + u * fine, south + v * fine]
-            let [part, other] = [piece, parted]
+            const w = west + u * fine
+            const o = south + v * fine
+            let part = piece
+            let other = parted
             const cutPart = (a, b, c) => {
               m = clip(part, m, other, a, b, c)
               ;[part, other] = [other, part === piece ? parting : part]
@@ -859,6 +963,18 @@ export function cutToGround (packed, ground, shaded = true, from = 0, to = packe
   return weld({ positions: positions.take(), colours: colours.take(), index: index.take(), cls: cls.take(), triangles })
 }
 
+// The place of a number in a sorted list, or -1.
+function found (list, k) {
+  let low = 0
+  let high = list.length
+  while (low < high) {
+    const middle = (low + high) >> 1
+    if (list[middle] < k) low = middle + 1
+    else high = middle
+  }
+  return list[low] === k ? low : -1
+}
+
 // Where a point of such a grid lies in its heights.
 function placeIn (squares, wide, i, j) {
   const at = squares[Math.floor(j / SQUARE) * wide + Math.floor(i / SQUARE)]
@@ -877,10 +993,14 @@ export function cutGrid (ground, layer, unit) {
   const squares = new Int32Array(wide * Math.ceil(pointsY / SQUARE)).fill(-1)
   let count = 0
   const scale = unit / ground.cell
-  const [left, top] = [ground.x0 / ground.cell, ground.y0 / ground.cell]
+  const left = ground.x0 / ground.cell
+  const top = ground.y0 / ground.cell
   const place = (v, points) => Math.floor(Math.max(0, Math.min(v, points - 1)) / SQUARE)
   // while a place lies between these, the squares around it are those marked last
-  let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity]
+  let x0 = Infinity
+  let x1 = -Infinity
+  let y0 = Infinity
+  let y1 = -Infinity
   // The squares around a place, as far as half a square and some points: of an edge no longer than a square
   // every point lies as near to one of its ends.
   const see = (x, y) => {
@@ -966,16 +1086,16 @@ export function groundAnchors (count, height, tunnel) {
   return count > 1 ? [0, count - 1] : [0]
 }
 
+const FOOT_OVER_M = 0.1 // so high over the land lies a deck beside its foot at least, if the file has it that high
 const STOREYS_M = 15 // m, ways of a bridge whose own grounds lie farther apart are two storeys of it
 /**
  * The bases (m) of the vertices of walks that lie on the deck of a road, and of the ways of a bridge that go by its longest
- * (`rides` of road-room.js), whose ground is that one's: { vertices, bases }, the vertices in their order. By itself a walk would
- * stand on its own two ends, and off its bridge where the banks are not level.
+ * (`rides` of road-room.js), whose ground is that one's, and of the decks that have one ground (`decks`: vertex -> metres,
+ * deck-ground.js): { vertices, bases }, the vertices in their order. By itself a walk would stand on its own two ends, and
+ * off its bridge where the banks are not level.
  */
-export function carriedBases (layer, unit, ground) {
-  const vertices = new Uint32Array(layer.rides?.size ?? 0)
-  const bases = new Float64Array(vertices.length)
-  let known = { ...layer, carried: null }
+export function carriedBases (layer, unit, ground, decks = new Map()) {
+  let known = { ...layer, carried: decks }
   let roads = new Map()
   const baseAt = (f, before, on) => {
     if (!roads.has(f)) roads.set(f, segmentBases(known, f, unit, ground))
@@ -986,7 +1106,7 @@ export function carriedBases (layer, unit, ground) {
   // first the ways that ride another way of their bridge, on which the walks then ride
   const isWalk = f => segmentStyle(layer.kind[f], layer.columns.class?.[f]).light
   const owners = [...(layer.rides ?? [])]
-  const carried = new Map()
+  const carried = new Map(decks)
   let f = 0
   const ownerOf = vertex => {
     while (layer.vertexOffsets[layer.partOffsets[f + 1]] <= vertex) f++
@@ -995,17 +1115,20 @@ export function carriedBases (layer, unit, ground) {
   const walks = owners.map(([vertex]) => isWalk(ownerOf(vertex)))
   f = 0
   owners.forEach(([vertex, ride], k) => {
-    if (walks[k]) return
-    const [own, other] = [baseAt(ownerOf(vertex), vertex, 0), baseAt(...ride)]
+    if (walks[k] || decks.has(vertex)) return
+    const own = baseAt(ownerOf(vertex), vertex, 0)
+    const other = baseAt(...ride)
     // farther apart they are two storeys of a bridge
     carried.set(vertex, Math.abs(own - other) > STOREYS_M ? own : other)
   })
   if (carried.size) [known, roads] = [{ ...layer, carried }, new Map()]
+  const all = new Map(carried)
   owners.forEach(([vertex, ride], k) => {
-    vertices[k] = vertex
-    bases[k] = carried.get(vertex) ?? baseAt(...ride)
+    // a walk goes with its road, also where both have one ground with others
+    if (walks[k] && (!decks.has(vertex) || decks.has(ride[1]))) all.set(vertex, baseAt(...ride))
   })
-  return { vertices, bases }
+  const vertices = Uint32Array.from(all.keys()).sort()
+  return { vertices, bases: Float64Array.from(vertices, v => all.get(v)) }
 }
 
 /**
@@ -1022,7 +1145,7 @@ export function carriedBases (layer, unit, ground) {
  * anchored at its own ends. An anchor's height is the terrain file's surface height
  * (`surfaceAt`), the one level roads take. `held`: vertices of the feature whose base is known, vertex ->
  * metres, because they lie on another line off the ground (joints.js); they are anchors too, and so are those
- * of `layer.carried` (`carriedBases`).
+ * of `layer.carried` (`carriedBases`). From its foot on a line stays on the ground up to where that falls away.
  */
 export function segmentBases (layer, f, unit, ground, held = null) {
   const v0 = layer.vertexOffsets[layer.partOffsets[f]]
@@ -1052,7 +1175,9 @@ export function segmentBases (layer, f, unit, ground, held = null) {
     // a cut end off the ground is no anchor: the line goes on beyond it
     const cutStart = !flat && layer.cutStart && layer.cutStart[p] && Number(zs[a]) !== 0
     const cutEnd = !flat && layer.cutEnd && layer.cutEnd[p] && Number(zs[b - 1]) !== 0
-    const groundOf = v => ground.surfaceAt(layer.x[v0 + v] * unit, layer.y[v0 + v] * unit)
+    // where a way on the ground ends or begins it lies at the height of that, else above it at what the terrain has
+    const lies = e => e >= a && e < b - 1 && !tunnel(e) && (flat || (Number(zs[e]) === 0 && Number(zs[e + 1]) === 0))
+    const groundOf = v => (lies(v - 1) || lies(v) ? ground.surfaceAt : ground.anchorAt ?? ground.surfaceAt).call(ground, layer.x[v0 + v] * unit, layer.y[v0 + v] * unit)
     // anchors as { at: metres along the part, h: ground height }
     const anchors = []
     // the stored anchor beyond the start, at its distance (centimetres) before the cut point
@@ -1100,6 +1225,20 @@ export function segmentBases (layer, f, unit, ground, held = null) {
           const t = length > 0 ? (s - from.at) / length : 0
           out[v] = from.h + t * (to.h - from.h)
         }
+      }
+    }
+    // What rises from the ground does not dip into it before that falls away: where the way to the next anchor leads down a
+    // bank, the street would end in the land on top of it.
+    if (flat) continue
+    for (const [from, dir] of [[a, 1], [b - 1, -1]]) {
+      let on = false
+      for (let v = from; v >= a && v < b; v += dir) {
+        const z = Number(zs[v]) / 10
+        if (z === 0) { on = true; continue }
+        if (!on) continue
+        const least = ground.surfaceAt(layer.x[v0 + v] * unit, layer.y[v0 + v] * unit) + Math.min(z, FOOT_OVER_M) - z
+        on = z > 0 && !tunnel(Math.min(v, v - dir)) && !held?.has(v) && least > out[v] + 0.05
+        if (on) out[v] = least
       }
     }
   }

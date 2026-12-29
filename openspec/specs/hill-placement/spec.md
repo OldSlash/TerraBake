@@ -150,3 +150,64 @@ accepted when every place is like its photographs, or partly like them with what
 
 - **WHEN** no open photograph shows the slope of a place
 - **THEN** the record says so, and the place does not count as accepted by photograph
+
+### Requirement: Full contact at a street entrance
+
+A side street on a slope SHALL meet the main street across the entire open mouth. The two corners and any connected walks SHALL meet at their respective surface heights without a lip, hole or strip of exposed ground.
+
+#### Scenario: Street entering from uphill
+
+- **WHEN** a steep side street meets a road that climbs along a hillside
+- **THEN** both edges of the entrance join the main road even where one corner is higher than the other
+
+### Requirement: Continuous approaches to a fixed deck
+
+The ground approach SHALL meet the deck without an artificial bump or dip from the terrain beneath the bridge. The deck anchors, the recorded vertical profile and genuine changes of grade SHALL stay in place. So does a hump that another way crosses evenly, and a dip in which the deck itself ends.
+
+#### Scenario: Raised terrain under an approach
+
+- **WHEN** the terrain model includes part of a bridge near its end
+- **THEN** the approach reaches the deck once without rising above it and dropping back at the joint
+
+#### Scenario: A bridge kept in the terrain model over what passes beneath
+
+- **WHEN** tracks or a street would climb into the underside of the bridge and come down again behind it
+- **THEN** they run on straight from one foot of the hump to the other and the deck stays at its height
+
+#### Scenario: A street that comes out of flat country
+
+- **WHEN** a street has places in a square of the ground that is drawn flat and places beside it
+- **THEN** its heights are evened out over all of them alike and no pit lies at the border
+
+### Requirement: Exposed building bases on slopes
+
+When placement adds visible height solely to reach the ground, the wall SHALL have rows of windows only for whole storeys, counted from the roof down, and what is left under the lowest one, of what was added, SHALL read as a base without windows. The base SHALL be lower than a storey and no higher than what was added. What the height counts from SHALL stay as it is, and the roof SHALL clear the ground. A look that draws no windows needs no base.
+
+#### Scenario: Downhill wall
+
+- **WHEN** a low building on a slope needs a deeper wall on its downhill side
+- **THEN** the downhill wall reaches the ground, the extra depth appears as a base, whole rows of windows stand above it and the uphill frontage remains visible
+
+#### Scenario: Room for a storey more on the low side
+
+- **WHEN** the slope adds more than the height of a storey to a house
+- **THEN** the low side has a row of windows more, and no blank wall as high as a storey stands under it
+
+#### Scenario: Same building on level ground
+
+- **WHEN** the ground is level under the outline
+- **THEN** the building keeps its given height without an extra base
+
+### Requirement: Continuous outlines on stepped buildings
+
+Where a building climbs in steps, its parts SHALL preserve the footprint, courtyards and visible continuity of the building. There SHALL be no open seam, doubled wall or isolated sliver at a step, and no wall across a yard, closed or open to one side.
+
+#### Scenario: Long narrow building across uneven ground
+
+- **WHEN** adjoining sections meet at different roof heights
+- **THEN** the higher wall closes the step, the lower section meets it and the original outside edge continues through the joint
+
+#### Scenario: Building around a yard
+
+- **WHEN** a cut runs through both wings of a building around a yard
+- **THEN** it parts the wings, and the yard stays open from one side to the other

@@ -108,8 +108,8 @@ network a chunk read (its tiles widened by the margin), before any cut, in metre
 anchor. The bake computes them and stores them per vertex rather than leaving them to each
 reader, so that every reader draws the same decks, ramps and tunnels.
 
-- **Targets** per edge (`road_edges`): a bridge at `height_per_level_m` (6.5 m) per level (a
-  bridge without a level at `low_bridge_m`, 3.0 m), and so a tunnel, indoor or covered edge
+- **Targets** per edge (`road_edges`): a bridge at `height_per_level_m` (6.5 m) per level (one
+  without a level at `low_bridge_m`, 3.0 m; the rules of the order below may change both), and so a tunnel, indoor or covered edge
   above level 0; a level above 0 without any of these flags, 0 or the same 6.5 m per level (the
   next point); a tunnel, indoor or covered edge below level 0, `tunnel_depth_per_level_m`
   (8.0 m) down per level; an open edge below level 0 `open_depth_per_level_m` (6.5 m) down per
@@ -156,6 +156,24 @@ reader, so that every reader draws the same decks, ramps and tunnels.
     held up, the ramps among the latter (`level_without_bridge_m` of the segments' heights), and
     per chunk the crossings on the ground between two streets and those a lone stretch rises
     over; none of them where the area holds no such stretch.
+- **What lies over what** (`native/network/order.rs`, `unsaid` of `levels.rs`): a level is an order and not a height, and
+  where it says none, the bridges themselves do.
+  - *A bridge that crosses nothing* (`short_bridges`): decks that hang together through connectors, at most 60 m across, and
+    cross no line lie as low as their road, over a brook or a ditch: 0.1 m, so that such a bridge is a deck from bank to
+    bank and does not follow the ground down. A line of its own level, or one without a level, counts as
+    crossed. A bridge with no way on the ground at its ends stays up; one to which only stairs lead lies as high as these climb. Between two
+    stretches held up, as on the bank of a railway, it lies at the lower of the two (`between_banks`). The report counts them
+    ("bridges as low as their road").
+  - *Two bridges of one level* that cross without a shared connector (`above`): the one whose bridge ends within 15 m of the
+    crossing belongs to something beside it and lies beneath. Else the longer one goes over, by half as long again; of two
+    alike a walk goes over a road, and a road over a railway. Two railways, whose tracks cross at one height, two walks, and
+    two lines that share a connector within 50 m of the crossing are not parted. ("decks of one level parted")
+  - *A bridge over a line of its own level that is no bridge* crosses over it. Where that line has only a level,
+    it lies on the ground beneath the bridge.
+  - *A bridge without a level* is held one level up between two places at most three times `held_m` apart along it, at each of
+    which it crosses a road or a railway or joins a higher deck: a viaduct whose level is missing. Elsewhere it keeps
+    `low_bridge_m`, and beneath a deck that has a level it stays low. Its long edges are divided into pieces of at most 25 m for that (`divide`), and vertices at
+    which no height changes go again. ("bridges without a level over roads")
 - **Nodes** (`connect`): vertices are joined into nodes through the JSON copy of
   `connectors` (`connectors`), not by matching coordinates, which see neither a side road
   joining in the middle of a segment nor ends moved by clipping. Each connector goes to the
@@ -178,7 +196,7 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   comes down from it as from the end of a deck, over other lines as well), and the lower
   line's height there counts its own humps that reach it. Only the hump is raised: raising the whole deck stretch would let a
   crossing 4 km away move a deck's height at a chunk border (by 0.5 to 2 m on Bangkok's
-  100 km set). Crossings of two decks at equal levels are counted, not raised. After the
+  100 km set). Crossings of two decks at equal levels whose order the rules above do not tell are counted, not raised. After the
   heights are set, each crossing is checked again and counted as "clearances short" where it
   misses its clearance by more than 5 cm.
 - **Pins** (`pins`): a deck that runs on through a node keeps its height there (a road or
@@ -193,6 +211,13 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   their target, so footways on the ground do not ramp. Steps never hold a deck height: they
   climb at their grade, as the way down from a deck. These rules took the spikes and dips of
   over 1 m inside decks and footway ramps in Tokyo from 400 to 208.
+- **Beneath a deck a line stays down** (`beneath_decks`): where one runs along the ground beneath a bridge, no ramp begins. The
+  way up to the next bridge starts behind the one it passes beneath, and the end of that next bridge gives way, as far as
+  its own crossing allows: the height that needs, less the way from there at the line's grade, is the most the line may have
+  beneath the first bridge. It is no pin at 0: a line that goes down into a tunnel there is not held up. A deck that runs on does not give way to a ramp that leaves it.
+- **Before a tunnel a deck keeps its room** (`held_over`): a deck of a road or a railway that goes into a tunnel is as high as
+  its last crossing asks up to there, and falls from there on as steeply as it must, 35 % at the most: a way down
+  to the portal at its own grade would cut through what it crosses. A junction on the ground holds it down as ever.
 - **Bounds** (in `bake` of `native/network.rs`): then two passes, each taking every node's target within
   the largest lower and smallest upper bound over its paths to pins: first the decks, over
   road and rail edges only, a line joining a deck that runs on reaching it along the deck
@@ -216,7 +241,8 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   `grade_rail` 3.5 %, `grade_light` 8 % (footways, paths, cycleways), `grade_steps` 50 %.
 - **Ramp ends** (in `bake` of `native/network.rs`): where a ramp meets its target inside an
   edge (not in a tunnel), the point becomes a vertex, unless it lies within 5 cm of a
-  vertex or the two ramps of the edge meet; the heights along the edge are the ramps from
+  vertex or the two ramps of the edge meet. A bridge between two places on the ground that is too short to climb to its
+  height goes from bank to bank, 0.1 m high; the heights along the edge are the ramps from
   its two ends at the grade, meeting the edge's target between them. The cut interpolates
   heights at the points it adds; simplification keeps every vertex where the grade changes,
   so heights stay linear between kept vertices.
@@ -230,11 +256,11 @@ reader, so that every reader draws the same decks, ramps and tunnels.
   otherwise). A vertex the rules insert takes the position of the vertex before it plus its
   distance from it. The JSON copies of a segment are parsed row by row, each text once
   (`Rules` of `native/network.rs`), for all rules that read it.
-- Measured on Tokyo (release `2026-11-18.0`): 254 ramps of roads other than footways and 49
-  of rail left steeper than their grade, where a portal or deck lies a few metres from a
-  junction; 2 024 nodes where a ramp did not fit, on the area's network with its margin. Of the
-  stretches with only a level 4.2 km of rail, 2.6 km of roads and 2.7 km of walks lie on the
-  ground, 60.2, 3.0 and 12.8 km are held up.
+- Measured on Tokyo (release `2026-11-18.0`): 83 stretches of roads and rails, 3.3 km together, are
+  steeper than their grade by more than the rounding of the heights, where a portal or deck lies a few metres from a
+  junction or what a deck crosses needs more room than the way to it gives. Of the
+  stretches with only a level 4.5 km of rail, 2.6 km of roads and 2.9 km of walks lie on the
+  ground, 59.9, 3.0 and 12.5 km are held up.
 
 ## Bridges
 
@@ -260,9 +286,13 @@ one bridge one height, so that a reader can draw one deck. What is told apart, a
   the lanes, else of the outline around the middle of an edge (`built_as`). An arch is one of stone or of steel by what
   `material` or `bridge:material` say (concrete counts as steel), else by its `start_date`: stone before 1860, steel from 1920
   on (`arch`). Between the two, and where nothing is said, it is a plain arch.
-- **The tracks of a tram** on a deck take the height of the road beside or beneath them, as walks do.
+- **The tracks of a tram** on a deck take the height of the road beside or beneath them, as walks do. So do those of a light
+  railway where a road or a walk meets them on the bridge; on a viaduct of its own it goes by no road.
+- **A walk between two roads of one bridge** runs evenly from the height of the one to that of the other (`between`), and pieces of
+  lines that meet on a bridge meet at one height (`joints`): so a crossing of many short pieces up on a bridge is level.
 - **A walk that runs through on a bridge and a street that runs through on the ground are not joined**, whatever connector the data have
-  there (`mistaken` of `native/network.rs`): else the street would climb to the bridge.
+  there (`mistaken` of `native/network.rs`): else the street would climb to the bridge. Nor is a railway on a bridge with streets
+  that all lie on the ground there, whether they run through or end; trams and light railways, which run in streets, are.
 - **A level that only orders the drawing** (`lower_what_only_joins`): a stretch on a bridge shorter than 30 m whose
   neighbours all lie lower, a deck among them, takes their level, unless it crosses another line.
 - **Same bytes for every cut.** All of it looks no farther than 690 m (`LOOK_M`), which is taken off the way a bound of
@@ -347,7 +377,11 @@ one bridge one height, so that a reader can draw one deck. What is told apart, a
   the terrain point and wall layers and are neither taken nor counted here. Each polygon is
   repaired and rounded whole with its kind; each tile merges each kind on its own and
   simplifies it with `[tolerance_m] land_use` (2.0 m when left out); a pitch inside a school
-  is two features.
+  is two features. A car park with a `level` below 0 lies under the ground: it keeps only what lies beside the parks,
+  the grass and the woods of the tile (`Areas::sink`), or Hibiya park in Tokyo with its ponds and paths would lie under
+  asphalt; one that lies under them whole is dropped as "underground". It needs the green layer in the same
+  bake. Of other areas the level says nothing: it is an order of drawing, and squares, gardens and parks that lie on the ground
+  stand below 0 too.
 
 ## Points
 
@@ -400,3 +434,52 @@ one bridge one height, so that a reader can draw one deck. What is told apart, a
   report gives rows read by type and geometry, rows left to other layers, features written by
   type and geometry, with a height, with several parts, and the classes that took an "other"
   code.
+
+## Corrections of the whole map
+
+What the data give of a street, a deck, a house or a tree is often wrong beside what else they give of the same place. The
+joined file of an area holds it corrected, which the settings and the header call the data enhancement (`[data_enhancement] enabled`; `correct` of `glb/src/corrections.rs`, called by the join and by `terrabake enhance`): every
+rule needs the map with its neighbours, so a bake leaves the data of a tile and of a grid strip as they stand, and `terrabake enhance` takes a set of them as a whole. The code is in the crate
+of the GLB export, whose net of lines (`net.rs`) and joints it works on; the viewer and the export correct nothing. How it is stored is
+in [city-file.md](city-file.md). The work is shared by the threads of the bake and gives the same bytes for any number of them; angles come from
+`native/math.rs`.
+
+- **Input.** The rows of the joined file as they would be written, cut at the edge of the box, with the stated widths and the places of the
+  data. Openings, widths and rows of trees are each found from these, none from what another correction made.
+- **Streets on the ground** (`street_widths.rs`): how far each reaches to its left and to its right, by the walks, roads, rails, viaducts,
+  stairs and houses beside it, one width from junction to junction; the line goes over to the middle. The rules and what they
+  were measured with: [road-construction-rules.md](road-construction-rules.md#on-the-ground-in-the-joined-file).
+- **Streets that go on in one another** (`shifts.rs`). Each street has the room it finds from one junction to the next. Where two or more go on in one
+  another, turning by less than 30 degrees, their ends share one shift, so that the roadway has no step there: a wide and a long one has more say, one between houses twenty times
+  as much, and a deck keeps its place. From there each comes to its own shift within 30 m, or by its next vertex; a piece shorter than 60 m goes the more by its
+  neighbours the shorter it is. Where a road of both directions parts into its two carriageways, each begins in the middle of its half.
+- **Roundabouts** (`rings.rs`): a ring of up to 32 one-way pieces, 700 m around at most, that turns one way all along and is nearly a circle. All of it reaches as far inwards, by the
+  mean of its pieces, and outwards at least as far; where two roads have come together it keeps the room it has there.
+- **Decks** (`road_room.rs`). A long edge of a deck is divided into parts of some 30 m (`with_points`), so that it can follow what comes and goes beside it; the file does not
+  hold these points, for whoever reads it divides the edges alike.
+  A stated width that runs over what lies beside it is another's too. A carriageway reaches over the gap to its neighbour,
+  up to 0.3 m to another carriageway, 6 m to a walk and 3.5 m to rails, and the edge they share is marked (span `beside`).
+  A one-way line of an expressway whose lanes are known on its bridges alone keeps that width down to the junction where its class is wider (`ramps`).
+  A road that turns back beside itself is as narrow as its turns leave it room. The first 12 m of a carriageway where a bridge parts have the room
+  of the stretch behind them, for what lies beside them there lies beside the other carriageway.
+- **Rows of trees.** A road wider than its class, and a walk, end where a row of mapped trees stands within them: three trees and more, each for
+  12 m to either side of it, along half of the stretch; the road ends 0.6 m before the middle of the trunks of all but a quarter of
+  them, and is never narrower than 0.8 of its class.
+- **Carriageways that part on a deck** (`part_at_forks`). The data have them all begin at the middle of the deck of both directions. Where they part by
+  less than 30 degrees and are together about as wide as it, each begins at its own half and comes back to its line within 60 m.
+- **Houses over a street** (`openings.rs`). An outbuilding (a roof, a shelter, a garage) of whose outline streets and walks on the ground cover a tenth stands
+  above them: 5 m are open over a street, 2.5 m over a walk, and an assumed height counts from there; one of a known height keeps its top and
+  is at most 3 m thick. A building of assumed height through which a railway runs 10 m and more high up, and of which streets
+  on the ground cover 0.3 and more, is a station: it stands 5 m above the street and reaches up to its tracks. A height the data know stays.
+- **Houses under a deck.** A building of assumed height of which decks cover 0.4 and more ends 0.2 m below nearly all of them. One in
+  which two railways end is the hall of a terminus and stays.
+- **Mouths of passages.** Where a way with a tunnel or a covered span goes through the wall of a building at its own height, a mouth lies before the
+  wall, as wide as the way, 4.5 m high for a street, 3 m for a walk and 5.5 m for rails, at least 0.5 m below the roof. It follows slight bends of the
+  wall and ends at its corners. A mark may begin up to 6 m inside. There is none in a wall between two buildings, nor where a tunnel
+  goes on beyond the wall, and a way through a building without a mark gets none.
+- **Mapped trees** (`standing` of `trees.rs`). Ways are drawn as wide as their class, so one trunk in six would stand in a roadway, on a walk or on rails. A tree
+  that does, or stands on the surface of a junction, in a house, in water or on a water line, goes to the nearest free place, 6 m away at most: out over either edge of the ways near by, or on circles
+  0.5 m apart. Of two places as near the one farther west, then south, is taken. The ways count as wide as the widest look draws them,
+  with 0.4 m for the trunk; decks 8 m up and higher do not count. Where a kerb and a walk leave less room than a trunk needs it stands at the very
+  edge of the walk. A tree without any such place is left out. The model look draws trails wider on a mountain, land over
+  400 m: the bake has no terrain, so the highest elevation the terrain points name decides that.

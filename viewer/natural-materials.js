@@ -8,6 +8,7 @@
 import * as THREE from './vendor/three/three.module.js'
 import { freeWhenSent } from './free.js'
 import { TRIAL, WHOLE, atMost, giveMap, takeMap, toTexels, volumeOf, wholeOf } from './lighting.js'
+import { LANE_M, NO_LANE } from './lanes.js'
 import { WAY } from './natural.js'
 import { FLOW_GLSL } from './water-flow.js'
 import { LOWEST_M, autoSnowLine } from './snow-line.js'
@@ -153,6 +154,9 @@ varying vec3 vTint;
 varying float vSide; // across the ribbon, -1 to 1: the parity of a vertex's number
 varying float vMark; // natural.js MARKS, from the low bits of the colour
 #endif
+#ifdef LANES
+flat varying vec2 vLane; // from one dash to the next where the way along the ribbon is 0, and whether it has lines (lanes.js)
+#endif
 #ifdef LAND
 varying vec2 vAlong; // the way a land use area lies (natural.js landTurn)
 #endif
@@ -172,6 +176,14 @@ void main() {
   #ifdef MARKED
   vSide = float(gl_VertexID & 1) * 2. - 1.;
   vMark = mod(floor(color.b * 255. + .5), 4.);
+  #ifndef LAND
+  // a road in one direction (natural.js oneWay)
+  if (vMark == 1. && mod(floor(color.g * 255. + .5), 2.) == 1.) vMark = .75;
+  #endif
+  #endif
+  #ifdef LANES
+  // counted from the corner that says how the ribbon goes (thin.js)
+  vLane = vec2(laneCode() / ${NO_LANE.toFixed(1)} - dot(vWorld.xz, vRibbon.yz) / ${LANE_M.period.toFixed(1)}, step(laneCode(), ${(NO_LANE - 0.5).toFixed(1)}));
   #endif
   #ifdef LAND
   vec2 low = mod(floor(color.rg * 255. + .5), 4.);
@@ -482,6 +494,9 @@ void main() {
 // What is painted or laid on a ribbon, worked out in metres from its centre line, every
 // line as the exact share of the pixel it covers: far off they melt into the road.
 const marks = `
+#ifdef LANES
+flat varying vec2 vLane;
+#endif
 #ifdef MARKED
 varying float vSide;
 varying float vMark;
@@ -526,20 +541,39 @@ vec3 laid(vec3 tint, float grit) {
   }
   // the kerb's shade, and on larger roads the lines
   tint *= 1. + .16 * band(x, half_, .4, w);
-  if (vMark > .5) {
+  // none on a road of one lane
+  #ifdef THIN
+  bool lined = vMark > .5 && vRibbon.x > ${(LANE_M.two / 2).toFixed(2)};
+  #else
+  bool lined = vMark > .5;
+  #endif
+  #ifdef LANES
+  if (lined && vLane.y > .5) {
+    // dashes, counted from the middle between two openings
+    float along = dot(vWorld.xz, way) / ${LANE_M.period.toFixed(1)} + vLane.x;
+  #else
+  if (lined) {
     // dashes, along the ribbon's own direction
     float along = dot(mod(vWorld.xz + uOrigin, 128.), way) / 10.;
+  #endif
     float long_ = max(length(vec2(dot(vec2(dx.x, dz.x), way), dot(vec2(dx.y, dz.y), way))) / 10., .01);
     float dash = mix(clamp((.26 - abs(fract(along) - .5)) / long_ + .5, 0., 1.), .52, smoothstep(.2, .6, long_));
-    // a wide road is parted by a whole line and its lanes by dashes, a narrow one by dashes; asked
-    // of the ribbon itself, since what the pixels make of it wavers
+    // a wide road is parted by a whole line and its lanes, of 3.25 m and more within its edges, by dashes, one in one direction and a narrow one
+    // by dashes alone; asked of the ribbon itself, since what the pixels make of it wavers
     #ifdef THIN
-    bool broad = vRibbon.x > 5.4;
+    float wide = vRibbon.x;
     #else
-    bool broad = half_ > 5.4;
+    float wide = half_;
     #endif
-    float line = band(x, 0., .17, w) * (broad ? 1. : dash);
-    if (broad) line = max(line, dash * band(x, .5 * half_, .15, w));
+    bool single = vMark < .9;
+    float line = band(x, 0., .17, w) * (wide > 5.4 ? 1. : dash);
+    if (single || wide > 5.4) {
+      float lanes = single ? clamp(floor((2. * wide - 1.) / 3.25), 2., 6.) : 2. * clamp(floor((wide - .5) / 3.25), 1., 4.);
+      float lane = 2. * half_ / lanes;
+      float between = min(x, half_ - .5 * lane);
+      float dashes = dash * band(abs(mod(between + (mod(lanes, 2.) < .5 ? .5 * lane : 0.), lane) - .5 * lane), 0., .15, w);
+      line = single ? dashes : max(line, dashes);
+    }
     tint = mix(tint, ${vec(214, 213, 207)}, .85 * line);
   }
   #ifdef HIGH
@@ -793,6 +827,7 @@ flat varying vec2 vDuty;   // the glazed share of a bay and of a floor
 varying vec3 vMean;
 #ifdef BLOCK_WALLS
 flat varying uint vRoof; // the colour of the roof
+flat varying float vBase; // how much of the wall at the foot has no windows, in metres
 #endif
 uniform float farPixel;
 void main() {
@@ -825,11 +860,16 @@ void main() {
   else if (type < 5.5) { size = vec2(4.5, 3.6); vDuty = vec2(.95, .46); }
   else vDuty = vec2(0.); // plain stone
   float floors = max(1., floor((whole.y - .5) / size.y));
+  float base = 0.;
+  #ifdef BLOCK_WALLS
+  // on a slope the storeys hang from the roof; what is left under them of what it has added is a base
+  vBase = base = clamp(whole.y - .25 - floors * size.y, 0., blockLift);
+  #endif
   float bays = floor(whole.x / size.x + .35);
   float rise = far.y * whole.y;
   // a roof's height is in the high bits of its two shares
   vec2 high = floor(facade / 4096.);
-  vFacade = roof > .5 ? vec4((facade - high * 4096.) / 4095., high.x + 16. * high.y, 0.) : vec4(far.x * bays, (rise - .25) / size.y, rise, whole.y);
+  vFacade = roof > .5 ? vec4((facade - high * 4096.) / 4095., high.x + 16. * high.y, 0.) : vec4(far.x * bays, (rise - base - .25) / size.y, rise, whole.y);
   vKind = vec4(type, roof, jitter, floors);
   vec4 at = modelViewMatrix * vec4(position, 1.);
   gl_Position = projectionMatrix * at;
@@ -877,6 +917,7 @@ flat varying vec2 vDuty;
 varying vec3 vMean;
 #ifdef BLOCK_WALLS
 flat varying uint vRoof;
+flat varying float vBase;
 #endif
 ${shadows}
 ${filters}
@@ -1018,6 +1059,13 @@ void main() {
     pane = mix(pane, vec3(.080,.070,.058) + .30 * pane, .75 * street);
     colour = mix(wall * light, pane, glazed);
     float metres = max(fwidth(vFacade.z), .01);
+    #ifdef BLOCK_WALLS
+    // the base, of plain stone
+    if (vBase > 0.) {
+      vec3 stone = mix(vTint * .8, vec3(.30, .28, .25), .7) * (.7 + .6 * materialAt(vec2(vFacade.x * 3., vFacade.z) / 8., 1.).x);
+      colour = mix(colour, stone * light, clamp((vBase - vFacade.z) / metres + .5, 0., 1.));
+    }
+    #endif
     // the top floor of a tower stands behind louvres
     colour *= 1. - .30 * step(8.5, vKind.w) * inside * clamp((row - vKind.w + 1.1) / w.y + .5, 0., 1.);
     // the band over the ground floor
@@ -1190,7 +1238,7 @@ export class NaturalLook {
   /** Roads and what is laid flat; `marked`: ribbons of segments.js, with lines and rails. */
   road (site, pulled = false, marked = false, options = {}) {
     return this.make(site, 'road', {
-      vertexShader: flatVertex, fragmentShader: roadFragment, defines: { ...(pulled ? { PULLED: 1 } : {}), ...(marked ? { MARKED: 1 } : {}), ...(site.high ? { HIGH: 1 } : {}) }, vertexColors: true, depthWrite: false, side: THREE.DoubleSide, ...options
+      vertexShader: flatVertex, fragmentShader: roadFragment, defines: { ...(pulled ? { PULLED: 1 } : {}), ...(marked ? { MARKED: 1, LANES: 1 } : {}), ...(site.high ? { HIGH: 1 } : {}) }, vertexColors: true, depthWrite: false, side: THREE.DoubleSide, ...options
     })
   }
 

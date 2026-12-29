@@ -689,3 +689,130 @@ SHALL stay out of git.
 
 - **WHEN** the page is made
 - **THEN** the pictures are inside it, and all others made on the way are deleted
+
+### Requirement: Street openings and corners judged against photographs
+
+For corrections to junctions and bends, the reviewer SHALL compare matched before and after views with licensed photographs of the real places. Check street mouths, kerbs, paint and boundaries of real islands where visible. Each retained rule SHALL visibly improve a documented fault without making any reviewed place worse. A missing or obstructed photograph SHALL NOT establish acceptance.
+
+#### Scenario: Island inside a junction
+
+- **WHEN** a cleaner junction covers a planted island visible in the photograph
+- **THEN** the correction fails even if stray lines have disappeared
+
+#### Scenario: Separate offline report for junctions and bends
+
+- **WHEN** the owner reviews this change from disk without a network or server
+- **THEN** its own self-contained HTML page shows each named pair from the same camera at the same size, with a curtain controlled by mouse, touch or arrow keys, before on the left and after on the right
+- **AND** each target pair has the real photograph, source, author, licence, address, visible facts, both verdicts and remaining differences beneath it
+
+#### Scenario: Unfair comparison of junctions and bends
+
+- **WHEN** a different viewpoint, lighting or layer setting hides a defect in the after image
+- **THEN** the reviewer rejects the pair and repeats the capture under matching conditions
+
+### Requirement: Bridge connections and clearance judged against photographs
+
+For corrections to bridges and approaches, the reviewer SHALL compare matched before and after views with licensed photographs of the real places. Check connected deck edges, genuine gaps, lower passages and the approach profile where visible. Each retained rule SHALL visibly improve a documented fault without making any reviewed place worse. A missing or obstructed photograph SHALL NOT establish acceptance.
+
+#### Scenario: Two spans beside a ramp
+
+- **WHEN** a photograph shows an open gap between spans and a connected ramp
+- **THEN** the record assesses the real gap and the continuous connection separately
+
+#### Scenario: Separate offline report for bridges and approaches
+
+- **WHEN** the owner reviews this change from disk without a network or server
+- **THEN** its own self-contained HTML page shows each named pair from the same camera at the same size, with a curtain controlled by mouse, touch or arrow keys, before on the left and after on the right
+- **AND** each target pair has the real photograph, source, author, licence, address, visible facts, both verdicts and remaining differences beneath it
+
+#### Scenario: Unfair comparison of bridges and approaches
+
+- **WHEN** a different viewpoint, lighting or layer setting hides a defect in the after image
+- **THEN** the reviewer rejects the pair and repeats the capture under matching conditions
+
+### Requirement: Hillside bases and roof steps judged against photographs
+
+For corrections to buildings on slopes, the reviewer SHALL compare matched before and after views with licensed photographs of the real places. Check ground contact, occupied floors, roof steps and continuity around courtyards where visible. Each retained rule SHALL visibly improve a documented fault without making any reviewed place worse. A missing or obstructed photograph SHALL NOT establish acceptance.
+
+#### Scenario: Downhill face hidden
+
+- **WHEN** a roof is visible but the photograph hides the downhill wall
+- **THEN** the roof can be judged but the base remains unverified until a suitable photograph is found
+
+#### Scenario: Separate offline report for buildings on slopes
+
+- **WHEN** the owner reviews this change from disk without a network or server
+- **THEN** its own self-contained HTML page shows each named pair from the same camera at the same size, with a curtain controlled by mouse, touch or arrow keys, before on the left and after on the right
+- **AND** each target pair has the real photograph, source, author, licence, address, visible facts, both verdicts and remaining differences beneath it
+
+#### Scenario: Unfair comparison of buildings on slopes
+
+- **WHEN** a different viewpoint, lighting or layer setting hides a defect in the after image
+- **THEN** the reviewer rejects the pair and repeats the capture under matching conditions
+
+### Requirement: Apparent conflicts in map data judged against photographs
+
+For corrections to suspected data errors, the reviewer SHALL compare matched before and after views with licensed photographs of the real places. Check relative heights, building outlines and open passages at each level where visible. Each retained rule SHALL visibly improve a documented fault without making any reviewed place worse. A missing or obstructed photograph SHALL NOT establish acceptance.
+
+#### Scenario: A passage looks like an overlap
+
+- **WHEN** the photograph shows a passage through a building whose footprint overlaps a street
+- **THEN** a result that removes the building or blocks the opening fails regardless of the overlap count
+
+#### Scenario: Separate offline report for suspected data errors
+
+- **WHEN** the owner reviews this change from disk without a network or server
+- **THEN** its own self-contained HTML page shows each named pair from the same camera at the same size, with a curtain controlled by mouse, touch or arrow keys, before on the left and after on the right
+- **AND** each target pair has the real photograph, source, author, licence, address, visible facts, both verdicts and remaining differences beneath it
+
+#### Scenario: Unfair comparison of suspected data errors
+
+- **WHEN** a different viewpoint, lighting or layer setting hides a defect in the after image
+- **THEN** the reviewer rejects the pair and repeats the capture under matching conditions
+
+### Requirement: Planted edges and narrow banks judged against photographs
+
+For corrections to vegetation and shorelines, the reviewer SHALL compare matched before and after views with licensed photographs of the real places. Check trunk positions, planted islands and continuity of real banks and paths where visible. Each retained rule SHALL visibly improve a documented fault without making any reviewed place worse. A missing or obstructed photograph SHALL NOT establish acceptance.
+
+#### Scenario: Bank visible in a still view
+
+- **WHEN** the bank matches the photograph in a still frame but flickers or disappears during a slow pan while still resolvable
+- **THEN** the correction fails the motion check and the remaining defect is recorded
+
+#### Scenario: Separate offline report for vegetation and shorelines
+
+- **WHEN** the owner reviews this change from disk without a network or server
+- **THEN** its own self-contained HTML page shows each named pair from the same camera at the same size, with a curtain controlled by mouse, touch or arrow keys, before on the left and after on the right
+- **AND** each target pair has the real photograph, source, author, licence, address, visible facts, both verdicts and remaining differences beneath it
+
+#### Scenario: Unfair comparison of vegetation and shorelines
+
+- **WHEN** a different viewpoint, lighting or layer setting hides a defect in the after image
+- **THEN** the reviewer rejects the pair and repeats the capture under matching conditions
+
+### Requirement: Supports judged against photographs of several cities
+
+For corrections to inferred supports, the reviewer SHALL list what the photograph shows of the whole place before opening the drawing and SHALL judge the drawing against that list from above and from the side. A wrong shape of the place SHALL make the verdict "not like" even where the fault of the change is mended. A reader who does not know the change SHALL confirm the verdict.
+
+#### Scenario: One photograph is no rule
+
+- **WHEN** one street stands on frames because an underpass is its middle and the photographs of other streets in the city show single columns
+- **THEN** frames are an exception for such streets alone, and not the rule for the city or for every ramp
+
+### Requirement: Crossings judged as whole places
+
+For corrections to the heights of crossings, the reviewer SHALL list what the photograph shows of the whole place before opening the drawing and SHALL judge the drawing against that list from above and from the side. A wrong shape of the place SHALL make the verdict "not like" even where the fault of the change is mended. A reader who does not know the change SHALL confirm the verdict.
+
+#### Scenario: Motorway through an overpass
+
+- **WHEN** the railings of an overpass are mended but the motorway beneath still cuts through its deck
+- **THEN** the place is "not like" its photograph
+
+### Requirement: Widths judged on aerial photographs
+
+For corrections to the width of streets, the reviewer SHALL list what the photograph shows of the whole place before opening the drawing and SHALL judge the drawing against that list from above and from the side. A wrong shape of the place SHALL make the verdict "not like" even where the fault of the change is mended. A reader who does not know the change SHALL confirm the verdict.
+
+#### Scenario: Median shown, carriageway too narrow
+
+- **WHEN** an island shows again but the carriageway beside it is drawn 8 m wide where the aerial image shows 11 m
+- **THEN** the record names the remaining error and the width is not called right

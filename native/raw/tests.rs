@@ -215,3 +215,88 @@ fn classes_layers_kinds_and_labels() -> Result<()> {
     assert_eq!(lines, recorded.len(), "a recorded line without a case");
     Ok(())
 }
+
+/// A park on the western half of a tile, and four car parks in its middle: two on the ground, of
+/// which the source gives one no level, and two below it, one of which lies wholly under the park.
+#[test]
+fn a_car_park_below_the_ground_gives_way_to_the_park_above_it() -> Result<()> {
+    use arrow_schema::{DataType as D, Field, Schema};
+    let s = settings::shipped()?;
+    let g = Grid::new([0., 0.], None, 1000., 0.1)?;
+    let square = |[w, south, e, north]: [f64; 4]| {
+        let mut b = vec![1, 3, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0];
+        for p in [[w, south], [e, south], [e, north], [w, north], [w, south]] {
+            b.extend(g.inverse(p).into_iter().flat_map(f64::to_le_bytes));
+        }
+        b
+    };
+    let dataset = D::Struct(vec![Field::new("dataset", D::Utf8, true)].into());
+    let sources = Arc::new(Field::new("item", dataset, true));
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("id", D::Utf8, false),
+        Field::new("geometry_wkb", D::Binary, true),
+        Field::new("subtype", D::Utf8, true),
+        Field::new("class", D::Utf8, true),
+        Field::new("level", D::Int32, true),
+        Field::new("sources", D::List(sources.clone()), true),
+    ]));
+    let row = |id: &str, [sub, c]: [&str; 2], level: Option<i32>, at: [f64; 4]| {
+        let columns: Vec<ArrayRef> = vec![
+            Arc::new(StringArray::from(vec![id])),
+            Arc::new(BinaryArray::from_vec(vec![&square(at)])),
+            Arc::new(StringArray::from(vec![sub])),
+            Arc::new(StringArray::from(vec![c])),
+            Arc::new(Int32Array::from(vec![level])),
+            Arc::new(ListArray::new_null(sources.clone(), 1)),
+        ];
+        RecordBatch::try_new(schema.clone(), columns)
+    };
+    let car_park = ["transit", "parking"];
+    let mut chunk = Chunk::new(&g, &s, Tiles::from([([0, 0], vec![])]), &[5, 8]);
+    for (ty, batch) in [
+        // a park may be drawn below level 0 and lies on the ground all the same
+        (
+            "land_use",
+            row("park", ["park", "park"], Some(-1), [0., 0., 500., 900.])?,
+        ),
+        (
+            "infrastructure",
+            row("plain", car_park, None, [400., 100., 600., 200.])?,
+        ),
+        (
+            "infrastructure",
+            row("level", car_park, Some(0), [400., 300., 600., 400.])?,
+        ),
+        (
+            "infrastructure",
+            row("below", car_park, Some(-1), [400., 500., 600., 600.])?,
+        ),
+        (
+            "infrastructure",
+            row("hidden", car_park, Some(-1), [100., 700., 300., 800.])?,
+        ),
+    ] {
+        chunk.row(ty, &batch, 0, &Bridges::default())?;
+    }
+    let mut tiles = std::mem::take(&mut chunk.tiles);
+    chunk
+        .areas
+        .finish(&mut tiles, &g, &s.tolerance_m, &mut chunk.stats)?;
+    let mut found: Vec<_> = tiles[&[0, 0]]
+        .iter()
+        .map(|r| {
+            let xs = r.parts.iter().flat_map(|p| &p.pts).map(|q| q[0] / 10);
+            let (low, high) = (xs.clone().min(), xs.max());
+            (r.id.to_string(), r.kind, low.unwrap(), high.unwrap())
+        })
+        .collect();
+    found.sort();
+    let want = [
+        ("below", PARKING, 500, 600),
+        ("level", PARKING, 400, 600),
+        ("park", 1, 0, 500),
+        ("plain", PARKING, 400, 600),
+    ];
+    assert_eq!(found, want.map(|(id, k, a, b)| (id.to_owned(), k, a, b)));
+    Ok(())
+}

@@ -130,6 +130,17 @@ on the GLB export.
     `[run] workers` of the settings, else 8, the last two at most one per processor; no file but the report's run
     figures depends on N. The size warning goes to standard error first
     ([reports.md](reports.md)).
+  - `terrabake enhance <file>... [--out DIR] [--force] [--workers N]`: joined city files whose data are not enhanced, of version 0 or 1, enhanced as a join
+    does it (`native/enhance.rs`), each written under its own name into `DIR`, `enhanced` beside it without the flag, with copies of its
+    terrain, notices and reports. The file given stays; the fetched data and the tiles are not needed. An id file is not copied, for trees may be
+    left out and stand in another order. Refused: a tile by itself, a map that is enhanced, one that is there already without `--force`, and the folder of
+    the map itself. Boston takes 4 s.
+  - `terrabake enhance <folder of a set>... [--out DIR] [--force] [--workers N]`: every tile of a point set or of the grid, written with its `set.json` into
+    `DIR/<name>`, `enhanced/<name>` beside the set without the flag. The set stays, for joins and later bakes need its tiles as the data stand. The pieces of a
+    line are joined, corrected as a whole and given their share (`native/pieces.rs`), so that they meet at the border of two tiles. A set up to 14 km wide is
+    done at once, a larger one in windows of 8 km, each with the tiles 3 km around it: a chain of streets longer than that can still
+    get another place in the next window (in 100 km of Bangkok 4 of the 11 913 cuts at such borders, by up to 1 m). That set of 10 000 tiles takes 136 s, one of 100 tiles some 2 s. Terrain tiles and notices are copied, the side files of ids and sources are
+    not. `set.json` gets `data_enhancement: true`.
   - `terrabake join <area>... | --all [--ids] [--settings bake.toml] [--terrain-settings
     terrain.toml] [--trace-memory] [--baked-dir DIR] [--areas-dir DIR] [--data-dir DIR]`:
     the tiles of an area already baked, from every city tile of its point set (`data/baked/<area>/`) or from
@@ -224,6 +235,9 @@ on the GLB export.
 The window of `TerraBake.exe` around the panel of the baker ([native.md](native.md)).
 
 ## `terrabake-glb`: the GLB export
+
+The baker uses its library too, for the corrections of the data (`corrections`), which are worked out from the same net of lines as the export
+draws; the parts `street_widths`, `openings::Corrected` and `road_room::fitted` serve the bake alone.
 
 - Responsibility: a city file and its terrain file made into a GLB that shows what the viewer's
   plain look shows ([glb.md](glb.md)); the program `terrabake-glb` and the library

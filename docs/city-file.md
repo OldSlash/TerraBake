@@ -37,8 +37,8 @@
   memory by the `parquet` crate's writer (`Writer` of `native/arrow_writer.rs`), and as each
   row group is flushed `Encoder::push` takes the CRC-32 of the bytes it added, from its
   first column chunk over the total stored size of its chunks. `city` adds `layers` and
-  `settings.zstd_level` to the header, `Encoder::finish` adds `row_groups`, `format` and
-  `format_version` and stores the header as JSON with sorted keys (`header` of
+  `settings.zstd_level` to the header, `Encoder::finish` adds `row_groups`, `format`,
+  `format_version` and, where it is missing, `data_enhancement` false, and stores the header as JSON with sorted keys (`header` of
   `native/canonical.rs`). `verify_file` of `reader/src/select.rs` checks every stored
   group's range and CRC-32 against a file on disk. `rewrite_header` sets header fields of a
   written file and writes only the key-value pairs of its footer and the footer's length
@@ -102,7 +102,7 @@
   spans (kinds 1 bridge, 2 tunnel, 3 order, 4 width, 5 indoor, 6 covered, 7 what a bridge
   is built as: 1 arch, 2 humpback, 3 beam, 4 truss, 5 suspension, 6 cable-stayed, 7 an arch of stone or from before 1860, 8 an arch of
   steel or concrete or from after 1920; a file
-  without it says nothing of its bridges), the height of
+  without it says nothing of its bridges; 8 to 12 in a file with enhanced data, below), the height of
   every vertex in decimetres (`zs`, empty when every height is 0) and a one-way flag
   (`oneway`). With the road graph they also carry `node_vertex` and `node` (lists of
   integers, both or neither): the vertex of each node of the row, counted over its vertices
@@ -117,6 +117,52 @@
   unique; not by its height, since the rows meeting at a node may hold it at different
   heights (a footway on the ground beside a deck's ramp, a portal). The viewer reads the
   columns, draws nothing from them and leaves them out when it merges tiles.
+- Versions. The bake writes city files of version 1 (`CITY_VERSION` of `reader/src/lib.rs`), and both readers read version 0 too (`OLDEST_CITY_VERSION`,
+  `OLDEST_VERSION` of `viewer/reader.js`). From 1 on the header says in `data_enhancement` whether the data are enhanced; those of a file of version 0
+  never are. Rows and columns are else the same. Terrain files have version 0.
+- Corrected data. A joined file whose data are enhanced ([bake-layers.md](bake-layers.md#corrections-of-the-whole-map)), and a tile of a set that
+  `terrabake enhance` wrote, holds `data_enhancement: true` in its header, and what was corrected in lists of the column `spans`; a tile as it is baked and a
+  file joined without the enhancement say false and hold none. No column is added, for each costs a city some 20 KB in the footer, which names it in
+  every row group.
+  - **Segments.** Everything else of a row stays as the data have it: the places, by which lines meet, the heights, and the spans of
+    kinds 1 to 7, among them the width the data state (4). By these goes what must not change with a house or a tree beside the
+    street: who goes on where lines meet, on whose deck a walk lies, how wide the ground is made level. Behind them stand spans of the
+    corrections:
+
+    | Kind | Value | Holds for |
+    |---|---|---|
+    | 8 beside | on which sides the deck goes on: 1 left, 2 right, and 4 or 8 more where a walk or rails lie there, a step above the carriageway | edges |
+    | 9 width | the corrected width in decimetres, where it is not the one the data state | edges |
+    | 10 shift | how far the stretch lies to the left of its place in the data, in centimetres, below 0 to the right | the vertices from first to last |
+    | 11 east, 12 north | how far one vertex then lies east or north of there, in the same | the vertex first = last |
+
+    Their first and last vertex count the vertices the line has once the long edges of its decks are divided: an edge with a bridge
+    span, without a tunnel span, whose heights are not both 0, into round(length / 30 m) equal parts. The points between them are
+    not in the file; a reader makes them, and so has their places and heights exactly. For kinds 8 and 9 a range from 0 to 0 is the whole
+    line, and for kind 10 where the line has no other such span. Between two spans of kind 10 the shift goes over from the one to the other, evenly by
+    the length of the way: so a road that lies 2 m aside at a junction and not at all 30 m on needs two spans. Before the first and behind the
+    last there is none. A vertex goes square to the way from the vertex before it to the one behind it in its part, all in their places of the data; of a
+    vertex in two stretches the later span counts, and kinds 11 and 12 are added after it. `road_room::corrected` of `glb/` and `drawnRoads` of
+    `viewer/road-room.js` read them so. The bake reckons with whole centimetres, so nothing is lost in the file.
+    A piece of a line in a tile counts its own vertices, with the points of its own divided edges. A reader that joins the pieces lays the spans of each along
+    the way and reads them off again at the vertices of the whole line (`drawnOfPieces` of `viewer/road-room.js`).
+  - **Buildings.** `height_dm` and `min_height_dm` hold the corrected top and foot. `spans` holds nothing for a building of which there is nothing to
+    say, else a number, 1 for one that stands over a street or ends under a deck (foot 0) by a correction, 2 for a station over a
+    street, 0 for any other, and then the mouths of passages in its walls, one after the other: the number of points n, the height of the foot over the
+    ground and that of the mouth in decimetres, the class of the way (that of a railway plus 100, for the two tables have the same numbers), the way in
+    as two integers in thousandths, then n times x and y in millimetres from the building's first vertex. The places lie 0.1 m
+    before the wall.
+  - **Trees.** A tree lies at its corrected place. `spans` holds nothing for one that was not moved, else two integers: how far east and north from there, in units, the
+    place lies it is mapped at, from which its shape comes.
+
+  Measured on this machine, against the same files without the enhancement: Bangkok +196 KB (4.2 %), Tokyo +241 (4.0), Osaka +253 (3.9), Kamikōchi
+  +0.1 (0.0), Boston +138 (3.8), the five together 21.14 to 21.97 MB (3.9 %). The corrected widths take 1.06 of these, houses and mouths 0.36, trees 0.16,
+  kind 8 0.06 and the shifts the rest; two numbers a vertex in place of a shift a stretch would have cost
+  some 5 % more, and the points of divided edges 0.4.
+
+  Both readers refuse a mouth that is not whole, a tree with another count than two numbers, and a span that ends before it begins; whether a
+  span of kinds 8 to 12 ends inside its line is not checked. The dump prints `spans` of buildings and trees in such a file alone. The C interface of the
+  reader gives the spans of the segments, the corrected heights and the places of trees, and not the lists of buildings and trees.
 - Tile files (`openspec/specs/city-file-format/spec.md`): a city file holding one tile of
   the grid, with a `tile` object in its header: `mode` (`point`, the tiles of an area's
   anchor system, or `grid`, the tiles of a 1° longitude strip), `strip` (grid mode only:

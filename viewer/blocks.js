@@ -34,7 +34,8 @@ export const FACTS = {
   wide: 14, // it reaches over 34 m
   wider: 15, // over 60 m
   wet: 16, // a tower that stands in water
-  rank: 17 // 4 bits: which of the houses it touches it is drawn before (mesh.js `ranksOf`)
+  rank: 17, // 4 bits: which of the houses it touches it is drawn before (mesh.js `ranksOf`)
+  lift: 21 // 11 bits: how much a slope adds to its height, in decimetres (houses.js)
 }
 /** What is known of a point: its place in the rectangle around the building along its longest edge, 0
  * to 4095, first along the longer side (12 bits each), and these. */
@@ -124,14 +125,15 @@ class Walk {
   /**
    * The walls of a ring of `n` points: `x`, `y` (units) from `first` in the layer's arrays, begun at
    * the ring's point `from` (`ringStart`); `along`: the number of the k-th point from there, k up to
-   * n. Gives the number of every point of the ring.
+   * n; `inner`: whether the edge from a point of the layer on has no wall. Gives the number of every point of the ring.
    */
-  ring (x, y, first, n, from, along = null) {
+  ring (x, y, first, n, from, along = null, inner = null) {
     const out = new Array(n)
+    const wall = k => { if (!inner?.(first + (from + k - 1) % n)) this.wall() }
     if (this.single) {
       for (let k = 0; k <= n; k++) {
         const i = from + k < n ? from + k : from + k - n
-        if (k) this.wall()
+        if (k) wall(k)
         else out[i] = this.count
         this.point(x[first + i], y[first + i], along, k)
         if (k && k < n) out[i] = this.count - 1
@@ -154,7 +156,7 @@ class Walk {
             this.settle(ax, ay, bx, by)
             this.point(ax, ay, along, k - 1)
           }
-          this.wall()
+          wall(k)
           if (s < pieces) this.point(bx, by, along, k - 1)
           ;[ax, ay] = [bx, by]
         }
@@ -435,7 +437,7 @@ ivec2 blockAt(uint n) { return blockIn(n, blockRow); }
 uint blockPoint(uint n) { return texelFetch(blockPoints, blockAt(n), 0).x; }
 ivec2 blockHouse(uint n, uint point) { return blockAt((point >> 26) + blockPoint(uint(blockGrouped) + n / ${GROUP}u)); }
 ivec2 blockPlace(uint point) { return ivec2(point & 8191u, point >> 13 & 8191u); }
-// where a house stands, and the 18 bits beside it (packStands)
+// where a house stands, and the 19 bits beside it (packStands)
 ivec2 blockStand(uvec4 stands) { return ivec2(stands.xy << 10) >> 10; }
 uint blockBeside(uvec4 stands) { return stands.x >> 22 | stands.y >> 22 << 10; }
 `
@@ -453,6 +455,7 @@ float blockRank = 0.;
 #if defined(BLOCK_WALLS) && defined(BLOCK_SPOTS)
 vec3 blockAlong; // from the start of the wall to its end, and its height, in metres
 float blockHigh;
+float blockLift; // how much of that a slope has added
 uint blockRoof; // the colour of the roof over it
 #endif
 vec4 blockColor;
@@ -533,18 +536,21 @@ void readBlock() {
   uvec2 looks = texelFetch(blockLooks, house, 0).xy;
   uint beside = blockBeside(stands);
   float foot = float(beside & 0x3fffu);
+  float lift = 0.;
+  if ((beside >> 18 & 1u) == 1u) { lift = foot; foot = 0.; }
   float height = min(foot + floor((uintBitsToFloat(stands.z) - uintBitsToFloat(stands.w)) * 10. + .5), 16383.);
-  blockRank = float(beside >> 14);
+  blockRank = float(beside >> 14 & 15u);
   blockTall = height / 10.;
   #ifdef BLOCK_WALLS
   blockColor = blockBytes(looks.x);
-  rise = vec4(top ? vec2(height, 0.) : vec2(foot, height - foot), 0., 0.);
+  rise = vec4(top ? vec2(height, 0.) : vec2(foot, height - foot), 0., lift);
   #ifdef BLOCK_SPOTS
   // twice the length and the height of the wall in decimetres, odd at its end and at its top
   vec2 along = vec2(blockPlace(blockPoint(wallAt + 1u)) - blockPlace(blockPoint(wallAt)));
   facade = 2. * vec2(min(32767., floor(10. * blockUnit.x * length(along) + .5)), height - foot) + vec2(end, top);
   blockAlong = blockUnit.x * vec3(along.x, 0., -along.y);
   blockHigh = (height - foot) / 10.;
+  blockLift = lift / 10.;
   blockRoof = looks.y;
   #elif defined(BLOCK_BAYS)
   // from so far that no opening is drawn (cutFacade in model.js) any numbers do that differ much
@@ -653,11 +659,14 @@ function texture (data, name, row) {
 }
 
 // The places of the houses for the shaders: beside east and north, which need 22 bits each, their feet over
-// the ground (14 bits) and their ranks (4), so that a corner of a house is worked out from one reading.
+// the ground (14 bits) and their ranks (4), so that a corner of a house is worked out from one reading. A house
+// that stands on the ground has there, in place of its foot's height, what a slope adds to it, and one bit more that says so.
 // In place: nobody on the page reads them again.
 function packStands (stands, facts) {
   for (let h = 0; h < stands.length; h += 4) {
-    const beside = Math.min(facts[h + 2] >>> 16, 0x3fff) | (facts[h + 3] >>> FACTS.rank & 15) << 14
+    const foot = Math.min(facts[h + 2] >>> 16, 0x3fff)
+    const lift = foot ? 0 : facts[h + 3] >>> FACTS.lift
+    const beside = foot | lift | (facts[h + 3] >>> FACTS.rank & 15) << 14 | Number(lift > 0) << 18
     stands[h] = stands[h] & 0x3fffff | beside << 22
     stands[h + 1] = stands[h + 1] & 0x3fffff | beside >>> 10 << 22
   }

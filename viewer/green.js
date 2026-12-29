@@ -205,6 +205,12 @@ export class Standing {
     }
   }
 
+  /** Those at a place, x and y in units, that `taken` names go. */
+  clear (taken) {
+    const { at: { x, y }, gone } = this
+    for (let n = 0; n < gone.length; n++) if (!gone[n] && taken(x[n], y[n])) gone[n] = 1
+  }
+
   /** The trees that are left, in their order. */
   left () {
     const { trees, gone } = this
