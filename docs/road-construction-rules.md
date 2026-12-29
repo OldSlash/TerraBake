@@ -271,6 +271,9 @@ median.
 - Two streets that meet at a corner are one street round it when all else that leaves there is of a lower class. Of
   three alike the two that go straight on are.
 
+- A surface reaches along a street only as far as that lies within a metre of the way it begins in: small turns add up over 30 m, and it would
+  end beside its street in a square step.
+
 ### Lane lines
 
 - They end at the edge of the junction with a whole dash or a whole gap, never with a stub.

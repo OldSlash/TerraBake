@@ -304,3 +304,15 @@ test('a junction on a deck has a surface of its own, and no junction on the grou
     assert.equal(deckJunctions(fork, UNIT, withStreets(fork, meetingPoints(fork, UNIT), UNIT), looks).surfaceOf(0), null)
   }
 })
+
+test('a surface goes along a street that turns a little and a little only as far as it lies on it', () => {
+  // Chelsea Street in Boston: one street leaves the junction beside this one by 35 degrees, and the next junction is 40 m on, 5 m aside
+  const bend = [[0, 0], [14, 0], [28, 1.8], [40, 5]]
+  const layerOfBend = [{ points: [[-60, 0], [0, 0]], code: PRIMARY }, { points: [...bend, [90, 25]], code: PRIMARY }, { points: [[0, 0], [60, 42]], code: PRIMARY }, { points: [[40, 5], [50, -40]], code: PRIMARY }]
+  const half = looks[0].half(segmentStyle(1, PRIMARY), { width: 0 }, false)
+  // (the right edge of the street, which comes 1.8 m to the left on its first 28 m)
+  const [surface] = surfacesOf(layerOfBend).filter(own => Math.hypot(own.x, own.y) < 6)
+  const ends = roundOf(surface).filter(([x, y]) => x > 0 && y < 0)
+  assert.ok(ends.length > 0)
+  for (const [x, y] of ends) assert.ok(y > -half + Math.max(0, (x - 14) * 1.8 / 14) - 1.1, `${x}, ${y}`)
+})

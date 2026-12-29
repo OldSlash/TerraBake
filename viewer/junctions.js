@@ -26,6 +26,7 @@ const STREETS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary'
 const [THROUGH, START, END] = [0, 1, 2] // what a line does at a meeting point (meets.js)
 const FARTHEST_M = 32 // from its middle a surface reaches along an arm
 const BEND = Math.cos(12 * Math.PI / 180) // an arm is straight as far as its way turns by less
+const ASIDE_M = 1 // and comes no farther aside: over a long way small turns add up, and the surface would lie beside its street
 const STRAIGHT = 165 * Math.PI / 180 // two arms that part by more than this have no corner between them
 const NARROW = 30 * Math.PI / 180 // and two by less are a fork, whose lines go on
 const ARC = 3 // points of a corner
@@ -287,6 +288,7 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
     let dx = 0
     let dy = 0
     let way = 0
+    let aside = 0
     arm.joins = false
     for (let v = arm.next; v >= first && v <= last; v += dir) {
       const ex = (x[v] - px) * unit
@@ -299,6 +301,8 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
           dx = ex / long
           dy = ey / long
         } else if ((ex * dx + ey * dy) / long < BEND) break
+        aside += ey * dx - ex * dy
+        if (Math.abs(aside) > ASIDE_M && !arm.crossed) break
       }
       // a junction inside this edge or at its end
       if (next <= way + long + 1e-3) {

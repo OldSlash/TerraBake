@@ -22,6 +22,8 @@ use std::{
 
 /// From its middle a surface reaches so far along an arm.
 const FARTHEST_M: f64 = 32.;
+/// An arm comes no farther aside than this from where it begins to go: small turns add up over a long way.
+const ASIDE_M: f64 = 1.;
 /// Two arms that part by more than this have no corner between them, and two by less are a fork, whose lines
 /// go on.
 const STRAIGHT: f64 = 165. * PI / 180.;
@@ -344,6 +346,7 @@ impl Junctions<'_> {
         let vertices = net.parts[arm.part].vertices.clone();
         let own = net.edges[arm.edge];
         let bend = (12. * PI / 180.).cos();
+        let mut aside = 0.;
         let mut p = arm.at;
         let mut v = arm.next;
         loop {
@@ -360,6 +363,11 @@ impl Junctions<'_> {
                 if arm.way == 0. {
                     arm.to = to;
                 } else if to[0] * arm.to[0] + to[1] * arm.to[1] < bend {
+                    break;
+                }
+                // small turns add up over a long way, and the surface would lie beside its street
+                aside += ey * arm.to[0] - ex * arm.to[1];
+                if f64::abs(aside) > ASIDE_M && !arm.crossed {
                     break;
                 }
             }
