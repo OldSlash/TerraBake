@@ -1231,6 +1231,16 @@ test('the cuts of the ends on the ground are the same worked out in numbers', ()
   assert.ok(cut > 200 && seen > cut, `${cut} of ${seen}`)
 })
 
+test('two ends that go on into one another under the surface of a junction are not cut', () => {
+  const layer = layerOf([{ points: [[0, 0], [50, 0]] }, { points: [[50, 0], [100, 0]], spans: [WIDTH, 60, 0, 1] }])
+  const joints = () => new Joints(layer, UNIT, chosenOf(layer), [STATED[0], STATED[0], STATED[0]], { only: 'lying' })
+  const cuts = reached => new GroundCuts(joints(), false, reached)
+  // the narrower one begins as wide as the other, but not where a surface lies over both ends
+  assert.ok(told(cuts(null).cut(2, 1)))
+  assert.equal(told(cuts(() => 5).cut(2, 1)) ?? null, null)
+  assert.ok(told(cuts((k, m, dir) => (dir > 0 ? 5 : 0)).cut(2, 1)), 'one that lies over one end alone')
+})
+
 test('a part of a layer has the cuts of the whole, and holds no more than the lines it meets', () => {
   const { layer, table, looks } = town(7)
   const packed = packLayer(layer)

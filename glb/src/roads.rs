@@ -10,7 +10,7 @@ use crate::{
     meets,
     net::Net,
     openings::Openings,
-    road_room, rules,
+    road_room, rules, street_widths,
 };
 use anyhow::Result;
 
@@ -46,10 +46,17 @@ impl Roads {
         cancel.check()?;
         let goes = goes_on(&net, &points);
         cancel.check()?;
+        let sides = street_widths::street_widths(&net, city);
+        cancel.check()?;
         let (room, added) = road_room::with_points(&net);
         let points_there = meets::with_added(&points, &net, &room, &added);
-        let (mut room, rides) =
-            road_room::fitted(room, &crate::trees::places(city), city.threads, cancel)?;
+        let (mut room, rides) = road_room::fitted(
+            room,
+            &sides,
+            &crate::trees::places(city),
+            city.threads,
+            cancel,
+        )?;
         if on.is_some() {
             let one = deck_ground::bases(&net, ground, &points);
             let one = road_room::on_added(&one, &net, &room, &added);

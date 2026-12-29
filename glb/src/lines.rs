@@ -1003,8 +1003,10 @@ pub fn strips(
         .step_by(4096)
         .map(|from| from..(from + 4096).min(count))
         .collect();
+    let paved = junctions::paved(roads);
     let found = in_order(&shares, threads, cancel, |share| {
         let mut joints = Joints::new(net, &roads.table, &roads.looks, None, Only::Lying);
+        joints.paved = Some(&paved);
         let mut out = vec![];
         for line in share.clone() {
             for part in net.lines[line].parts.clone() {

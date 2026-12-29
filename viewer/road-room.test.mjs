@@ -2,6 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { JOINED, fitRoads, withPoints, withRamps } from './road-room.js'
+import { streetWidths } from './street-widths.js'
 import { KERB_M, PARAPET_M, SUNK_M, edgeStates, segmentGeometry, segmentStyle, halfWidth } from './segments.js'
 
 const UNIT = 0.1
@@ -72,36 +73,32 @@ test('a stated width ends at a row of trees: at a planted median, and of a walk 
   assert.deepEqual(bandOf(fitRoads(walk, UNIT, rowOf({ y: 2.7 })), 0).map(v => Math.round(10 * v) / 10), [-2.1, 2.1])
 })
 
-test('a carriageway with trees on one side goes over to the other: halfway to what lies there, a lane at most, and not into a median', () => {
-  const walkAt = y => ({ y, code: FOOTWAY, high: 0, bridge: false, oneway: false })
-  const bandsOf = (lines, trees) => { const fit = fitRoads(layerOf(lines), UNIT, trees); return lines.map((_, f) => bandOf(fit, f).map(v => Math.round(10 * v) / 10)) }
+// how far roads on the ground reach (street-widths.js), and where they lie then
+const onGround = (lines, trees) => {
+  const layer = layerOf(lines)
+  const fit = fitRoads(layer, UNIT, trees, streetWidths(layer, UNIT))
+  return lines.map((_, f) => bandOf(fit, f).map(v => Math.round(10 * v) / 10))
+}
+
+test('a row of trees along a street ends it on their side, and on the other it reaches as far as before', () => {
   const road = { y: 0, width: 30, high: 0, bridge: false }
-  const walk = segmentStyle(1, FOOTWAY).width / 2
-  // the row ends it 5.4 m to the north, the walk leaves it 9 m to the south
-  const [[south, north]] = bandsOf([road, walkAt(-9 - walk)], rowOf({ y: 6 }))
-  assert.ok(Math.abs(north - 5.4) < 0.11 && Math.abs(south + 7.2) < 0.11, `it lies from ${south} to ${north}`)
-  // no more than a lane farther out where nothing lies near
-  const [[free]] = bandsOf([road], rowOf({ y: 6 }))
-  assert.ok(Math.abs(free + 8.9) < 0.11, `it reaches to ${free}`)
-  // a road of both directions has its line in the middle
-  assert.deepEqual(bandsOf([{ ...road, oneway: false }], rowOf({ y: 12 })), [[-11.4, 11.4]])
-  // and towards another carriageway a median begins where the trees say
-  const [, [low]] = bandsOf([{ ...road, y: -16, width: 0 }, road], rowOf({ y: 6 }))
-  assert.equal(low, -5.4)
+  const [[south, north]] = onGround([road], null)
+  const [[low, high]] = onGround([road], rowOf({ y: 6 }))
+  assert.ok(high < north - 0.5 && high > 4.5 && high < 6, `from ${north} to ${high}`)
+  assert.ok(Math.abs(low - south) < 0.11, `from ${south} to ${low}`)
 })
 
 test('no other trees make a road narrower: one alone, some at its end, those beside it, and none a road as wide as its class or a bridge', () => {
-  const widthOf = (line, trees) => bandOf(fitRoads(layerOf([line]), UNIT, trees), 0).map(v => Math.round(10 * v) / 10)
+  const widthOf = (line, trees) => onGround([line], trees)[0]
   const wide = { y: 0, width: 30, high: 0, bridge: false }
-  assert.deepEqual(widthOf(wide, rowOf({ y: 8 })), [-10.9, 7.4])
-  for (const trees of [rowOf({ y: 8, from: 100, to: 100 }), rowOf({ y: 8, to: 40 }), rowOf({ y: 17 }), rowOf({ y: 1 })]) assert.deepEqual(widthOf(wide, trees), [-15, 15])
+  for (const trees of [rowOf({ y: 6, from: 100, to: 100 }), rowOf({ y: 6, to: 40 }), rowOf({ y: 17 }), rowOf({ y: 1 })]) assert.deepEqual(widthOf(wide, trees), widthOf(wide, null))
   const plain = { ...wide, width: 0 }
   assert.deepEqual(widthOf(plain, rowOf({ y: 2 })), widthOf(plain, null))
   assert.deepEqual(widthOf({ y: 0, width: 30 }, rowOf({ y: 8 })), [-15, 15])
   // and never narrower than most of its class
   const least = segmentStyle(1, TRUNK).width / 4
   const [low, high] = widthOf(wide, rowOf({ y: 0.85 * least }, { y: -0.85 * least }))
-  assert.ok(high - low >= 1.6 * least - 0.1 && high - low < 1.7 * least)
+  assert.ok(high - low >= 1.6 * least - 0.1 && high - low < 1.7 * least, `${low} to ${high}`)
 })
 
 test('two carriageways with water between them stay two decks', () => {

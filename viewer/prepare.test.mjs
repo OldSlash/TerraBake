@@ -210,7 +210,7 @@ test('a step that matters more does not stand behind what a worker was given ahe
     assert.ok(other)
     for (const seat of pool.workers) seat.ready = true
     // the roads are in one worker's hands, and all else they need is there
-    const { after } = held.plan.steps.get('fitted/cuts')
+    const { after } = held.plan.steps.get('fitted')
     for (const name of after) if (held.plan.giver.get(name) !== 'layer:segments') held.results.set(name, null)
     one.steps.set('layer:segments', 1)
     held.running.add('layer:segments')
@@ -237,7 +237,8 @@ function withRoads (test) {
     pool.start(2)
     for (const seat of pool.workers) seat.ready = true
     const roads = held.plan.steps.get('layer:segments')
-    for (const name of roads.after) if (!held.has(name)) held.results.set(name, null)
+    // how wide the streets are is known by then
+    for (const name of [...roads.after, 'streets/widths']) if (!held.has(name)) held.results.set(name, null)
     held.want(['city/segments', 'city/bridges', 'fitted/markings'], 1).catch(() => {})
     const seat = pool.workers.find(({ steps }) => steps.has('layer:segments'))
     const answer = (step, more) => seat.worker.onmessage({ data: { map: held.id, step, ms: 1, ...more } })
@@ -255,9 +256,12 @@ function withRoads (test) {
 const made = names => Object.fromEntries(names.map(name => [name, { own: Uint8Array.of(1, 2) }]))
 
 test('a step that follows another is sent to its thread before what that one makes is on the page', () => {
-  withRoads(({ held, seat, roads, answer, ground, last }) => {
-    // the thread keeps what the cuts read, which wait for the ground alone
-    assert.deepEqual(last('layer:segments')[1].keep.toSorted(), ['fitted', 'layer:segments', 'meets'])
+  withRoads(({ pool, held, seat, roads, answer, ground, last }) => {
+    // the thread keeps what the fitting of the roads reads and, one step on, the cuts, which wait for the ground alone
+    assert.deepEqual(last('layer:segments')[1].keep.toSorted(), ['layer:segments', 'meets'])
+    pool.pump()
+    assert.equal(last('fitted')[0], seat.worker)
+    assert.deepEqual(last('fitted')[1].keep, ['fitted'])
     assert.ok(!last('fitted/cuts'))
     ground()
     const [worker, cuts] = last('fitted/cuts')
@@ -265,13 +269,14 @@ test('a step that follows another is sent to its thread before what that one mak
     assert.deepEqual(Object.keys(cuts.given).toSorted(), ['heights', 'surface'])
     assert.ok(cuts.spent.includes('meets') && !cuts.spent.includes('fitted') && !cuts.drop.includes('fitted') && !cuts.drop.includes('layer:segments'))
     // and the first part of the roads behind them
-    assert.deepEqual([...seat.steps.keys()].slice(0, 3), ['layer:segments', 'fitted/cuts', 'city/segments:0'])
+    assert.deepEqual([...seat.steps.keys()].slice(0, 3), ['layer:segments', 'fitted', 'fitted/cuts'])
     // what nobody else reads does not stay on the page when it comes
     const results = made(roads.gives)
     answer('layer:segments', { results })
+    answer('fitted', { results: made(['fitted']) })
     assert.ok(held.has('fitted') && held.has('layer:segments') && !held.has('meets'))
     assert.equal(results.meets.own.length, 0)
-    assert.equal(results.fitted.own.length, 2)
+    assert.equal(held.results.get('fitted').own.length, 2)
     assert.equal(held.early.size, 0)
   })
 })
@@ -287,6 +292,7 @@ test('a step sent in between does not have the thread let go of what it is still
     // others read all three after the steps that were sent ahead
     for (const { step, drop } of behind) for (const name of ['layer:segments', 'fitted', 'fitted/part:0']) assert.ok(!drop.includes(name), `${name} with ${step}`)
     answer('layer:segments', { results: made(roads.gives) })
+    answer('fitted', { results: made(['fitted']) })
     answer('fitted/cuts', { results: made(held.plan.steps.get('fitted/cuts').gives) })
     // it has it still, and is not given it again
     held.want(['fitted/markings'], 6).catch(() => {})
@@ -303,6 +309,7 @@ test('a step sent in between does not have the thread let go of what it is still
 test('without its ground a step that follows waits, and what the thread kept is not sent to it again', () => {
   withRoads(({ pool, held, seat, answer, roads, ground, last }) => {
     answer('layer:segments', { results: made(roads.gives) })
+    answer('fitted', { results: made(['fitted']) })
     assert.ok(held.has('meets') && !last('fitted/cuts'))
     ground()
     for (let n = 0; n < 40 && !last('fitted/cuts'); n++) {
@@ -349,6 +356,7 @@ test('what a map lets go of is not what a step sent ahead has still to give', ()
     assert.ok(last('fitted/cuts'))
     held.release(() => false)
     answer('layer:segments', { results: made(roads.gives) })
+    answer('fitted', { results: made(['fitted']) })
     const { gives } = held.plan.steps.get('fitted/cuts')
     answer('fitted/cuts', { results: made(gives) })
     held.release(() => false)

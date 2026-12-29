@@ -63,6 +63,7 @@ const BENEATH_M = 8 // m beside a deck over which its ridge falls
 const SUPPORT = 4 // the first kind of road points that are what a bridge stands on
 // The number of the road and rail layer (reader.js LAYER_NAMES).
 const SEGMENTS = 2
+const BUILDINGS = 1
 /** What the results of the simpler level of the ground and what lies on it are named after. */
 export const FAR = '~far'
 // How many times wider the simpler ground's squares are.
@@ -74,6 +75,7 @@ const lookCode = {
   natural: () => Promise.all([import('./natural.js'), import('./natural-textures.js'), import('./natural-pixels.js')]).then(all => Object.assign({}, ...all)),
   model: () => Promise.all([import('./model-fields.js'), import('./model-paint.js'), import('./model-buildings.js')]).then(all => Object.assign({}, ...all)),
   roads: () => import('./road-room.js'),
+  widths: () => import('./street-widths.js'),
   flow: () => import('./water-flow.js')
 }
 
@@ -713,29 +715,24 @@ export function planSteps (task) {
       return out
     }
     if (checked && !task.fitted) {
-      // The roads are the longest way to the first picture: what is made of them alone is made in one go, by the
-      // thread that has them, and does not wait for a page that stands still for its shaders meanwhile.
-      add('layer:segments', after, async (get, context) => {
+      // The roads are the longest way to the first picture: what is made of them alone is made by the thread that has
+      // them, one step after the other (`fitted`), and does not wait for a page that stands still for its shaders.
+      add('layer:segments', after, (get, context) => {
         const segments = make(get, context)
         const given = unpackLayer(segments)
-        if (!given) return { 'layer:segments': segments, ...nothing(['fitted', 'meets']) }
-        // the pieces would lie beside all that follows; with terrain the ground reads them too
-        const pieces = (from || []).flat().map(get)
-        pieces.forEach(repacked)
-        if (!terrain) freeBut(segments, pieces)
+        if (!given) return { 'layer:segments': segments, meets: null }
+        // the pieces would lie beside all that follows; others read them too
+        ;(from || []).flat().map(get).forEach(repacked)
         const table = meetingPoints(given, unit)
-        const meets = { table, who: whoGoesOn(given, unit, table) }
-        const layer = (await lookCode.roads()).fitRoads(given, unit, rowsOf(get))
-        const fitted = packLayer(layer)
-        const out = { 'layer:segments': segments, fitted, meets }
-        freeBut(out, layer.x, layer.y, layer.vertexOffsets)
-        return out
+        return { 'layer:segments': segments, meets: { table, who: whoGoesOn(given, unit, table) } }
         // (more than all that makes the ground: it begins before that, for the roads are cut when both are there)
-      }, { cost: 640, gives: ['layer:segments', 'fitted', 'meets'], once: /^meets$/ })
+      }, { cost: 420, gives: ['layer:segments', 'meets'], once: /^meets$/ })
     } else if (name === 'buildings' && !task.fitted) {
       // and the houses, whose parts are what the other threads work at until the roads are there
       add('layer:buildings', after, (get, context) => {
         const layer = make(get, context)
+        // the pieces are read for the widths of the streets too, maybe by this thread
+        ;(from || []).flat().map(get).forEach(repacked)
         return { 'layer:buildings': layer, ...housesOf(layer) }
       }, { cost: 350, gives: ['layer:buildings', ...houseParts], once: /^houses.*:/ })
     } else add(`layer:${name}`, after, make, { cost: name === 'buildings' ? 200 : checked ? 170 : 15 })
@@ -745,6 +742,10 @@ export function planSteps (task) {
   // which points are junctions of streets, for the step that sets the trees
   const planted = has('trees') || has('green_areas')
   const streets = planted ? ['fitted/streets'] : []
+
+  // the roads as the pieces of the files have them, for what is not to wait for their layer and all that is made of it
+  const lines = pieces.get(SEGMENTS) ?? []
+  const roadsOf = get => mergeLayers(lines.map(names => ({ header: { unit_m: unit }, layers: names.length ? [joinLayers(names.map(name => unpackLayer(get(name))))] : [] })), origin)[0]
 
   // --- the ground
 
@@ -761,15 +762,15 @@ export function planSteps (task) {
     })
     // The roads the ground is shaped for (shape.js) are read from the pieces of the files: the layer of them comes with
     // all that is made of it, for which nothing that lies on the ground is to wait.
-    const lines = pieces.get(SEGMENTS) ?? []
     if (lines.flat().length) {
       add('streets', task.fitted ? ['layer:segments'] : lines.flat(), get => {
         const roads = task.fitted ? unpackLayer(get('layer:segments'))
-          : mergeLayers(lines.map(names => ({ header: { unit_m: unit }, layers: names.length ? [joinLayers(names.map(name => unpackLayer(get(name))))] : [] })), origin)[0]
-        const out = roads ? streetsOf(roads, unit) : null
-        if (!task.fitted) lines.flat().map(get).forEach(repacked)
-        return out
-      }, { cost: 100 })
+          : roadsOf(get)
+        const streets = roads ? streetsOf(roads, unit) : null
+        if (task.fitted) return { streets, 'streets/roads': null }
+        lines.flat().map(get).forEach(repacked)
+        return { streets, 'streets/roads': roads ? packLayer(roads) : null }
+      }, { cost: 100, gives: ['streets', 'streets/roads'], once: /roads$/ })
     }
     // the grid of the whole, and what is known of it before it is shaped: whether it is high ground, and its snow
     add('terrain', [...parts, ...task.files.map((_, k) => `terrain:${k}`)], (get, context) => {
@@ -886,12 +887,32 @@ export function planSteps (task) {
     return out
   }
   if (has('segments')) {
+    // How wide the streets are, by the lines beside them and then by the houses (street-widths.js): by the time their layer is there.
+    const houses = task.fitted ? (has('buildings') ? ['layer:buildings'] : []) : (pieces.get(BUILDINGS) ?? []).flat()
+    // (the roads that were put together for the ground, in the same thread, or else the pieces of them)
+    const from = task.fitted ? ['layer:segments'] : giver.has('streets/roads') ? ['streets/roads'] : lines.flat()
+    add('streets/kerbs', from, async get => {
+      const roads = from[0] === lines.flat()[0] ? roadsOf(get) : unpackLayer(get(from[0]))
+      const out = roads ? (await lookCode.widths()).besideLines(roads, unit) : null
+      if (!task.fitted) from.map(get).forEach(repacked)
+      return out
+    }, { cost: 170, once: true, follows: from[0] === 'streets/roads' ? 'streets' : null })
+    add('streets/widths', ['streets/kerbs', ...houses], async get => {
+      const kerbs = get('streets/kerbs')
+      const out = kerbs && (await lookCode.widths()).besideHouses(kerbs, unit, houses.map(name => unpackLayer(get(name))), task.fitted ? [0, 0] : origin)
+      if (!task.fitted) houses.map(get).forEach(repacked)
+      return out
+    }, { cost: 90, once: true, follows: 'streets/kerbs' })
+    add('fitted', ['layer:segments', 'streets/widths', besideRoads], async get => {
+      const given = unpackLayer(get('layer:segments'))
+      if (!given) return null
+      const layer = (await lookCode.roads()).fitRoads(given, unit, rowsOf(get), get('streets/widths'))
+      const out = packLayer(layer)
+      freeBut(out, layer.x, layer.y, layer.vertexOffsets)
+      return out
+    }, { cost: 220, follows: task.fitted ? null : 'layer:segments' })
     if (task.fitted) {
       // they are there from the map before this one, whose ground was another: only the cuts are of the ground
-      add('fitted', ['layer:segments', besideRoads], async get => {
-        const given = unpackLayer(get('layer:segments'))
-        return given ? packLayer((await lookCode.roads()).fitRoads(given, unit, rowsOf(get))) : null
-      }, { cost: 220 })
       add('meets', ['layer:segments'], get => {
         const layer = unpackLayer(get('layer:segments'))
         const table = layer && meetingPoints(layer, unit)
@@ -912,7 +933,7 @@ export function planSteps (task) {
       return cutRoads(get, layer, packed, meets, surface, carried)
       // These two steps leave the most behind in their thread, whose heap would go on growing with the next and lie
       // there long after its end: drawn light another thread takes over.
-    }, { cost: 190, gives: ['joints', ...cuts, ...streets], once: /^fitted/, follows: 'layer:segments', last: light && !task.fitted })
+    }, { cost: 190, gives: ['joints', ...cuts, ...streets], once: /^fitted/, follows: 'fitted', last: light && !task.fitted })
   }
   // the ground under every line by itself, as joints.js takes it
   const groundUnder = (layer, surface) => {
@@ -1335,7 +1356,7 @@ export function planSteps (task) {
   if (has('green_areas')) {
     // the template trees of the plain look: their grid is the viewer's (?treestep=), counted
     // from the system's origin whatever the scene origin
-    add('plain/trees', [...needs('green_areas', 'segments', 'water_areas', 'buildings', 'land_use', 'water_lines'), 'trees/rings', ground.surface], get => {
+    add('plain/trees', [has('segments') && 'fitted', ...needs('green_areas', 'water_areas', 'buildings', 'land_use', 'water_lines'), 'trees/rings', ground.surface], get => {
       const green = unpackLayer(get('layer:green_areas'))
       if (!green) return { count: 0 }
       // one layer after another strikes out the trees on it, and what was unpacked of it goes before the next
@@ -1349,7 +1370,7 @@ export function planSteps (task) {
       const shown = name => layerDrawn(params.layers, name)
       if (shown('segments')) {
         // as wide as they are drawn and a trunk beside
-        strike('segments', () => standing.clearRibbons(ribbons(get, 'layer:segments', [], (layer, f) => standing.beside(layer, f, ROOM_M / unit)).map((v, k) => (k % 5 === 4 ? v + TRUNK.half / unit : v))))
+        if (has('segments')) standing.clearRibbons(ribbons(get, 'fitted', [], (layer, f) => standing.beside(layer, f, ROOM_M / unit)).map((v, k) => (k % 5 === 4 ? v + TRUNK.half / unit : v)))
         const paved = inRings(get('trees/rings'))
         standing.clear((x, y) => paved(x * unit, y * unit))
       }

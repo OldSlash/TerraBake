@@ -17,13 +17,13 @@
 
 import { free } from './free.js'
 import { Grow } from './grow.js'
-import { Way } from './joints.js'
+import { Way, taper } from './joints.js'
 import { lengthOf, listOf } from './lists.js'
 import { edgeStates, miters, segmentStyle } from './segments.js'
 
 /** The classes that make a junction: a driveway or a footway does not break the road it comes to. */
 const STREETS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'unknown'])
-const [THROUGH, START] = [0, 1] // what a line does at a meeting point (meets.js)
+const [THROUGH, START, END] = [0, 1, 2] // what a line does at a meeting point (meets.js)
 const FARTHEST_M = 32 // from its middle a surface reaches along an arm
 const BEND = Math.cos(12 * Math.PI / 180) // an arm is straight as far as its way turns by less
 const STRAIGHT = 165 * Math.PI / 180 // two arms that part by more than this have no corner between them
@@ -33,6 +33,11 @@ const ARC = 3 // points of a corner
 const CORNER = [3, 0.6, 7]
 const OVER_M = 0.05 // the start of a ramp lies over the ramp
 const STEEP = 0.15 // an arm that climbs more is no part of a surface
+const STEP_M = 0.1 // edges that lie less apart are one
+const CROSSED_M = 30 // so long at most is a way between two junctions of one crossing
+const PAST = 1.3 // so far each of them paves its middle, 1 the middle itself
+const CORNERED = Math.sin(50 * Math.PI / 180) // and so much it turns there
+const STRAIGHT_ON = Math.cos(25 * Math.PI / 180)
 const LEFT_M = 3 // less road than this between two junctions is none
 const DECK_M = 20 // a deck that begins so near a junction meets its surface
 const NOSE_M = 1.5 // so wide the ground between two streets that part is where it begins
@@ -93,7 +98,7 @@ function armsOf (layer, { starts, vertices, along, does, features }, high = fals
         const state = edges[Math.min(next, next - dir) - v0]
         if (!state || state.tunnel || state.enclosed || (state.bridge && !high) || down(next)) return null
         // (halves, for the engine keeps such numbers another way than whole ones)
-        out.push({ m, f, dir, next, style, oneway, atX, atY, state, climb: climb(next), high, fact, halves: null, x: 0.5, y: 0.5, way: 0.5, joins: false, dx: 0.5, dy: 0.5, turn: 0.5, rises: 0.5, deck: null })
+        out.push({ m, f, dir, next, style, oneway, atX, atY, state, climb: climb(next), high, fact, crossed: false, halves: null, x: 0.5, y: 0.5, way: 0.5, joins: false, dx: 0.5, dy: 0.5, turn: 0.5, rises: 0.5, deck: null })
         if (does[m] !== THROUGH || dir < 0) break
       }
     }
@@ -105,7 +110,8 @@ function armsOf (layer, { starts, vertices, along, does, features }, high = fals
  * A table with what the surfaces need to know of the whole map, so that a part of it draws them the same: `streets`, which
  * points are junctions of streets on the ground, 0 for none, else the level it is drawn at, that of its highest arm, and
  * 128; `decks`, which are junctions of streets on decks; and `ahead`, of every member how far it is to the next of all these on
- * its line along it and against it, in metres, 0 where there is none.
+ * its line along it and against it, in metres, 0 where there is none, less than 0 where on the left of the way there lies the middle of a crossing of
+ * two divided roads (`crossed`).
  */
 export function withStreets (layer, table, unit) {
   const { starts, vertices, along, parts } = table
@@ -124,6 +130,7 @@ export function withStreets (layer, table, unit) {
     for (const { m } of own) if (on.at(-1) !== m) on.push(m)
   }
   const ahead = new Float32Array(2 * vertices.length)
+  const next = new Map() // of a way out of a junction (twice the member, and 1 against its line) that is short the way back from the next one
   on.sort((a, b) => parts[a] - parts[b] || vertices[a] - vertices[b] || along[a] - along[b])
   const edge = v => Math.hypot(x[v + 1] - x[v], y[v + 1] - y[v]) * unit
   const between = (a, b) => {
@@ -139,11 +146,69 @@ export function withStreets (layer, table, unit) {
         way += to > 0 ? between(on[j - 1], on[j]) : between(on[j], on[j + 1])
         if (way <= 0.05) continue
         ahead[2 * on[i] + (to > 0 ? 0 : 1)] = way
+        if (way <= CROSSED_M) next.set(2 * on[i] + (to > 0 ? 0 : 1), 2 * on[j] + (to > 0 ? 1 : 0))
         break
       }
     }
   }
+  for (const n of crossed(layer, table, streets, next)) ahead[n] = -ahead[n]
   return { ...table, streets, decks, ahead }
+}
+
+// Where two divided roads cross, or one ends at the other, their four carriageways enclose a piece of ground that is no island but the middle of the
+// crossing, and paved in photographs. The ways out of junctions that have one on their left: four short ones round it, at each corner a turn, and at
+// each one of the two streets that goes on beyond it, which tells it from a roundabout. `next`: of a short way the way back from its end.
+function crossed (layer, { starts, vertices, along, does, features }, streets, next) {
+  const { x, y } = layer
+  const out = []
+  if (!next.size) return out
+  const pointOf = new Map() // of the members of these ways
+  for (let k = 0; k < streets.length; k++) if (streets[k]) for (let m = starts[k]; m < starts[k + 1]; m++) if (next.has(2 * m) || next.has(2 * m + 1)) pointOf.set(m, k)
+  const wayOf = n => {
+    const [m, dir] = [n >> 1, n & 1 ? -1 : 1]
+    const v = vertices[m]
+    const t = along[m]
+    const w = dir > 0 ? v + 1 : t ? v : v - 1
+    const [dx, dy] = [x[w] - (x[v] + (t ? t * (x[v + 1] - x[v]) : 0)), y[w] - (y[v] + (t ? t * (y[v + 1] - y[v]) : 0))]
+    const long = Math.hypot(dx, dy) || 1
+    return [dx / long, dy / long]
+  }
+  // the ways of streets out of a point: every member along its line or against it, or both
+  const each = (k, visit) => {
+    for (let m = starts[k]; m < starts[k + 1]; m++) {
+      const f = features[m]
+      if (layer.kind[f] === 2 || !STREETS.has(segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0).name)) continue
+      if (does[m] !== END) visit(2 * m)
+      if (does[m] !== START) visit(2 * m + 1)
+    }
+  }
+  const cross = (a, b) => a[0] * b[1] - a[1] * b[0]
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1]
+  // from a way that came in the one that leaves to the left of it, or -1: the short one that turns by a corner
+  const turn = back => {
+    const k = pointOf.get(back >> 1)
+    if (k === undefined) return -1
+    const from = wayOf(back)
+    let best = -1
+    each(k, n => { if (n !== back && next.has(n) && cross(from, wayOf(n)) < -CORNERED) best = best < 0 || dot(from, wayOf(n)) > dot(from, wayOf(best)) ? n : best })
+    if (best < 0) return -1
+    // whether either goes straight on at the other side of the point
+    const on = [from, wayOf(best)]
+    let goes = false
+    each(k, n => { const way = wayOf(n); if (on.some(one => dot(one, way) < -STRAIGHT_ON)) goes = true })
+    return goes ? best : -1
+  }
+  for (const first of next.keys()) {
+    const round = [first]
+    let n = first
+    while (round.length < 5) {
+      n = turn(next.get(n))
+      if (n < 0 || n === first) break
+      round.push(n)
+    }
+    if (n === first && round.length === 4) out.push(first)
+  }
+  return out
 }
 
 /** The junctions on decks of a table, which are few, for one that goes to every thread: { points, ahead }, their numbers and of
@@ -209,7 +274,8 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
   // How far an arm goes straight on (`way`), and how far it is to the next junction, if that comes before (`joins`), and its direction.
   const follow = arm => {
     const { m, dir, state } = arm
-    const next = ahead[2 * m + (dir > 0 ? 0 : 1)] || Infinity
+    const next = Math.abs(ahead[2 * m + (dir > 0 ? 0 : 1)]) || Infinity
+    arm.crossed = ahead[2 * m + (dir > 0 ? 0 : 1)] < 0
     const { edges, v0 } = arm.fact
     const p = parts[m]
     const first = vertexOffsets[p]
@@ -255,7 +321,7 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
     if (!lengthOf(layer.columns.spans, f)) return null
     const { edges, v0, heights } = fact
     const [first, last] = [vertexOffsets[parts[m]], vertexOffsets[parts[m] + 1] - 1]
-    const end = Math.min(DECK_M, ahead[2 * m + (dir > 0 ? 0 : 1)] || Infinity)
+    const end = Math.min(DECK_M, Math.abs(ahead[2 * m + (dir > 0 ? 0 : 1)]) || Infinity)
     let [px, py, s] = [atX * unit, atY * unit, 0]
     for (let v = next; v >= first && v <= last && v + dir >= first && v + dir <= last; v += dir) {
       if (heights && Number(heights[v - v0]) !== 0) return null
@@ -364,8 +430,9 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
       const deck = ramps || high ? null : deckOf(arm)
       // up to it the arm is as wide as it
       if (deck) arm.halves = arm.halves.map((half, look) => Math.max(half, deck.halves[look]))
-      arm.x = cx
-      arm.y = cy
+      // the lines of streets are moved to the middle of their room, each by itself; on decks all begin at the point
+      arm.x = high ? cx : arm.atX * unit
+      arm.y = high ? cy : arm.atY * unit
       if (deck) arm.way = deck.s
       arm.turn = Math.atan2(arm.dy, arm.dx)
       arm.rises = arm.climb / way
@@ -384,7 +451,7 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
   }
   // The corner between two arms of which one or both run into a deck, whose own edge it leaves from: as `reaches` has it, null where
   // the two edges do not meet between them. `onto` and `from` are told how far along the second and the first the surface reaches.
-  const beside = (arm, other, look, onto, from) => {
+  const beside = (arm, other, look, cx, cy, onto, from) => {
     const [a, b] = [arm, other].map(({ deck, dx, dy }) => (deck ? [deck.dx, deck.dy] : [dx, dy]))
     const sine = a[0] * b[1] - a[1] * b[0]
     const angle = Math.atan2(sine, a[0] * b[0] + a[1] * b[1])
@@ -398,19 +465,20 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
     if (on < 0.2 || to < 0.2) return null
     if (!arm.deck) from(s + on)
     if (!other.deck) onto(t + to)
-    return { s: s + on, t: t + to, corner: [p[0] + s * a[0] - arm.x, p[1] + s * a[1] - arm.y] }
+    return { s: s + on, t: t + to, corner: [p[0] + s * a[0] - cx, p[1] + s * a[1] - cy] }
   }
   // How far the surface reaches along each arm in a look, and the corners between them.
-  const reaches = ({ arms, gaps }, look) => {
+  const reaches = ({ cx, cy, arms, gaps }, look) => {
     const n = arms.length
     const ends = arms.map(() => 0)
     const cornerOf = ({ arm, other, angle }, i) => {
-      if (arm.deck || other.deck) return beside(arm, other, look, reach => { ends[(i + 1) % n] = Math.max(ends[(i + 1) % n], reach) }, reach => { ends[i] = Math.max(ends[i], reach) })
+      if (arm.deck || other.deck) return beside(arm, other, look, cx, cy, reach => { ends[(i + 1) % n] = Math.max(ends[(i + 1) % n], reach) }, reach => { ends[i] = Math.max(ends[i], reach) })
       if (angle > STRAIGHT || angle < NARROW) return null
       const [w, u] = [arm.halves[look], other.halves[look]]
-      const sin = Math.sin(angle)
       // how far along either arm the left edge of the one meets the right edge of the other
-      const [s, t] = [(u + w * Math.cos(angle)) / sin, (w + u * Math.cos(angle)) / sin]
+      const [p, q] = [edgeOf(arm, look, 1, 0), edgeOf(other, look, -1, 0)]
+      const [px, py, sine] = [q[0] - p[0], q[1] - p[1], arm.dx * other.dy - arm.dy * other.dx]
+      const [s, t] = [(px * other.dy - py * other.dx) / sine, (px * arm.dy - py * arm.dx) / sine]
       const free = Math.min(arm.way - s, other.way - t, FARTHEST_M - Math.max(s, t))
       const wanted = Math.min(CORNER[2], Math.max(CORNER[0], CORNER[1] * Math.min(w, u) + 1.5))
       const reach = Math.min(wanted / Math.tan(angle / 2), free)
@@ -418,10 +486,17 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
       ends[i] = Math.max(ends[i], s + reach)
       const j = (i + 1) % n
       ends[j] = Math.max(ends[j], t + reach)
-      return { s: s + reach, t: t + reach, corner: [arm.dx * s - arm.dy * w, arm.dy * s + arm.dx * w] }
+      return { s: s + reach, t: t + reach, corner: [p[0] + s * arm.dx - cx, p[1] + s * arm.dy - cy] }
     }
     const corners = []
     for (let i = 0; i < n; i++) corners.push(cornerOf(gaps[i], i))
+    // the one of two that go on into one another whose edge lies farther in comes to it as a road does that gets narrower
+    for (let i = 0; i < n; i++) {
+      const step = stepAt(gaps[i], look)
+      if (!step) continue
+      const inner = step > 0 ? i : (i + 1) % n
+      ends[inner] = Math.max(ends[inner], taper(Math.abs(step)))
+    }
     // an arm reaches at least past what crosses it, and all the way to a junction that is as near
     for (let i = 0; i < n; i++) {
       const arm = arms[i]
@@ -439,6 +514,13 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
     const w = side * halves[look]
     return [x + dx * s - dy * w, y + dy * s + dx * w]
   }
+  // How much farther out than that of an arm the edge of the next one lies at the point, where they are one street that goes straight on, or 0.
+  const stepAt = ({ arm, other, angle }, look) => {
+    if (angle <= STRAIGHT || arm.deck || other.deck) return 0
+    const [p, q] = [edgeOf(arm, look, 1, 0), edgeOf(other, look, -1, 0)]
+    const step = (q[0] - p[0]) * -arm.dy + (q[1] - p[1]) * arm.dx
+    return Math.abs(step) > STEP_M ? step : 0
+  }
   const surface = (k, reached = null) => {
     const found = star(k)
     if (!found) {
@@ -449,6 +531,8 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
     const n = arms.length
     // most looks have a street as wide as the others
     const same = arms.every(arm => arm.halves.every(half => half === arm.halves[0]))
+    // where the edges of two that go straight on lie apart at the point in any look
+    const steps = gaps.map(gap => gap.arm.halves.some((_, look) => stepAt(gap, look) !== 0))
     const points = []
     for (let look = 0; look < (same ? 1 : looks.length); look++) {
       const { ends, corners } = reaches(found, look)
@@ -458,9 +542,22 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
         const [p, q] = [edgeOf(arm, look, -1, ends[i]), edgeOf(arm, look, 1, ends[i])]
         list.push(p[0], p[1], i, 0, q[0], q[1], i, 0)
         const { angle } = gaps[i]
-        if (angle > STRAIGHT) continue
         const j = (i + 1) % n
+        if (angle > STRAIGHT) {
+          // One street that goes straight on, narrower or a little aside from here: along the edge that lies farther out up to the point, and from there
+          // over to the other.
+          if (!steps[i]) continue
+          const [x, y] = stepAt(gaps[i], look) > 0 ? edgeOf(arms[j], look, -1, 0) : edgeOf(arm, look, 1, 0)
+          list.push(x, y, i, 0.5)
+          continue
+        }
         const corner = corners[i]
+        if (arm.crossed && arm.joins && arms[j].joins) {
+          // the middle of a crossing: each of its four corners reaches there, and a little farther, for its sides are seldom alike
+          const [o, p] = [arm, arms[j]]
+          list.push(cx + PAST * ((o.x + p.x + o.dx * o.way + p.dx * p.way) / 2 - cx), cy + PAST * ((o.y + p.y + o.dy * o.way + p.dy * p.way) / 2 - cy), i, 0.5)
+          continue
+        }
         const [ax, ay] = edgeOf(arm, look, 1, corner ? corner.s : ends[i])
         const [bx, by] = edgeOf(arms[j], look, -1, corner ? corner.t : ends[j])
         const bend = corner ? corner.corner : null
@@ -489,7 +586,7 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
       points: points.map(({ list }) => list),
       ...(high && { gaps: gaps.map(({ angle }) => angle), own: arms }),
       noses,
-      arms: arms.map((arm, i) => ({ x: cx + arm.dx * points[0].ends[i], y: cy + arm.dy * points[0].ends[i], up: arm.rises * points[0].ends[i], m: arm.m, dir: arm.dir, ends: points.map(({ ends }) => ends[i]), ...(arm.climb && { f: arm.f, style: arm.style, dx: arm.dx, dy: arm.dy, halves: arm.halves, vertices: [Math.min(arm.next, arm.next - arm.dir), Math.max(arm.next, arm.next - arm.dir)] }) }))
+      arms: arms.map((arm, i) => ({ x: arm.x + arm.dx * points[0].ends[i], y: arm.y + arm.dy * points[0].ends[i], up: arm.rises * points[0].ends[i], m: arm.m, dir: arm.dir, ends: points.map(({ ends }) => ends[i]), ...(arm.climb && { from: [arm.x, arm.y], f: arm.f, style: arm.style, dx: arm.dx, dy: arm.dy, halves: arm.halves, vertices: [Math.min(arm.next, arm.next - arm.dir), Math.max(arm.next, arm.next - arm.dir)] }) }))
     }
   }
   // how far each arm reaches, and whether another one leaves beside it, on its left and on its right
@@ -534,14 +631,14 @@ export function openingsOf (layer, unit, table, looks) {
  * looks; `pointOf` (vertex) and `heightOf` (feature, vertex) in metres.
  */
 export function rampStarts (surface, look, pointOf, heightOf) {
-  return surface.arms.filter(arm => arm.vertices).map(({ f, style, dx, dy, halves, vertices, ends }) => {
+  return surface.arms.filter(arm => arm.vertices).map(({ from: [ox, oy], f, style, dx, dy, halves, vertices, ends }) => {
     const [a, b] = vertices.map(pointOf)
     const [p, q] = vertices.map(v => heightOf(f, v))
     const [ex, ey] = [b[0] - a[0], b[1] - a[1]]
     const corners = []
     for (const s of [-0.5, ends[look]]) for (const w of [halves[look], -halves[look]]) {
-      const [x, y] = [surface.x + dx * s - dy * w, surface.y + dy * s + dx * w]
-      const share = Math.max(0, Math.min(1, ((surface.x + dx * s - a[0]) * ex + (surface.y + dy * s - a[1]) * ey) / (ex * ex + ey * ey || 1)))
+      const [x, y] = [ox + dx * s - dy * w, oy + dy * s + dx * w]
+      const share = Math.max(0, Math.min(1, ((ox + dx * s - a[0]) * ex + (oy + dy * s - a[1]) * ey) / (ex * ex + ey * ey || 1)))
       corners.push([x, y, p + share * (q - p) + OVER_M])
     }
     return { f, style, corners }

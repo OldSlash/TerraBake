@@ -159,7 +159,7 @@ test('every part of a bridge is of a kind, whose colour in a look is what the lo
       assert.ok(colours[k] < KINDS.length)
       assert.equal(colours[k + 1], FITTED)
       const kind = KINDS[colours[k]]
-      seen.add(kind.name)
+      seen.add(kind.name.replace('oneway/', ''))
       assert.deepEqual([...paints.subarray(3 * colours[k], 3 * colours[k] + 3)].map(v => Math.round(255 * v)), [...own.colours.subarray(k, k + 3)], `${name}: ${kind.name}`)
     }
     for (const part of ['deck/road/trunk', 'road/trunk', 'concrete/road', 'side/rail', 'parapet/light', 'trench/rail', 'portal']) assert.ok(seen.has(part), part)

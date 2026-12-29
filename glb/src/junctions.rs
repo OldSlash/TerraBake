@@ -6,7 +6,7 @@ use crate::{
     drape::Ground,
     ground::Area,
     joints::{
-        Look,
+        Look, taper,
         way::{Way, miter},
     },
     lines::length,
@@ -15,7 +15,10 @@ use crate::{
     roads::Roads,
     rules,
 };
-use std::f64::consts::PI;
+use std::{
+    collections::{HashMap, HashSet},
+    f64::consts::PI,
+};
 
 /// From its middle a surface reaches so far along an arm.
 const FARTHEST_M: f64 = 32.;
@@ -37,6 +40,12 @@ const NOSE_ACROSS: usize = 4;
 const NOSE_LAP_M: f64 = 0.05;
 /// Less road than this between two junctions is none.
 const LEFT_M: f64 = 3.;
+/// Edges that lie less apart are one.
+const STEP_M: f64 = 0.1;
+/// So long at most is a way between two junctions of one crossing of divided roads, and so far each of its four
+/// corners paves its middle, 1 the middle itself.
+const CROSSED_M: f64 = 30.;
+const PAST: f64 = 1.3;
 /// An arm that climbs more is no part of a surface.
 const STEEP: f64 = 0.15;
 /// The places in the drawing order: over the roads, under the rails.
@@ -48,10 +57,14 @@ pub(crate) struct Arm {
     pub(crate) line: usize,
     part: usize,
     pub(crate) back: bool,
-    /// The vertex it goes to, its first edge and where it begins, in units.
+    /// The vertex it goes to, its first edge and where it begins, in units and in metres: the lines of streets are moved to
+    /// the middle of their room, each by itself, but on decks all begin at the point.
     next: usize,
     pub(crate) edge: usize,
     at: P,
+    from: P,
+    /// On its left lies the middle of a crossing of two divided roads (`crossed`).
+    crossed: bool,
     /// How high its first edge climbs.
     climb: f64,
     /// Half its width in the look.
@@ -61,6 +74,29 @@ pub(crate) struct Arm {
     joins: bool,
     to: P,
     deck: Option<Deck>,
+}
+
+impl Arm {
+    /// A place so far along it and so far to its left.
+    fn place(&self, s: f64, w: f64) -> P {
+        let ([x, y], [dx, dy]) = (self.from, self.to);
+        [x + dx * s - dy * w, y + dy * s + dx * w]
+    }
+    /// The number of the way out: twice the member, and one more against its line.
+    fn out(&self) -> usize {
+        2 * self.member + usize::from(self.back)
+    }
+}
+
+/// How much farther out than that of an arm the edge of the next one lies at the point, of two that are one street and go
+/// straight on.
+fn step_at(arm: &Arm, other: &Arm) -> Option<f64> {
+    if arm.deck.is_some() || other.deck.is_some() {
+        return None;
+    }
+    let (p, q) = (arm.place(0., arm.half), other.place(0., -other.half));
+    let out = (q[0] - p[0]) * -arm.to[1] + (q[1] - p[1]) * arm.to[0];
+    (out.abs() > STEP_M).then_some(out)
 }
 
 /// The deck an arm runs into: its two corners there, right and left, and the way it goes.
@@ -91,9 +127,7 @@ impl Star {
             .map_or(self.place(i, s, w), |deck| deck.corners[side])
     }
     fn place(&self, i: usize, s: f64, w: f64) -> P {
-        let [dx, dy] = self.arms[i].to;
-        let middle = self.middle;
-        [middle[0] + dx * s - dy * w, middle[1] + dy * s + dx * w]
+        self.arms[i].place(s, w)
     }
     /// The places round it from the right end of the first arm on: each with its arm, and how far on it lies to the next.
     pub(crate) fn round(&self) -> Vec<(P, usize, f64)> {
@@ -102,10 +136,40 @@ impl Star {
             round.push((self.edge(i, self.ends[i], 0), i, 0.));
             round.push((self.edge(i, self.ends[i], 1), i, 0.));
             if self.angles[i] <= STRAIGHT {
-                round.extend(self.curve(i));
+                if let Some(middle) = self.crossing(i) {
+                    round.push((middle, i, 0.5));
+                } else {
+                    round.extend(self.curve(i));
+                }
+            } else if let Some(over) = self.step(i) {
+                round.push((over, i, 0.5));
             }
         }
         round
+    }
+    /// Between two arms that are one street, narrower or a little aside from here on, the edge that lies farther out at the
+    /// point: up to there it goes along that, and from there over to the other.
+    fn step(&self, i: usize) -> Option<P> {
+        let (arm, other) = (&self.arms[i], &self.arms[(i + 1) % self.arms.len()]);
+        step_at(arm, other).map(|step| {
+            if step > 0. {
+                other.place(0., -other.half)
+            } else {
+                arm.place(0., arm.half)
+            }
+        })
+    }
+    /// The middle of a crossing between two arms: each of its four corners reaches there, and a little farther, for its sides
+    /// are seldom alike.
+    fn crossing(&self, i: usize) -> Option<P> {
+        let (o, p) = (&self.arms[i], &self.arms[(i + 1) % self.arms.len()]);
+        let middle = self.middle;
+        (o.crossed && o.joins && p.joins).then(|| {
+            [0, 1].map(|k| {
+                let sum = o.from[k] + p.from[k] + o.to[k] * o.way + p.to[k] * p.way;
+                middle[k] + PAST * (sum / 2. - middle[k])
+            })
+        })
     }
     /// The places between an arm and the next.
     pub(crate) fn curve(&self, i: usize) -> [(P, usize, f64); ARC + 1] {
@@ -170,6 +234,8 @@ struct Junctions<'a> {
     high: bool,
     /// The members that lie at every vertex or on the edge behind it, of the points that are junctions.
     on: Vec<Vec<usize>>,
+    /// The ways out with the middle of a crossing on their left.
+    crossed: HashSet<usize>,
 }
 
 /// The classes of streets: no drive, track or walk.
@@ -256,6 +322,8 @@ fn arms(roads: &Roads, point: usize, high: bool) -> Option<Vec<Arm>> {
                 next,
                 edge,
                 at,
+                from: at.map(|v| v * net.unit),
+                crossed: false,
                 climb: net.heights[next] - here,
                 half: 0.,
                 way: 0.,
@@ -507,6 +575,10 @@ impl Junctions<'_> {
         let main = arms[0].line;
         let middle = arms[0].at.map(|v| v * net.unit);
         for arm in &mut arms {
+            if self.high {
+                arm.from = middle;
+            }
+            arm.crossed = self.crossed.contains(&arm.out());
             arm.half = self.look.half(net, arm.line, arm.edge);
             self.follow(arm, point);
             if arm.way <= 0.5 || arm.climb.abs() > STEEP * arm.way {
@@ -539,7 +611,6 @@ impl Junctions<'_> {
             }
             let (arm, other) = (&arms[i], &arms[j]);
             let (w, u) = (arm.half, other.half);
-            let sin = angle.sin();
             if arm.deck.is_some() || other.deck.is_some() {
                 if let Some((s, t, bend)) = beside(arm, other, middle) {
                     if arm.deck.is_none() {
@@ -552,8 +623,11 @@ impl Junctions<'_> {
                 }
                 continue;
             }
-            let s = (u + w * angle.cos()) / sin;
-            let t = (w + u * angle.cos()) / sin;
+            let (p, q) = (arm.place(0., w), other.place(0., -u));
+            let (gap, a, b) = ([q[0] - p[0], q[1] - p[1]], arm.to, other.to);
+            let sine = a[0] * b[1] - a[1] * b[0];
+            let s = (gap[0] * b[1] - gap[1] * b[0]) / sine;
+            let t = (gap[0] * a[1] - gap[1] * a[0]) / sine;
             let free = (arm.way - s).min(other.way - t).min(FARTHEST_M - s.max(t));
             let wanted = CORNER_M[2].min(CORNER_M[0].max(CORNER_M[1] * w.min(u) + 1.5));
             let reach = (wanted / (angle / 2.).tan()).min(free);
@@ -562,8 +636,16 @@ impl Junctions<'_> {
             }
             ends[i] = ends[i].max(s + reach);
             ends[j] = ends[j].max(t + reach);
-            let [dx, dy] = arm.to;
-            corners[i] = Some((s + reach, t + reach, [dx * s - dy * w, dy * s + dx * w]));
+            let bend = [0, 1].map(|k| p[k] + s * a[k] - middle[k]);
+            corners[i] = Some((s + reach, t + reach, bend));
+        }
+        // the one of two that go on into one another whose edge lies farther in comes to it as a road does that gets narrower
+        for i in (0..n).filter(|&i| angles[i] > STRAIGHT) {
+            let j = (i + 1) % n;
+            if let Some(step) = step_at(&arms[i], &arms[j]) {
+                let inner = if step > 0. { i } else { j };
+                ends[inner] = ends[inner].max(taper(step.abs()));
+            }
         }
         // an arm reaches at least past what crosses it, and all the way to a junction that is as near
         for i in 0..n {
@@ -689,8 +771,7 @@ fn beside(arm: &Arm, other: &Arm, middle: P) -> Option<(f64, f64, P)> {
         return None;
     }
     let edge = |arm: &Arm, side: usize| {
-        let w = if side == 1 { arm.half } else { -arm.half };
-        let own = [middle[0] - arm.to[1] * w, middle[1] + arm.to[0] * w];
+        let own = arm.place(0., if side == 1 { arm.half } else { -arm.half });
         arm.deck.map_or(own, |deck| deck.corners[side])
     };
     // from the corner of a deck back to where the two edges meet, or from the point of an arm on
@@ -738,13 +819,150 @@ impl<'a> Junctions<'a> {
                 on[points.members[m].vertex].push(m);
             }
         }
+        let crossed = crossed(roads, &streets, &on);
         Junctions {
             roads,
             look: Look::Stated,
             high: false,
             on,
+            crossed,
         }
     }
+}
+
+/// Where two divided roads cross, or one ends at the other, their four carriageways enclose a piece of ground that is no
+/// island but the middle of the crossing, and paved in photographs. The ways out of junctions that have one on their left:
+/// four short ones round it, at each corner a turn, and at each one of the two streets that goes on beyond it, which tells
+/// it from a roundabout.
+fn crossed(roads: &Roads, streets: &[usize], on: &[Vec<usize>]) -> HashSet<usize> {
+    let (net, points) = (&roads.net, &roads.table.points);
+    // of a short way out the way back from the next junction on its line
+    let mut next: HashMap<usize, usize> = HashMap::new();
+    let member = |m: usize| &points.members[m];
+    let own = |m: usize| street(net, member(m).line);
+    let mut parts: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &m in on.iter().flatten().filter(|m| own(**m)) {
+        parts.entry(member(m).part).or_default().push(m);
+    }
+    let place = |m: usize| {
+        let (v, t) = (member(m).vertex, f64::from(member(m).along));
+        let a = net.places[v];
+        if t == 0. {
+            a
+        } else {
+            midway(a, net.places[v + 1], t)
+        }
+    };
+    for members in parts.values_mut() {
+        members.sort_by(|a, b| {
+            let (a, b) = (member(*a), member(*b));
+            (a.vertex.cmp(&b.vertex)).then(a.along.total_cmp(&b.along))
+        });
+        members.dedup();
+        // how far along the line each lies
+        let mut along = vec![0f64];
+        for pair in members.windows(2) {
+            let (a, b) = (member(pair[0]).vertex, member(pair[1]).vertex);
+            let mut way = 0.;
+            let mut from = place(pair[0]);
+            for v in a + 1..=b {
+                way += length([net.places[v][0] - from[0], net.places[v][1] - from[1]]);
+                from = net.places[v];
+            }
+            let to = place(pair[1]);
+            way += length([to[0] - from[0], to[1] - from[1]]);
+            along.push(along[along.len() - 1] + way);
+        }
+        for i in 0..members.len() {
+            let far = |j: &usize| (along[*j] - along[i]).abs() > 0.05;
+            let there = (i + 1..members.len()).find(far).map(|j| (j, 0));
+            let back = (0..i).rev().find(far).map(|j| (j, 1));
+            for (j, side) in there.into_iter().chain(back) {
+                if (along[j] - along[i]).abs() <= CROSSED_M {
+                    next.insert(2 * members[i] + side, 2 * members[j] + 1 - side);
+                }
+            }
+        }
+    }
+    let streets: HashSet<usize> = streets.iter().copied().collect();
+    let way = |out: usize| {
+        let (m, back) = (member(out / 2), out % 2 == 1);
+        let inside = m.along != 0.;
+        let to = match (back, inside) {
+            (false, _) => m.vertex + 1,
+            (true, true) => m.vertex,
+            (true, false) => m.vertex - 1,
+        };
+        let (a, b) = (place(out / 2), net.places[to]);
+        let way = [b[0] - a[0], b[1] - a[1]];
+        let long = length(way);
+        way.map(|v| v / if long == 0. { 1. } else { long })
+    };
+    // the ways of streets out of a point: every member along its line or against it, or both
+    let ways = |point: usize| {
+        let of = |m: usize| {
+            let does = &member(m).does;
+            let there = (*does != crate::meets::Does::End).then_some(2 * m);
+            let back = (*does != crate::meets::Does::Start).then_some(2 * m + 1);
+            there.into_iter().chain(back)
+        };
+        points.of(point).filter(|m| own(*m)).flat_map(of)
+    };
+    let cross = |a: P, b: P| a[0] * b[1] - a[1] * b[0];
+    let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1];
+    let (cornered, straight) = ((50. * PI / 180.).sin(), (25. * PI / 180.).cos());
+    // from a way that came in the one that leaves to the left of it: the short one that turns by a corner
+    let turn = |back: usize| {
+        let point = Some(points.point_of(back / 2)).filter(|k| streets.contains(k))?;
+        let from = way(back);
+        let mut best: Option<usize> = None;
+        for out in ways(point) {
+            if out == back || !next.contains_key(&out) || cross(from, way(out)) >= -cornered {
+                continue;
+            }
+            if best.is_none_or(|best| dot(from, way(out)) > dot(from, way(best))) {
+                best = Some(out);
+            }
+        }
+        let best = best?;
+        // whether either goes straight on at the other side of the point
+        let goes = |out: usize| {
+            [from, way(best)]
+                .iter()
+                .any(|one| dot(*one, way(out)) < -straight)
+        };
+        ways(point).any(goes).then_some(best)
+    };
+    let round = |first: usize| {
+        let mut at = first;
+        for step in 1..=4 {
+            let Some(on) = turn(next[&at]) else {
+                return false;
+            };
+            if on == first {
+                return step == 4;
+            }
+            at = on;
+        }
+        false
+    };
+    next.keys().copied().filter(|&out| round(out)).collect()
+}
+
+/// The ways out of the junctions of a map that lie under a surface, by their numbers: twice the member of a point, and one more
+/// against its line. What lies there is not cut.
+pub(crate) fn paved(roads: &Roads) -> HashSet<usize> {
+    let (streets, _) = streets(roads);
+    let junctions = Junctions::new(roads);
+    let stars = streets.iter().filter_map(|&point| junctions.star(point));
+    stars
+        .flat_map(|star| {
+            star.arms
+                .into_iter()
+                .map(|arm| arm.out())
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// The surfaces of the junctions of a map as the plain look has them.

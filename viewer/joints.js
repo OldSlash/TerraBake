@@ -48,7 +48,7 @@ const FLARE = 2 // metres in which a wider way comes down by one metre on either
 // would lie over what stands beside it
 const FLARE_M = 12
 const DROP_M = 9 // a way that comes down by more on either side keeps its ledge, on the ground too
-const taper = more => Math.min(FLARE_M, FLARE * more)
+export const taper = more => Math.min(FLARE_M, FLARE * more)
 const SLANTS = 2.5 // half widths an end is cut slanted at the most
 const BEHIND = 1.2 // half widths an end reaches back behind its point to close the corner beside it; one is enough up to
 // a right angle
@@ -317,6 +317,7 @@ export class Joints {
     this.edges = this.nextOn = null // the members on the edge after a vertex (`mouths`)
     this.told = new Map() // of a part how its edges are open (`openOf`)
     this.ramps = null // the junctions at which a ramp begins (segments.js)
+    this.reached = null // how far the surface of a junction lies over the ways out of it (junctions.js `openingsOf`), where that is known
     this.pointOf = new Uint32Array(vertices.length)
     for (let k = 0; k + 1 < starts.length; k++) {
       for (let m = starts[k]; m < starts[k + 1]; m++) {
@@ -339,6 +340,9 @@ export class Joints {
     const m = this.members[v] - 1
     return m >= 0 && this.joined(this.pointOf[m]) && (this.role(m) & 4) > 0
   }
+
+  /** Whether the surface of a junction lies over the ends of two ways out of a point, along a member's line or against it: what is under it is not cut. */
+  paved (k, a, b) { return this.reached !== null && this.reached(k, a.m, a.dir) > 0 && this.reached(k, b.m, b.dir) > 0 }
 
   // Who of a member's ways out of its point ends there at the others that go on: 1 the one along its line, 2 the
   // one against it, and 4 where a road off the ground that has no end there is cut by them.
@@ -1075,7 +1079,7 @@ export class Joints {
       for (let n = 0; n < arms.length && !some; n++) some = arms[n].mode === 'ground' ? lying : standing
       if (!some) continue
       if (arms.length === 1) continue
-      if (main.length === 2 && main[0].does && !even(...main)) {
+      if (main.length === 2 && main[0].does && !even(...main) && !(main[0].mode === 'ground' && main[1].mode === 'ground' && this.paved(k, ...main))) {
         this.halved(...main).forEach((cut, n) => { put(main[n], main[n].cut = cut) })
       }
       for (const arm of sides) {
@@ -1758,11 +1762,12 @@ const roleAmong = (sides, m) => sides.reduce((role, arm) => (arm.m === m ? role 
  * are cut, and most of them in one of two plain ways: two ends as wide as each other go on into one another
  * in a slight turn, or one end meets a straight way before its next vertex. Those are worked out here in numbers
  * and kept as such, the rest by `joints` (a Joints for what lies on the ground, of three looks of roads.js). `leans`: on terrain, where a
- * square end is told what its corners lie by.
+ * square end is told what its corners lie by; `reached`: how far the surfaces of the junctions reach (junctions.js `openingsOf`).
  */
 export class GroundCuts {
-  constructor (joints, leans = false) {
+  constructor (joints, leans = false, reached = null) {
     const { layer, table, looks } = joints
+    joints.reached = reached
     Object.assign(this, { joints, layer, table, looks, leans })
     this.done = new Uint8Array(table.starts.length)
     // of a member along its line and against it: 0 no cut, -1 one of `joints`, or where its numbers begin, and 1
@@ -1937,7 +1942,7 @@ export class GroundCuts {
     for (let m = starts[k]; m < starts[k + 1]; m++) if (roles[m] & 3) sides = true
     if (!ends && !sides) return true
     if (!this.read(a, one) || (two >= 0 && !this.read(b, two))) return false
-    if (ends && !this.evenly(a, b) && !this.halved(a, b)) return false
+    if (ends && !this.evenly(a, b) && !this.joints.paved(k, wayOut(one), wayOut(two)) && !this.halved(a, b)) return false
     if (!sides) return true
     for (let m = starts[k]; m < starts[k + 1]; m++) {
       for (let n = 2 * m; n < 2 * m + 2; n++) {
@@ -2457,6 +2462,9 @@ export class GroundCuts {
     return lengthOf(columns.spans, f) || lengthOf(columns.zs, f) || joined?.has(f) ? this.joints.facts(f) : NOTHING
   }
 }
+// The member and the direction of a way out by its number.
+const wayOut = n => ({ m: n >> 1, dir: n & 1 ? -1 : 1 })
+
 // How far behind its cut the way with the number k of a turn (`GroundCuts.turn`) has its whole width.
 const behindOf = ({ w, scale, back }, k, flared) => (back ? back[k][flared ? 1 : 0] : Math.max(w[0], w[1]) * Math.sqrt(scale ** 2 - 1))
 const RESTS = [0, 0, 0, 0] // the places the two corners of an end at hand rest on

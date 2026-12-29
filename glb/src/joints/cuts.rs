@@ -77,6 +77,7 @@ impl Joints<'_> {
         if let [a, b] = group.main[..]
             && group.arms[a].ends
             && !even(&group.arms[a], &group.arms[b])
+            && ![a, b].iter().all(|&n| self.lies_under(&group.arms[n]))
         {
             let cuts = self.halved(&group.arms[a], &group.arms[b]).map(Rc::new);
             for (n, cut) in [a, b].into_iter().zip(cuts) {

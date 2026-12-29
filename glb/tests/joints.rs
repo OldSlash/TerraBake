@@ -152,8 +152,14 @@ fn ours(city: &City) -> Vec<Ours> {
     let goes = goes_on::goes_on(&net, &points);
     let (room, places) = road_room::with_points(&net);
     let added = meets::with_added(&points, &net, &room, &places);
-    let (mut room, rides) = road_room::fitted(room, &trees::places(city), 1, &Cancel::new())
-        .expect("the room of roads");
+    let (mut room, rides) = road_room::fitted(
+        room,
+        &terrabake_glb::street_widths::street_widths(&net, city),
+        &trees::places(city),
+        1,
+        &Cancel::new(),
+    )
+    .expect("the room of roads");
     let mut net = net;
     if on.is_some() {
         let one = deck_ground::bases(&net, &ground, &points);
