@@ -19,6 +19,9 @@ const PRIMARY: u8 = 3;
 const SECONDARY: u8 = 4;
 const RESIDENTIAL: u8 = 6;
 const FOOTWAY: u8 = 11;
+const MOTORWAY: u8 = 1;
+const TRUNK: u8 = 2;
+const PATH: u8 = 13;
 
 /// A road of points east, north and high in metres.
 #[derive(Clone)]
@@ -381,25 +384,23 @@ fn a_wide_road_comes_down_to_a_narrow_one() {
 fn a_taper_is_no_longer_than_twelve_metres_and_none_where_it_would_come_down_by_more_than_nine() {
     let reach = |from: f64, to: f64| {
         let roads = [
-            street(&[[0., 0.], [100., 0.]]).wide(from),
-            street(&[[100., 0.], [300., 0.]]).wide(to),
+            street(&[[0., 0.], [100., 0.]]).class(MOTORWAY).wide(from),
+            street(&[[100., 0.], [300., 0.]]).class(MOTORWAY).wide(to),
         ];
         let list = map(&roads).strips();
         let beside = (0..400).map(|k| 100.05 + 0.1 * f64::from(k));
         let last = beside.rev().find(|x| covers(&list, *x, to / 2. + 0.05) > 0);
         last.map_or(0., |x| x - 100.)
     };
-    assert!((reach(31., 15.) - 12.).abs() < 0.3, "{}", reach(31., 15.));
-    assert_eq!(reach(45., 15.), 0.);
+    assert!((reach(20., 4.) - 12.).abs() < 0.3, "{}", reach(20., 4.));
+    assert_eq!(reach(21., 2.5), 0.);
 }
 
 #[test]
 fn a_side_street_reaches_under_the_edge_of_the_wider_one_and_no_farther() {
-    let main = street(&[[0., 0.], [50., 0.], [100., 0.]])
-        .class(RESIDENTIAL)
-        .wide(14.);
+    let main = street(&[[0., 0.], [50., 0.], [100., 0.]]); // 14 m wide, and the other one 16
     for end in [[95., 40.], [10., 35.]] {
-        let side = street(&[[50., 0.], end]).class(SECONDARY).wide(16.);
+        let side = street(&[[50., 0.], end]).class(TRUNK);
         let list = map(&[main.clone(), side]).strips();
         for [x, y] in about(50., 0., 24.) {
             let on = within([0., 0.], [100., 0.], 7., x, y) || within([50., 0.], end, 8., x, y);
@@ -428,10 +429,11 @@ fn an_end_that_lies_closed_under_a_wider_road_stays_square() {
         !square(street(&[[0., 0.], [40., 9.]])),
         "of its own class, a wedge along it"
     );
-    assert!(
-        !square(street(&[[0., 0.], [30., 30.]]).class(RESIDENTIAL).wide(24.)),
-        "wider"
-    );
+    let narrow = street(&[[-60., 0.], [0., 0.], [60., 0.]]).wide(5.);
+    let wider = street(&[[0., 0.], [30., 30.]]).class(SECONDARY);
+    let alone = map(std::slice::from_ref(&wider)).strips();
+    let both = map(&[narrow, wider]).strips();
+    assert!(!alone.iter().all(|t| both.contains(t)), "wider");
 }
 
 #[test]
@@ -441,7 +443,7 @@ fn a_street_that_ends_where_two_walks_meet_is_not_cut_for_them() {
         [[73.8, 102.], [125.7, 108.3], [122.5, 104.2]],
         [[77.4, 95.7], [120.7, 100.7], [122.5, 104.2]],
     ]
-    .map(|points| self::street(&points).class(FOOTWAY));
+    .map(|points| self::street(&points).class(PATH));
     let alone = map(std::slice::from_ref(&street)).strips();
     let all = map(&[street, walks[0].clone(), walks[1].clone()]).strips();
     assert!(alone.iter().all(|t| all.contains(t)));
@@ -489,7 +491,12 @@ fn an_end_takes_the_height_of_the_road_it_lies_under() {
 fn a_line_goes_round_a_sharp_turn_as_wide_as_before_and_has_no_wider_beginning_where_a_deck_begins()
 {
     let taper = |points: &[[f64; 2]], high: bool, bridges: bool, [x, y]: [f64; 2]| {
-        let mut own = if high { bridge(points) } else { street(points) };
+        // (of a class so wide that what the file states is believed)
+        let mut own = if high {
+            bridge(points)
+        } else {
+            street(points).class(TRUNK)
+        };
         if bridges {
             own.spans = vec![span::BRIDGE, 0, 1, 2];
         }

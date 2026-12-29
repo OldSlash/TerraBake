@@ -122,6 +122,46 @@ test('the needle of ground where a street leaves another at a narrow angle is pa
   assert.equal(laid(0.5), buffer.cls.length - 8)
 })
 
+test('each street comes to a junction along its own line, and the edge goes along the one farther out up to the point', () => {
+  const lines = [{ points: [[-60, 0], [0, 0]], code: PRIMARY }, { points: [[0, 0], [60, 0]], code: PRIMARY }, { points: [[0, 0], [0, -60]] }]
+  const layer = layerOf(lines)
+  const table = withStreets(layer, meetingPoints(layer, UNIT), UNIT)
+  // the second one is moved 2 m to the left, to the middle of its room
+  for (const v of [2, 3]) layer.y[v] += 20
+  const [surface] = junctionsOf(layer, UNIT, table, looks)
+  sound(surface)
+  const ring = roundOf(surface)
+  // on the left up to the point the edge of the second, 7 m out, and from there over to that of the first
+  for (const p of [[0.5, 6.8], [-0.2, 6.5], [1, -2.8], [-1, -4.8]]) assert.ok(holds(ring, p), `${p}`)
+  assert.ok(!holds(ring, [Math.min(...ring.map(p => p[0])) + 0.2, 6.5]))
+  const arm = surface.arms.find(({ x }) => x > 1)
+  assert.ok(Math.abs(arm.y - 2) < 0.01, `it is left at ${arm.y}`)
+})
+
+test('at a fork the surface reaches along the narrower street as far as the wider one takes to come down to it', () => {
+  const layer = layerOf(star([0, 12, 180]))
+  const table = withStreets(layer, meetingPoints(layer, UNIT), UNIT)
+  const reach = () => { const [surface] = junctionsOf(layer, UNIT, table, looks); return surface.arms.find(({ x }) => x < 0).ends[0] }
+  assert.ok(reach() < 3)
+  // the street from the left now lies 3 m to the side: its edge comes over in 6 m
+  for (const v of [4, 5]) layer.y[v] -= 30
+  assert.ok(Math.abs(reach() - 6) < 0.5, `${reach()}`)
+})
+
+test('the middle of a crossing of two divided roads is paved, and no roundabout, nor a block between streets', () => {
+  const crossing = (d, far = 80) => [-d, d].flatMap(at => [{ points: [[-far, at], [-d, at], [d, at], [far, at]], code: PRIMARY }, ...[[-far, -d], [-d, d], [d, far]].map(([a, b]) => ({ points: [[at, a], [at, b]], code: PRIMARY }))])
+  const covered = (lines, p) => surfacesOf(lines).some(surface => holds(roundOf(surface), p))
+  const surfaces = surfacesOf(crossing(9))
+  assert.equal(surfaces.length, 4)
+  surfaces.forEach(sound)
+  for (const p of [[0, 0], [3, 0], [-3, 2], [0, -3.5]]) assert.ok(surfaces.some(surface => holds(roundOf(surface), p)), `${p}`)
+  assert.ok(!covered(crossing(18), [0, 0]), 'a block')
+  // four streets that come to a ring, none of which goes on straight
+  const ring = [[9, 9], [-9, 9], [-9, -9], [9, -9]]
+  const round = [...ring.map((at, i) => ({ points: [at, ring[(i + 1) % 4]] })), ...ring.map(([x, y]) => ({ points: [[x, y], [6 * x, 6 * y]] }))]
+  assert.ok(!covered(round, [0, 0]), 'a roundabout')
+})
+
 test('two carriageways that run on side by side keep the strip between them, and so does a corner that is round', () => {
   // they part to a strip of 1 m and stay so for as far as one looks
   const beside = [{ points: [[-60, 0], [0, 0], [200, 0]], code: PRIMARY }, { points: [[0, 0], [30, 11], [200, 11]] }]

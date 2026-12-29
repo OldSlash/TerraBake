@@ -1,22 +1,20 @@
 // The room a road has beside the lines that run along it, as a pure function over the
 // segment layer (tested under Node), for every look.
 //
-// The width a segment states on the ground is often that of the whole street: each of two
-// one-way carriageways states it, and drawn that wide each covers the other, the rails
-// between them and the walks beside them. Here a carriageway ends where the line beside it
-// begins. On a bridge the file has the carriageway's own width, and it also reaches over the gap to
+// How far a street on the ground reaches to either side is told (street-widths.js); it ends before a row of mapped
+// trees that stands within that, as at a kerb or in a planted median, and its line goes over to the middle of what is left.
+// On a bridge the file has the carriageway's own width: it ends where the line beside it begins, and also reaches over the gap to
 // its neighbour, a little way in under a walk or rails, so that the lines of one bridge make one
 // deck, and the edge they share is marked: a kerb stands there and no parapet. A walk of such a deck
 // stands on the ground its road stands on (`rides`). Nothing is added: where the file has no walk,
 // none is drawn. A road that runs back beside itself in tight turns is as narrow as they leave it room.
-// And where a row of mapped trees stands within such a stated width, as at a kerb or in a planted median, the
-// carriageway ends before the trees, and its line goes over to the middle of what is left.
 
 import { free as letGo } from './free.js'
 import { Buckets, Grow } from './grow.js'
 import { lengthOf, listOf, ownLists, setList } from './lists.js'
 import { edgeStates, halfWidth, roomInTurns, segmentStyle, vertexHeights } from './segments.js'
 import { SPAN_FIELDS } from './reader.js'
+import { isOpen } from './street-widths.js'
 
 const WIDTH = 4 // the span kind of a width, in decimetres
 const CELL = 60 // m, of the grid of edges
@@ -40,7 +38,6 @@ const SIDES = ['left', 'right']
 // A row of trees along a stretch: so many of them at least, of which each stands for so many metres to either side, along this share of
 // the stretch; and the carriageway ends so far before the middle of the trunks of all but this share of them.
 const ROW = { least: 3, reach: 12, along: 0.5, clear: 0.6, before: 0.25 }
-const LANE = 3.5 // m, so much farther out at most lies the side of such a road that has no trees
 
 const NO_SPAN = { tunnel: false, bridge: false, enclosed: false, order: 0, width: 0 }
 /** The bits of `joined`: the deck goes on beyond the left, the right edge; `up`: with a walk or
@@ -55,7 +52,7 @@ export const JOINED = { left: 1, right: 2, up: 4 }
  * vertex to [the road, its vertex before that place, how far on to the next, 0 to 1]. `counts` says
  * what changed; `added` as `withPoints` gives it. The given layer stays as it is. `trees`: the layer of the mapped trees, or null.
  */
-export function fitRoads (given, unit, trees = null) {
+export function fitRoads (given, unit, trees = null, sides = new Float64Array(2 * given.featureCount)) {
   const layer = withPoints(withRamps(given), unit)
   const count = layer.featureCount
   // the lines nothing is hidden of, edge by edge: its feature, x and y of its beginning, its direction and
@@ -221,11 +218,26 @@ export function fitRoads (given, unit, trees = null) {
       return row.map(tree => tree[1]).sort((a, b) => a - b)[Math.floor(ROW.before * row.length)] - ROW.clear
     })
   }
-  const counts = { narrowed: 0, decks: 0, edges: 0, turns: 0, rows: 0 }
+  const counts = { streets: 0, narrowed: 0, decks: 0, edges: 0, turns: 0, rows: 0 }
   const joined = new Map()
   const x = Float64Array.from(layer.x)
   const y = Float64Array.from(layer.y)
   const spans = layer.columns.spans ? ownLists(layer.columns.spans) : new Array(count).fill([])
+  // A stretch of a street on the ground, side by side, from one vertex to another: moved to its middle; its width, or 0 where it is as wide as it was
+  // (`half`).
+  const street = (f, from, to, own, half) => {
+    let [l, r] = [sides[2 * f], sides[2 * f + 1]]
+    if (planted && Math.max(l, r) > own) {
+      const rows = rowsBeside(from, to, own * LEAST, Math.max(l, r)).map(far => Math.max(far, own * LEAST))
+      if (rows[0] < l || rows[1] < r) counts.rows++
+      l = Math.min(l, rows[0])
+      r = Math.min(r, rows[1])
+    }
+    if (Math.abs(l - half) < 0.05 && Math.abs(r - half) < 0.05) return 0
+    shift(layer, unit, from, to, (l - r) / 2, x, y)
+    counts.streets++
+    return l + r
+  }
   const fit = f => {
     const { style, oneway, edges, heights, v0, own } = about(f)
     // of a walk only a row of trees ends the width it states
@@ -244,6 +256,12 @@ export function fitRoads (given, unit, trees = null) {
         e = last + 1
         if (s.tunnel || s.enclosed) continue
         const stated = halfWidth(style, s, oneway)
+        if ((sides[2 * f] || sides[2 * f + 1]) && isOpen(edges, run[0])) {
+          const wide = street(f, v0 + run[0], v0 + run[1] + 1, own, stated)
+          for (let k = run[0]; k <= run[1]; k++) widths[k] = wide
+          changed ||= wide > 0
+          continue
+        }
         if (s.bridge ? style.light : stated <= own * 1.05) continue
         // the room along the run: a measure at every edge, weighed by its length
         const room = []
@@ -272,17 +290,6 @@ export function fitRoads (given, unit, trees = null) {
           if (half > stated - 0.05) continue
           if (Math.min(...trees) <= half) {
             counts.rows++
-            // The line of one of two carriageways is often not in its middle, and trees on one side say little of the other. There the
-            // kerb lies about halfway between as far as on the side of the trees and as far as the width and any line beside it let it,
-            // for a verge lies between them, but no more than a lane farther out. But where another carriageway comes next, the median
-            // begins as near as the trees stand.
-            const [l, r] = trees.map((row, side) => {
-              if (row <= half || !oneway || carriageway(room, SIDES[side], reach)) return half
-              const most = Math.min(stated, row, ...(style.light ? [] : room.map(way => way[SIDES[side]])))
-              return Math.max(half, Math.min((half + most) / 2, half + LANE))
-            })
-            shift(layer, unit, v0 + run[0], v0 + run[1] + 1, (l - r) / 2, x, y)
-            half = (l + r) / 2
           }
           for (let k = run[0]; k <= run[1]; k++) widths[k] = 2 * half
           counts.narrowed++
@@ -341,8 +348,21 @@ export function fitRoads (given, unit, trees = null) {
     if (bits.some(Boolean)) joined.set(f, bits)
     counts.edges += widths.reduce((n, w) => n + (w > 0 ? 1 : 0), 0)
   }
-  // without a stated width or a bridge a line is as wide as its class
-  for (let f = 0; f < count; f++) if (spanned(f)) fit(f)
+  // without a stated width or a bridge a line has one width, that of its street or of its class
+  const plain = f => {
+    const [p, q] = [layer.partOffsets[f], layer.partOffsets[f + 1]]
+    const [from, end] = [layer.vertexOffsets[p], layer.vertexOffsets[q]]
+    const { own } = plainAbout(f)
+    const wide = q === p + 1 && end > from + 1 ? street(f, from, end - 1, own, own) : 0
+    if (!wide) return
+    setList(spans, f, [WIDTH, Math.max(1, Math.round(10 * wide)), 0, end - from - 1])
+    counts.edges += end - from - 1
+  }
+  for (let f = 0; f < count; f++) {
+    const known = sides[2 * f] || sides[2 * f + 1]
+    if (spanned(f) || (known && layer.partOffsets[f + 1] > layer.partOffsets[f] + 1)) fit(f)
+    else if (known) plain(f)
+  }
   // but for the roads of a mountain pass, whose turns lie closer to one another
   const turn = f => {
     const { light, group } = segmentStyle(layer.kind[f], layer.columns.class ? layer.columns.class[f] : 0)
@@ -533,12 +553,6 @@ function middle (room, side) {
   let sum = 0
   for (const r of sorted) if ((sum += r.length) >= half) return r[side]
   return sorted[sorted.length - 1][side]
-}
-
-// Whether along most of a run what comes next on a side, up to `reach`, is another road.
-function carriageway (room, side, reach) {
-  const next = room.reduce((sum, r) => sum + (r[side] < reach && !r[side + 'Up'] ? r.length : 0), 0)
-  return 2 * next > room.reduce((sum, r) => sum + r.length, 0)
 }
 
 // The vertices from..to of one line moved `by` metres to its left.

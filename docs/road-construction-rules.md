@@ -1,8 +1,8 @@
 # Building roads, junctions and bridges: rules by case
 
 One algorithm does not fit every road. This document says how the cases are told apart, which construction
-each case gets, and what stays as the lines of the data give it. The rules were judged at 36 places in Osaka,
-Boston, Bangkok, Tokyo, Kobe and Kamikōchi beside photographs, aerial images and the source data (sections 6 and 7).
+each case gets, and what stays as the lines of the data give it. The rules were judged at 64 places in Osaka,
+Boston, Bangkok, Tokyo, Kobe, Kamikōchi and Valparaíso beside photographs, aerial images and the source data (sections 6 and 7).
 
 How the heights are made is in [bake-layers.md](bake-layers.md), how things are drawn in
 [viewer-drawing.md](viewer-drawing.md). Shares of the data were counted on the fetched files of Overture
@@ -52,26 +52,72 @@ else the deck would end in a step.
 
 ### On the ground: in the drawing
 
-**Beside houses the width stays as it is.** Class widths reach into mapped outlines by more than 0.2 m along 33 % of the
-residential streets of Osaka, 30 % in Bangkok and 17 % in Tokyo, and stated widths along 3 % in Boston. Streets made as
-narrow as the houses leave them were compared with aerial images at 16 places: none looked more like its image, for the houses hide
-what is too much and such streets are paved from wall to wall, and two got worse, where one piece of a street became
-narrow.
+The data have no kerbs and no lanes. A stated width is often that of the whole street from house to house, some state far too
+little, and most roads state none. So a width is worked out from what lies beside the line, each side by itself
+(`street-widths.js`), and a line that is not in the middle of its roadway is moved there.
 
-There are no lanes. A stated width counts as far as there is room up to the next line beside it, in every look:
-two carriageways that both state the width of the whole street share it. A road that turns back beside itself is as
-narrow as its turns leave it room ([hill-placement-rules.md](hill-placement-rules.md), H3).
+| What tells of a side | What it says | How sure |
+|---|---|---|
+| a mapped walk along it, 2 to 16 m off | the kerb lies a fifth of the way before it, at least 1 and at most 2.5 m | left and right of one street agree to 0.4 to 0.9 m in the median |
+| the same walk beside the stretch before or behind it that goes straight on, over up to three junctions | the same kerb goes on | right to 0.3 to 0.4 m in the median, 1.3 m in nine of ten; the class alone to 1.4 to 1.7 m |
+| another road along it | the way between the two is shared by their classes; towards the other carriageway of its street half of what they lie farther apart than 6 m stays open, up to 2 m | |
+| rails along it | it ends before their bed | those nearer than most of its class's half width lie in it |
+| a viaduct along it, over 4.5 m higher | it ends 1.8 m before the middle line, where the columns stand | none where the viaduct stands over the lanes |
+| a house | it ends 0.4 m before the wall | only where the width is assumed |
+| a row of mapped trees | it ends before the trunks | only where it is wider than its class |
 
-**A stated width ends at a row of trees.** In Boston 289 stretches, 29 km, state a width with a row of mapped trees inside it: on McGrath
-Highway 15 m on either side of the middle, the trees at 5 m. The trees stand at the kerb and in the median, so there the
-carriageway ends, and so does a walk whose stated width holds the trees along its kerb. Beside aerial images the medians of
-Memorial Drive, of Commonwealth Avenue at Boston University and of Fresh Pond Parkway come out as they are, with their rows. The
-other areas have hardly any such stretch. A width that is that of the class stays, and the trees go to its edge
-([viewer-drawing.md](viewer-drawing.md#water-green-and-template-trees)).
-Where only one side of a one-way carriageway has trees, the kerb of the other side lies neither as near nor as far out as the
-stated width. At six carriageways measured on aerial images it is missed by 1.5 m on average when both sides end alike, by 3 m, over
-walks, when the other side keeps its width, and by 0.9 m when it ends halfway between the two. So it does (70 stretches, 7.8 km, all
-in Boston), but not towards another carriageway: there the median would shrink.
+- **A stated width no wider than the class is believed,** that of an expressway up to a quarter over it, unless the walks leave one and a half
+  times as much room. A wider one is doubted: of it two thirds are roadway, shared with the other carriageway where there is one, no more than
+  0.85 of the class's width for a one-way road, 1.2 for a small one, in which cars are parked, and 1.7 for both directions.
+- **Where nothing tells, the class does.** A one-way street alone is as wide as 0.8 of its class for both directions, not half: by
+  the walks on both its sides a residential one is 5 to 8 m wide in the median in Boston, Tokyo, Osaka and Bangkok, a primary one 10 to 16 m. Ramps and
+  motorways keep half.
+- **A short stretch goes by its street.** Under 40 m, between the two carriageways of a cross street or two corners, the walks beside a
+  stretch are those of the crossing. Where it goes straight on in a longer one, that one's kerbs count.
+- **One width from junction to junction.** The lines of a street between two junctions get the mean of their sides, by their length; beside houses all
+  of it is as narrow as at its narrowest place.
+- **Houses.** A street of an assumed width moves over to where there is room and is made narrower down to 0.43 of its class's width, a
+  one-way one to 0.3, and never under 2.5 m. A house that reaches over the middle line by more than a metre is not beside the street but
+  on it: neither is changed.
+- **Expressways** (motorway, trunk) take no kerb from a walk, for a shoulder and a verge lie between. Where the stated width is doubted they have
+  the lanes of their class and 2.2 m of shoulder on the outer side, and a strip of up to 5 m between a motorway and the
+  road beside it, or of up to 8 m before its other carriageway, is paved: there photographs show one pavement with a barrier in it.
+  One that states a believable width stays as it is.
+- **The last stretch before a bridge** keeps the width of the bridge.
+
+A road that turns back beside itself is as narrow as its turns leave it room ([hill-placement-rules.md](hill-placement-rules.md), H3).
+
+Measured on 71 carriageways of aerial images, whose kerbs can be read to 0.3 to 0.6 m in Boston and 0.5 to 1 m in Japan. The values were
+found on 39 of them; the 32 others only measured:
+
+| | Carriageways | Off a side | Width off | Within 1.5 m a side |
+|---|---|---|---|---|
+| By the stated width, the class and the neighbours alone | 71 | 2.7 m | 4.7 m | 27 |
+| By these rules, where the values were found | 39 | 1.0 m | 1.5 m | 30 |
+| By these rules, on the others | 32 | 1.3 m | 2.1 m | 22 |
+
+What stays wrong: motorways whose stated width nothing confirms (up to 11 m), a street whose walks are mapped in its outer lanes (Koishikawa in Tokyo,
+7 m for 13), a one-way street with parked cars on both sides (8 m for 13). On the side without a walk grass may
+lie under the roadway by up to 3 m, for the street is taken to be as wide there as on the other. Streets that follow one another over a junction
+are unlike more often than by their class alone. There is no open aerial image of Bangkok and Valparaíso, so there nothing is measured.
+
+**What was tried and dropped:**
+
+- *Each piece of a street as narrow as the houses beside it leave it.* Two of 16 places beside aerial images got worse, where
+  one piece of a street became narrow. From junction to junction it holds.
+- *A side without trees halfway between the trees on the other side and the stated width.* The walks and the other
+  carriageway decide that side; of the 17 measured carriageways that were right before one is worse by a metre a side, the others by less than half.
+- *Kerbs from the walks beside an expressway.* Memorial Drive in Boston became 13.6 m wide where it states 4.7 m, and its green strips
+  went under.
+- *The stated width of an expressway doubted as soon as it is over the class.* Storrow Drive in Boston states 11 m, as the image has it, and
+  its green median was paved.
+- *Strips paved only up to 5 m between the carriageways of a motorway.* On I-90 and I-93 in Boston ground showed for 700 m where the image has
+  pavement up to the barrier.
+- *The edge of mapped green as a kerb.* Of eight measured carriageways it lies within 0.6 m of the kerb at three and 0.9 to 11 m beyond it at
+  five; and the outline of a park often reaches into the street beside it.
+- *Other widths for the classes of roads in both directions.* They are right in the median: by the walks a primary road is
+  14.8, 12.3, 14.9 and 15.5 m wide in Boston, Tokyo, Osaka and Bangkok, and its class 14 m.
+- *Places looked at one by one.* The nearest thing beside a line changes at every drive and crossing, and the edge with it.
 
 **Special case, the ramp of an expressway.** The lanes are known on its bridge alone, and on the ground its class would
 be twice as wide. A one-way line of the classes motorway and trunk keeps the width of its nearest bridge where that is
@@ -179,7 +225,10 @@ Three or more arms of streets that share a connector on the ground. Drives, trac
 - The arms are sorted by direction. Between two neighbours, where their edges meet, the corner is rounded with a radius
   of 3 to 7 m; arms that part by more than 165 degrees have no corner between them, and two that part by less than 30
   are a fork: the surface is short there and the lane lines go on.
+- Every arm comes in along its own line, as it was moved (section 2), and the corners are those of the edges as they are drawn.
 - The surface ends square on every arm just beyond its corners, at most 32 m from the middle.
+- **Where a street goes straight on with another width or a little aside,** the edge follows the one farther out up to the point and comes over to the
+  other in 2 m for every metre. What lies under the surface is not cut.
 - It lies over the ends of the roads, in the colour of the road of the highest class, and has no line on it.
 - A ramp may begin at a junction: the surface climbs with it.
 - **Beside a bridge** that begins within 20 m the surface goes on to its deck, and the corner leaves from the edge of
@@ -203,11 +252,17 @@ median.
 
 - They end at the edge of the junction with a whole dash or a whole gap, never with a stub.
 - The way between two carriageways and a road of one lane have none.
+- A road of both directions has a line along its middle, whole where it has several lanes a side; one of a single direction has dashes alone,
+  between as many lanes as its width holds at 3 m.
 
 ### Clusters
 
 An arm whose next junction is so near that the two surfaces would leave less than 3 m of road between them is laid out
-as far as that. So the crossing of two divided roads becomes one surface. Whatever lies between the roads stays as it is
+as far as that. So the crossing of two divided roads becomes one surface.
+
+**The middle of such a crossing is paved.** Four carriageways enclose a piece of ground that is no island in photographs. It is told by its way round:
+four ways between junctions, none over 30 m, a corner at each, and at each one of the two streets goes straight on beyond it, as
+none does at a roundabout. 27 crossings in Boston, 149 in Tokyo, 102 in Osaka and 45 in Bangkok. Whatever else lies between the roads stays as it is
 mapped: green, buildings, platforms and islands.
 
 ### Roundabouts and wide streets
@@ -233,7 +288,7 @@ room (section 2), and a median stays where the data has a gap.
 
 And what the data cannot tell:
 
-- **Lanes on the ground,** kerbs, refuges and the paint of turning lanes.
+- **Lanes and kerbs on the ground,** refuges and the paint of turning lanes. How wide a street is stays an estimate (section 2).
 - **Real heights.** The clearance and level rules only keep the order right.
 - **Railways that are only planned.** Some lie in the data as bridges of the class `unknown` and are drawn as viaducts, as two lines in Bangkok.
 - **Bridges the data do not call so.** A stretch off the ground that is no bridge is a ramp with sides down to the ground,
@@ -264,7 +319,7 @@ And what the data cannot tell:
 | Kosciuszko Circle, Boston | 42.3214, −71.0516 | aerial | like | some corners are sharp |
 | Massachusetts Avenue, Boston | 42.3503, −71.0893 | aerial | like | crosswalks only with the markings switched on |
 | Commonwealth Avenue underpass, Boston | 42.3491, −71.0887 | photo | like | the upper street rises by a metre |
-| Kenmore Square, Boston | 42.3488, −71.0955 | photo, aerial | like | lines of some lanes run on through the square |
+| Kenmore Square, Boston | 42.3491, −71.0952 | photo, aerial | partly like | the island with the bus station and the green strip shows; the lane of the buses on it is a grey plaza, the station a plain house |
 | Victory Monument, Bangkok | 13.7649, 100.5383 | photo | like | the ring is narrower: its lanes are not known |
 | Democracy Monument, Bangkok | 13.7567, 100.5018 | photo | like | |
 | 22 July Circle, Bangkok | 13.7422, 100.5141 | photo | like | |
@@ -297,6 +352,21 @@ And what the data cannot tell:
 | Kaigan-dori, Tokyo | 35.6485, 139.7588 | photo, aerial | like | the street lies lower than the ground beside it |
 | Mejiro-dori, Tokyo | 35.7211, 139.7078 | photo, aerial | like | |
 | Hanshin Expressway at Minato, Osaka | 34.6577, 135.4695 | aerial | like | |
+| Commonwealth Avenue Mall, Boston | 42.3523, −71.0776 | photo, aerial | like | crosswalks only with the markings switched on |
+| Land Boulevard, Boston | 42.3653, −71.0772 | aerial | partly like | the eastern carriageway has two lanes for three |
+| McCarthy Highway, Boston | 42.3811, −71.0899 | aerial | partly like | a slit for the median, three lanes for two on the side road |
+| Interstate 93 in Somerville, Boston | 42.3888, −71.0803 | aerial | partly like | two carriageways 15 and 9 m wide for 19; no barriers |
+| Interstate 93 at South Bay, Boston | 42.3301, −71.0611 | aerial | partly like | 3 to 5 m too wide, no barriers |
+| Surface Road, Boston | 42.3598, −71.0570 | aerial | partly like | the median is 4 m wide for 2 |
+| Street in Chinatown, Boston | 42.3529, −71.0603 | aerial | partly like | 8 m wide for 11 to 13 |
+| Street in Dorchester, Boston | 42.3143, −71.0569 | aerial | like | lines for four lanes, the image has two and parked cars |
+| Cerro Concepción, Valparaíso | −33.0414, −71.6293 | photo | partly like | the street is 4 m wide for 5 to 7, its walk is ground |
+| Otsuka, Tokyo | 35.7293, 139.7292 | aerial | like | |
+| Hibiya-dori, Tokyo | 35.6736, 139.7583 | photo, aerial | partly like | 2 to 3 m too wide, the median paved |
+| Koishikawa, Tokyo | 35.7045, 139.7463 | aerial | not like | 7 m wide for 13: the walks are mapped in its outer lanes |
+| Ebisu, Tokyo | 35.6482, 139.7289 | aerial | like | the street in the west is too narrow by 2 m |
+| Joto, Osaka | 34.6891, 135.5472 | aerial | like | |
+| Minato, Osaka | 34.6594, 135.4688 | aerial | like | |
 
 ## 7. Photographs
 
@@ -315,7 +385,10 @@ seamless photo of the Geospatial Information Authority of Japan; MassGIS orthoph
 | Boston University Bridge | `Boston University Bridge, August 2008.jpg` (CC BY 2.0), `Boston University Bridge eastern sidewalk June 2025.jpg` (CC BY 4.0) |
 | Charlesgate | `Bowker Overpass, Boston MA.jpg` (CC BY 3.0), `Bowker Overpass ramps north of Beacon Street, May 2010.jpg` (CC BY 2.0), `Outrigger supports on Bowker Overpass, July 2021.jpg` (CC BY-SA 4.0) |
 | Commonwealth Avenue | `Comm Ave under Mass Ave.JPG` (CC BY-SA 3.0) |
-| Kenmore Square | `Newly completed Kenmore busway, May 2010.jpg` (CC BY 2.0), `Kenmore Square (26110575383).jpg` (CC BY-SA 2.0) |
+| Kenmore Square | `Newly completed Kenmore busway, May 2010.jpg` (CC BY 2.0), `Kenmore Square (26110575383).jpg`, `Kenmore Square (26648206021).jpg` (CC BY-SA 2.0) |
+| Commonwealth Avenue Mall | `Commonwealth Avenue (2639441506).jpg` (CC BY 2.0), `Mapillary (BzhoQWT1A1nLF6ZJybvjzQ) (lxmbos6) 2017-10-10 12H40M55S676.jpg` (CC BY-SA 4.0) |
+| Cerro Concepción | `Walk around Cerro Concepción - panoramio (5).jpg`, `Walk around Cerro Concepción - panoramio.jpg` (CC BY-SA 3.0), `SAN-VAL-VDM-37 (26448104091).jpg` (CC BY 2.0) |
+| Hibiya-dori | `Mapillary (drivephotograph) 2017-11-19 00H37M22S000 (4076708675777054 at ctyV9pOqTHjilIEpB0sh6A).jpg` (CC BY-SA 4.0) |
 | Victory Monument | `Victory monument.jpg` (CC BY-SA 4.0), `Victory Monument, Bangkok (8121170240) (2).jpg` (CC BY 2.0) |
 | Democracy Monument | `อนุสาวรีย์ประชาธิปไตย-1.jpg` (CC BY-SA 4.0) |
 | Rama VIII Bridge | `Rama VIII Bridge spanning the Chao Phraya River in Bangkok.jpg` (CC BY-SA 2.0) |

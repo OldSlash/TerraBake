@@ -184,6 +184,7 @@ fn nearest_back(points: &[P], lies: &[bool]) -> f64 {
 pub struct Line {
     pub kind: i16,
     pub class: u8,
+    pub subclass: u8,
     pub way: rules::Way,
     pub oneway: bool,
     pub parts: Range<usize>,
@@ -281,6 +282,7 @@ impl Net {
             net.lines.push(Line {
                 kind: line.row.kind,
                 class: road.map_or(0, |road| road.class),
+                subclass: road.map_or(0, |road| road.subclass),
                 way: line.way,
                 oneway: road.is_some_and(|road| road.oneway),
                 parts: part..net.parts.len(),

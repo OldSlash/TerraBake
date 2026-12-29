@@ -2,9 +2,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from './vendor/three/three.module.js'
-import { segmentGeometry } from './segments.js'
+import { segmentGeometry, segmentStyle } from './segments.js'
 import { Squares } from './raster.js'
-import { MARKS, NATURAL_LAND, Raster, TYPES, YOUNG, landTurn, naturalEdge, naturalHouses, patch, ribbonLook, siteWoods } from './natural.js'
+import { ROAD_CLASSES } from './reader.js'
+import { deckKind, roadKind } from './paints.js'
+import { MARKS, NATURAL_LAND, Raster, TYPES, YOUNG, landTurn, naturalEdge, naturalHouses, naturalPaints, patch, ribbonLook, siteWoods } from './natural.js'
 import { NaturalLighting, NaturalLook, cascades, noisePixels, offFaces, skyOf } from './natural-materials.js'
 import { CELL_M, NaturalTrees, broadleaf, bulgeAt, conifer, pictured, shapesAt, sharesAt, squareTrees } from './natural-trees.js'
 import { withLevels } from './levels.js'
@@ -147,6 +149,18 @@ test('ribbons carry their mark in the colour and their side in the parity', () =
   assert.ok(marks.has(MARKS.rail) && marks.has(MARKS.road))
   assert.deepEqual(['residential', 'garden'].map(kind => NATURAL_LAND[kind][2] & 3), [MARKS.plot, MARKS.none])
   for (const c of [[176, 174, 168], [206, 204, 198], [150, 148, 142]]) assert.equal(ribbonLook(true).body(c, { light: true })[2] & 3, MARKS.none)
+})
+
+test('a road in one direction says so in its colour, on the ground and on a deck, a small street and a walk do not', () => {
+  const paints = naturalPaints(false)
+  for (const kindFor of [roadKind, deckKind]) {
+    const told = (name, oneway) => { const kind = kindFor(segmentStyle(1, Number(Object.keys(ROAD_CLASSES).find(code => ROAD_CLASSES[code] === name))), oneway); const [, g, b] = Array.from(paints.slice(3 * kind, 3 * kind + 3), v => Math.round(255 * v)); return { mark: b & 3, one: g & 1 } }
+    for (const name of ['motorway', 'primary', 'tertiary']) {
+      assert.deepEqual(told(name, false), { mark: MARKS.road, one: 0 })
+      assert.deepEqual(told(name, true), { mark: MARKS.road, one: 1 })
+    }
+    for (const name of ['residential', 'footway']) assert.deepEqual(told(name, true), told(name, false))
+  }
 })
 
 test('the cut sides of the ground follow its border down to one level', () => {

@@ -39,6 +39,7 @@ pub mod roads;
 pub mod rules;
 pub mod sections;
 mod shape;
+pub mod street_widths;
 pub mod structures;
 pub mod trees;
 pub mod walls;

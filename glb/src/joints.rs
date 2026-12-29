@@ -17,7 +17,10 @@ use crate::{
     net::{Mode, Net, P, State, between, half_width, hypot, midway},
     rules,
 };
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 use way::{Quad, Way, miter, round_end, vertex};
 
 mod cuts;
@@ -88,7 +91,7 @@ const RAIL_BED: f64 = 1.15;
 const TRAIL_M: f64 = 3.;
 
 /// Metres in which a way comes down by `more` on either side.
-fn taper(more: f64) -> f64 {
+pub(crate) fn taper(more: f64) -> f64 {
     (FLARE * more).min(FLARE_M)
 }
 
@@ -448,6 +451,8 @@ pub(crate) struct Joints<'a> {
     pub wary: bool,
     /// Ways are looked at as far as they are asked for, whatever others do there.
     whole: bool,
+    /// The ways out that lie under the surface of a junction (`junctions::paved`), which are not cut to one another.
+    pub paved: Option<&'a HashSet<Out>>,
 }
 
 const NO_DECK: [bool; 2] = [false; 2];
@@ -681,7 +686,13 @@ impl<'a> Joints<'a> {
             raise: None,
             wary: false,
             whole: false,
+            paved: None,
         }
+    }
+
+    /// Whether the end of an arm on the ground lies under the surface of a junction.
+    fn lies_under(&self, arm: &Arm) -> bool {
+        arm.mode == Mode::Ground && self.paved.is_some_and(|paved| paved.contains(&arm.out))
     }
 
     fn member(&self, m: usize) -> &'a Member {

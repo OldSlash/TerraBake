@@ -15,7 +15,7 @@ use crate::{
     in_order,
     joints::Look,
     junctions,
-    lines::{self, Clearance},
+    lines::Clearance,
     mesh::{Copies, Mesh, Paint},
     net::{P, hypot},
     roads::Roads,
@@ -87,10 +87,12 @@ fn squares(boxes: impl Iterator<Item = [P; 2]>) -> HashMap<[i64; 2], Vec<u32>> {
     out
 }
 
-/// The surfaces of the junctions, to ask by place.
+/// The surfaces of the junctions, to ask by place, and the drawn roads and rails with a trunk beside them, edge by edge in
+/// units from the origin of the map.
 pub struct Paved {
     rings: Vec<Vec<P>>,
     squares: HashMap<[i64; 2], Vec<u32>>,
+    ways: Vec<Piece>,
 }
 impl Paved {
     pub fn new(roads: &Roads) -> Paved {
@@ -105,7 +107,24 @@ impl Paved {
             ]
         });
         let squares = squares(boxes);
-        Paved { rings, squares }
+        let net = &roads.net;
+        let mut ways = vec![];
+        for line in &net.lines {
+            for part in &net.parts[line.parts.clone()] {
+                for v in part.vertices.start..part.vertices.end.saturating_sub(1) {
+                    let state = &net.edges[v];
+                    if !state.hidden() {
+                        let half = line.half(state) / net.unit + rules::TRUNK_ROOM_M / net.unit;
+                        ways.push((net.units[v], net.units[v + 1], half));
+                    }
+                }
+            }
+        }
+        Paved {
+            rings,
+            squares,
+            ways,
+        }
     }
     fn holds(&self, [x, y]: P) -> bool {
         let within = |ring: &[P]| {
@@ -379,7 +398,7 @@ pub fn place(city: &City, paved: &Paved, cancel: &Cancel) -> Result<Vec<Tree>> {
             .chain(surfaces)
             .map(|row| Outline::new(row, step))
             .collect(),
-        ribbons(city),
+        ribbons(city, paved),
     );
     let found = in_order(&forests, city.threads, cancel, |row| {
         Ok(in_forest(row, step, &taken))
@@ -551,19 +570,12 @@ fn streams(city: &City) -> Vec<Piece> {
 }
 
 /// Those of the drawn roads and rails with a trunk beside them, and of the water lines.
-fn ribbons(city: &City) -> Vec<Piece> {
-    let place = |q: Q| q.map(f64::from);
-    let mut out = vec![];
-    for line in lines::lines(city) {
-        for (part, track) in line.row.parts.iter().zip(&line.tracks) {
-            for (edge, state) in part.pts.windows(2).zip(&track.states) {
-                if !state.tunnel && !state.enclosed {
-                    let half = line.half(state) / city.unit + rules::TRUNK_ROOM_M / city.unit;
-                    out.push((place(edge[0]), place(edge[1]), half));
-                }
-            }
-        }
-    }
+fn ribbons(city: &City, paved: &Paved) -> Vec<Piece> {
+    let place = |p: P| [0, 1].map(|k| p[k] + city.origin[k] as f64);
+    let ways = paved.ways.iter();
+    let mut out: Vec<Piece> = ways
+        .map(|(a, b, half)| (place(*a), place(*b), *half))
+        .collect();
     out.extend(streams(city));
     out
 }

@@ -20,10 +20,12 @@ import { BESIDE, DECKS, before as inFront, thin } from './thin.js'
 
 // What the sides of a deck or a trench are made of, by who runs on it.
 const BEARERS = { road: { group: 'road', light: false }, light: { group: 'road', light: true }, rail: { group: 'rail', light: false } }
+// The roads on which lanes in one direction are drawn otherwise than lanes in both (natural.js `MARKED`).
+const ONE_WAY = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary']
 const PARTS = { concrete: CONCRETE, side: CONCRETE, parapet: PARAPET, trench: TRENCH }
 
 /** Every kind: { name, colour, style, part }, its colour that of the plain look; `style` of a road
- * or rail (segments.js), also up on a deck; `part` of the body under one: { group, light }. */
+ * or rail (segments.js), also up on a deck, and `oneway` of one in one direction; `part` of the body under one: { group, light }. */
 export const KINDS = [
   { name: 'ground', colour: GROUND_COLOUR },
   { name: 'face', colour: FACE_COLOUR },
@@ -41,6 +43,10 @@ export const KINDS = [
     const style = segmentStyle(kind, Number(code))
     return { name: `${style.group}/${style.name}`, colour: style.colour, style }
   })),
+  ...Object.keys(ROAD_CLASSES).filter(code => ONE_WAY.includes(ROAD_CLASSES[code])).flatMap(code => {
+    const style = segmentStyle(1, Number(code))
+    return [['oneway', style.colour], ['oneway/deck', bridgeTint(style.colour)]].map(([on, colour]) => ({ name: `${on}/road/${style.name}`, colour, style, oneway: true }))
+  }),
   ...[[1, ROAD_CLASSES], [2, RAIL_CLASSES]].flatMap(([kind, classes]) => Object.keys(classes).map(code => {
     const style = segmentStyle(kind, Number(code))
     return { name: `deck/${style.group}/${style.name}`, colour: bridgeTint(style.colour), style }
@@ -55,16 +61,17 @@ export const kindOf = name => numbers.get(name)
  * roads.js) that draw them. */
 export const bodyKinds = looks => ({
   ranks: DECKS.ranks,
-  colour: style => [roadKind(style), looks, 0],
-  deck: style => [deckKind(style), looks, 0],
+  colour: (style, oneway) => [roadKind(style, oneway), looks, 0],
+  deck: (style, oneway) => [deckKind(style, oneway), looks, 0],
   body: (colour, style) => [partKind(colour === CONCRETE ? 'concrete' : colour === PARAPET ? 'parapet' : 'trench', style), looks, 0],
   side: style => [partKind('side', style), looks, 0],
   portal: [kindOf('portal'), looks, 0]
 })
 /** What stands in place of a colour. */
 export const landKind = name => [kindOf('land/' + name), 0, 0]
-export const roadKind = style => kindOf(`${style.group}/${style.name}`)
-export const deckKind = style => kindOf(`deck/${style.group}/${style.name}`)
+const waysOf = (name, oneway) => (oneway ? kindOf('oneway/' + name) : undefined) ?? kindOf(name)
+export const roadKind = (style, oneway = false) => waysOf(`${style.group}/${style.name}`, oneway)
+export const deckKind = (style, oneway = false) => waysOf(`deck/${style.group}/${style.name}`, oneway)
 export const partKind = (name, style) => kindOf(`${name}/${style.group === 'rail' ? 'rail' : style.light ? 'light' : 'road'}`)
 export const FACE_KIND = kindOf('face')
 export const GROUND_KIND = [kindOf('ground'), 0, 0]

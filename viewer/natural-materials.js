@@ -176,6 +176,10 @@ void main() {
   #ifdef MARKED
   vSide = float(gl_VertexID & 1) * 2. - 1.;
   vMark = mod(floor(color.b * 255. + .5), 4.);
+  #ifndef LAND
+  // a road in one direction (natural.js oneWay)
+  if (vMark == 1. && mod(floor(color.g * 255. + .5), 2.) == 1.) vMark = .75;
+  #endif
   #endif
   #ifdef LANES
   // counted from the corner that says how the ribbon goes (thin.js)
@@ -554,15 +558,22 @@ vec3 laid(vec3 tint, float grit) {
   #endif
     float long_ = max(length(vec2(dot(vec2(dx.x, dz.x), way), dot(vec2(dx.y, dz.y), way))) / 10., .01);
     float dash = mix(clamp((.26 - abs(fract(along) - .5)) / long_ + .5, 0., 1.), .52, smoothstep(.2, .6, long_));
-    // a wide road is parted by a whole line and its lanes by dashes, a narrow one by dashes; asked
-    // of the ribbon itself, since what the pixels make of it wavers
+    // a wide road is parted by a whole line and its lanes, of 3 m and more, by dashes, one in one direction and a narrow one
+    // by dashes alone; asked of the ribbon itself, since what the pixels make of it wavers
     #ifdef THIN
-    bool broad = vRibbon.x > 5.4;
+    float wide = vRibbon.x;
     #else
-    bool broad = half_ > 5.4;
+    float wide = half_;
     #endif
-    float line = band(x, 0., .17, w) * (broad ? 1. : dash);
-    if (broad) line = max(line, dash * band(x, .5 * half_, .15, w));
+    bool single = vMark < .9;
+    float line = band(x, 0., .17, w) * (wide > 5.4 ? 1. : dash);
+    if (single || wide > 5.4) {
+      float lanes = single ? clamp(floor(wide / 1.5), 2., 6.) : 2. * clamp(floor(wide / 3.), 2., 4.);
+      float lane = 2. * half_ / lanes;
+      float between = min(x, half_ - .5 * lane);
+      float dashes = dash * band(abs(mod(between + (mod(lanes, 2.) < .5 ? .5 * lane : 0.), lane) - .5 * lane), 0., .15, w);
+      line = single ? dashes : max(line, dashes);
+    }
     tint = mix(tint, ${vec(214, 213, 207)}, .85 * line);
   }
   #ifdef HIGH

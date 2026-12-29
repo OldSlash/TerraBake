@@ -42,7 +42,7 @@ const [viewer, cityFile, terrainFile, east, north, ...lists] = process.argv.slic
 const load = name => import(pathToFileURL(join(resolve(viewer), name)))
 const { deckGround } = await load('deck-ground.js')
 const { deckFloors } = await load('deck-floor.js')
-const [{ Pool }, { openCity, readCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { fitRoads }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { LEVEL, carriedBases, levelLine, segmentBases }, { shapedGround, streetsOf }, { readTerrain }, { waterTest }, { junctionsOf, withStreets }, { openingsOf }, trunks, { polygonClearance }, { waterLinePieces }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'shape.js', 'terrain.js', 'water.js', 'junctions.js', 'openings.js', 'trunks.js', 'green.js', 'prepare.js'].map(load))
+const [{ Pool }, { openCity, readCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { fitRoads }, { streetWidths }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { LEVEL, carriedBases, levelLine, segmentBases }, { shapedGround, streetsOf }, { readTerrain }, { waterTest }, { junctionsOf, withStreets, openingsOf: surfacesOver }, { openingsOf }, trunks, { polygonClearance }, { waterLinePieces }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'street-widths.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'shape.js', 'terrain.js', 'water.js', 'junctions.js', 'openings.js', 'trunks.js', 'green.js', 'prepare.js'].map(load))
 
 const bytes = path => {
   const data = readFileSync(path)
@@ -115,7 +115,7 @@ const once = (name, make) => () => { if (!known.has(name)) known.set(name, make(
 const table = once('table', () => meets.meetingPoints(layer, unit))
 const who = once('who', () => joints.whoGoesOn(layer, unit, table()))
 const fitted = once('fitted', () => {
-  const own = unpackLayer(packLayer(fitRoads(layer, unit, trees || null)))
+  const own = unpackLayer(packLayer(fitRoads(layer, unit, trees || null, streetWidths(layer, unit, houses ? [houses] : []))))
   if (surface) {
     const { vertices, bases } = carriedBases(own, unit, surface, meets.onAdded(deckGround(layer, unit, surface, table()), layer, own))
     own.carried = new Map(Array.from(vertices, (v, k) => [v, bases[k]]))
@@ -176,7 +176,7 @@ const ribbons = () => {
   const l = fitted()
   const own = lying()
   const plain = cut => cut?.looks ? { ...cut, looks: [2, 2, 2].map(n => cut.looks[n]) } : cut
-  const numbers = new joints.GroundCuts(own, Boolean(surface))
+  const numbers = new joints.GroundCuts(own, Boolean(surface), surfacesOver(l, unit, withStreets(l, joined(), unit), looks()))
   const alone = Object.assign(Object.create(own), { looks: [], cut: (v, dir) => plain(numbers.cut(v, dir)), inner: (...given) => plain(own.inner(...given)) })
   const widths = widthsOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, isMountain(surface)), ...(!surface && { layer: l, unit }) })
   const styles = []

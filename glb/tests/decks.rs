@@ -112,27 +112,24 @@ fn area(ring: &[[f64; 2]]) -> f64 {
 
 #[test]
 fn ribbon_on_the_ground() -> Result<()> {
-    let line = row(
-        1,
-        PRIMARY,
-        &along(&[0, 10, 20, 30, 40, 50]),
-        &[rules::span::WIDTH, 75, 2, 4],
-        &[],
-    );
-    let city = city(vec![line], None);
+    // two streets of a class 14 m wide that go on in one another, of which the file states less
+    let stated = |points: &[[i32; 2]], width: i32| {
+        let last = points.len() as i32 - 1;
+        let spans = [rules::span::WIDTH, width, 0, last];
+        row(1, PRIMARY, points, &spans, &[])
+    };
+    let wide = stated(&along(&[0, 10, 20]), 75);
+    let narrow = stated(&along(&[20, 30, 40, 50]), 55);
+    let city = city(vec![wide, narrow], None);
     let areas = ribbons(&city)?;
-    // the class is 14 m wide, the file states 7.5 m for the middle
-    let sizes: Vec<f64> = areas.iter().map(|a| area(&a.rings[0])).collect();
-    let strips = [sizes[0], sizes[1], sizes[6]];
-    for (size, wanted) in strips.into_iter().zip([20. * 14., 20. * 7.5, 10. * 14.]) {
-        assert!(near(size, wanted), "{sizes:?}");
+    let mut sizes: Vec<f64> = areas.iter().map(|a| area(&a.rings[0])).collect();
+    sizes.sort_by(f64::total_cmp);
+    // the narrower one begins as wide as the other and comes down to its width by a metre on either side in two: a wedge
+    // beside its end
+    assert_eq!(sizes.len(), 4, "{sizes:?}");
+    for (size, wanted) in sizes.iter().zip([1., 1., 20. * 7.5, 30. * 5.5]) {
+        assert!(near(*size, wanted), "{sizes:?}");
     }
-    // which comes down to its width by a metre on either side in two: a wedge beside each of its ends
-    assert_eq!(sizes.len(), 7);
-    assert!(
-        sizes[2..6].iter().all(|size| near(*size, 3.25 * 6.5 / 2.)),
-        "{sizes:?}"
-    );
     assert!(areas.iter().all(|a| a.paint
         == Paint {
             colour: [246, 200, 110],
@@ -142,7 +139,7 @@ fn ribbon_on_the_ground() -> Result<()> {
     assert!(layer.patches.is_empty() && openings.is_empty());
     assert_eq!(
         (layer.name, layer.drawn, layer.left_out.len()),
-        ("segments", 1, 0)
+        ("segments", 2, 0)
     );
     Ok(())
 }

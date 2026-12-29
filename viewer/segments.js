@@ -902,14 +902,14 @@ export function segmentPart (layer, features, unit, options = {}) {
     // a rank no line has that may lie in one plane with it, or, without the table of the joints, any
     const rank = options.joints?.table.ranks?.[f] ?? f % options.ranks
     const ranked = c => (options.ranks ? [c[0], c[1], rank] : c)
-    const colour = ranked(options.colour ? options.colour(style) : style.colour)
+    const oneway = Boolean(layer.columns.oneway && layer.columns.oneway[f])
+    const colour = ranked(options.colour ? options.colour(style, oneway) : style.colour)
     const [concrete, parapet, trench] = [CONCRETE, PARAPET, TRENCH].map(c => ranked(options.body ? options.body(c, style) : c))
     const side = options.side ? ranked(options.side(style)) : concrete
     // the walks of a bridge of a known kind are of what the bridge is of
     let bridge = null
     const ofBridge = () => (bridge ??= (heavy => [...[CONCRETE, PARAPET].map(c => ranked(options.body ? options.body(c, heavy) : c)), options.side ? ranked(options.side(heavy)) : null])({ ...style, light: false }))
     if (options.width) style.width = options.width(style)
-    const oneway = Boolean(layer.columns.oneway && layer.columns.oneway[f])
     const deckThickness = style.light ? lightThickness : thickness
     const spacing = style.group === 'rail' ? PIER_SPACING_M.rail : style.light ? PIER_SPACING_M.light : PIER_SPACING_M.road
     const edges = known?.edges ?? edgeStates(layer, f)
@@ -1111,7 +1111,7 @@ export function segmentPart (layer, features, unit, options = {}) {
         } else if (md === 'raised') {
           counts.stretches++
           counts.raised++
-          const lanes = s.bridge ? options.deck ? ranked(options.deck(style)) : options.colour ? colour : bridgeTint(colour) : colour
+          const lanes = s.bridge ? options.deck ? ranked(options.deck(style, oneway)) : options.colour ? colour : bridgeTint(colour) : colour
           // a walk lies on what it crosses in one plane
           const seen = covered.length ? uncovered(points, covered) : [points]
           const coveredOn = side => covered.map(([p, q]) => [p[side > 0 ? 0 : 1], q[side > 0 ? 0 : 1]])
@@ -1284,7 +1284,7 @@ export function segmentPart (layer, features, unit, options = {}) {
       xs[v - from] = layer.x[v0 + v] * unit
       ys[v - from] = layer.y[v0 + v] * unit
     }
-    return { key: keys.list[k], cls: classId.get(style.name), kind: options.kind(style), looks: options.widths({ style, oneway, edges, first, v0, from, to, end }), cuts: groundCuts(p, first, from, to, end, xs, ys), xs, ys, start: 0, end: to - from, narrow: style.rank < STREET_RANK, f, from, lanes: lanes && options.lined?.(style) ? { f, from, to } : null }
+    return { key: keys.list[k], cls: classId.get(style.name), kind: options.kind(style, oneway), looks: options.widths({ style, oneway, edges, first, v0, from, to, end }), cuts: groundCuts(p, first, from, to, end, xs, ys), xs, ys, start: 0, end: to - from, narrow: style.rank < STREET_RANK, f, from, lanes: lanes && options.lined?.(style) ? { f, from, to } : null }
   }
   // Where other streets come in beside a stretch on terrain, which has no wall there: as `sharedRibbon` asks for it, null where it has no
   // junction.
@@ -1397,7 +1397,7 @@ export function segmentPart (layer, features, unit, options = {}) {
     }
     return { line: made, codes }
   }
-  const plain = lying && options.joints?.table.roles && options.joints.looks.length === 3 ? new GroundCuts(options.joints, Boolean(options.level)) : options.joints
+  const plain = lying && options.joints?.table.roles && options.joints.looks.length === 3 ? new GroundCuts(options.joints, Boolean(options.level), lanes?.endOf) : options.joints
   // how such a stretch is cut at its two ends (as `cutsOf`)
   const groundCuts = (p, first, from, to, end, xs, ys) => {
     const { joints } = options

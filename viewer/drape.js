@@ -240,8 +240,10 @@ export class Ground {
    */
   anchorHeight (x, y, unit) {
     const per = Math.round(this.cell / unit)
-    const ax = x + Math.round(this.origin[0] / unit)
-    const ay = y + Math.round(this.origin[1] / unit)
+    // (in whole millimetres, for a line that was moved to the middle of its street no longer lies on whole units)
+    const mm = unit * 1000
+    const ax = Math.round(x * mm) / mm + Math.round(this.origin[0] / unit)
+    const ay = Math.round(y * mm) / mm + Math.round(this.origin[1] / unit)
     const i = Math.floor(ax / per)
     const j = Math.floor(ay / per)
     const points = this.anchors.get(`${i},${j}`)

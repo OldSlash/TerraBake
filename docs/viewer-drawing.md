@@ -13,19 +13,24 @@ tables are starting values, judged from pictures.
 - Width: each segment is a strip along its line, as wide as its width span or its class's width in a table of the viewer
   (`segmentStyle`: motorway 20 m down to path 1.5 m, rail 3 to 4 m), half that width where the segment is one-way
   (`halfWidth`), because two carriageways are two one-way segments, which overlapped at full width (336 of Tokyo's 339
-  motorway segments are one-way). In every look a road is as wide as it has room (`road-room.js`): on the ground two
-  lines beside one another share it, on a bridge the file's width holds, and a road that turns back beside itself is as
-  narrow as its turns leave it room (`roomInTurns` of `segments.js`). A one-way line of an expressway whose lanes the
-  file knows on its bridges alone keeps that width down to the junction where its class is wider (`withRamps`). A width
-  that the file states and that is wider than the class ends where a row of mapped trees stands within it, of a walk
-  too: three trees and more, each for 12 m to either side of it, along half of the stretch; the road ends 0.6 m before
+  motorway segments are one-way). That holds in tunnels and where nothing below says otherwise. In every look a road is as
+  wide as it has room.
+- Streets on the ground (`street-widths.js`): how far each road reaches to its left and to its right, two numbers a line, for all looks and the
+  export. The rules and what they were measured with are in
+  [road-construction-rules.md](road-construction-rules.md#on-the-ground-in-the-drawing). `besideLines` looks along every road at a
+  place every 20 m for the nearest walk, road, rails and viaduct on each side (`Beside`) and takes what lies along most of the way;
+  `tellOn` asks the stretches before and behind for a kerb that no walk tells, and
+  for those of a stretch under 40 m (`leaveBrief`); `sidesOf` decides; `evenSides` gives the lines of a street between two
+  junctions the same sides; `pave` closes the strips beside a motorway. `besideHouses` then moves what is only assumed off the houses, a roof and
+  what begins higher up apart. A line goes over to the middle of its two sides (`shift` of `road-room.js`). The values are in `STREET`.
+- Room beside others (`road-room.js`): on a bridge the file's width holds, two decks beside one another share the room between them, and a road that
+  turns back beside itself is as narrow as its turns leave it room (`roomInTurns` of `segments.js`). A one-way line of an
+  expressway whose lanes the file knows on its bridges alone keeps that width down to the junction where its class is wider
+  (`withRamps`). A road wider than its class, and a walk, end where a row of mapped trees stands within them:
+  three trees and more, each for 12 m to either side of it, along half of the stretch; the road ends 0.6 m before
   the middle of the trunks of all but a quarter of them, and is never narrower than 0.8 of its class (`rowsBeside`,
-  `ROW`). So a planted median and the strip between kerb and walk show. Trees on one side of a one-way carriageway say
-  little of its other side, for its line is often not in its middle: there it reaches halfway from as far as on the
-  side of the trees to as far as its stated width and the nearest line beside it let it, 3.5 m farther out at most
-  (`LANE`), and its line goes over to the middle (`shift`). Where another carriageway comes next on that side the median
-  begins there, and both sides are as wide as that of the trees; so are those of a road of both directions. Joins
-  are mitred (`miters`, the mitre limited to 2.5 half widths). Where the outer corner of a turn on the ground would so
+  `ROW`). So a planted median and the strip between kerb and walk show.
+- Joins are mitred (`miters`, the mitre limited to 2.5 half widths). Where the outer corner of a turn on the ground would so
   stand out by more than 0.5 m (`ROUND_M`), the strip goes round it in a circle: the line has its point there three
   times (`withRounds`), and the inner corner stays (`roundEnd` of `roads.js`). How lines are cut where they meet is
   below, under [Where lines meet](#where-lines-meet).
@@ -91,9 +96,13 @@ tables are starting values, judged from pictures.
   kind have the colour of the bridge. The GLB export draws the same (`arches.rs`).
 - Junctions on the ground (`junctions.js`): where three or more arms of streets meet, a surface of their own lies over
   the ends of the ribbons: a fan of triangles from the middle through the ends of the arms and the rounded corners
-  between them (3 to 7 m), in the colour of the road of the highest class. An arm whose next junction leaves less than 3
+  between them (3 to 7 m), in the colour of the road of the highest class. Every arm begins at its own line, as that was moved. An
+  arm whose next junction leaves less than 3
   m of road between the two is laid out as far as that, so that a cluster is one surface; what lies between its roads
-  stays as it is. Its key in the drawing order is over all roads and under the rails of its level. Its points lie there
+  stays as it is, but for the middle of a crossing of two divided roads (`crossed`): each of its four corners reaches a
+  third past the middle (`PAST`), so that they cover it. Where two arms go straight on and their edges lie more than 0.1 m apart, the outline has
+  one point more: along the edge farther out up to the junction, and from there over to the other within the length of a taper
+  (`stepAt`). Its key in the drawing order is over all roads and under the rails of its level. Its points lie there
   twice and each triangle has one of each pair, by which no shader takes it for a ribbon and draws lines on it. Where a
   ramp begins at the junction the surface climbs with it, and as a ramp is drawn after the ground its start is laid once
   more over it, without lines (`rampStarts`). Where a deck begins within 20 m of the point the surface reaches as far as
@@ -127,7 +136,9 @@ tables are starting values, judged from pictures.
 - Lane lines of the natural look (`lanes.js`): its shader paints them on the ribbons, dashes of 5.2 m every 10 m. They
   are counted between two openings, which are the ends of the surfaces of the junctions, so that a dash or a gap lies in
   the middle and no dash is cut at either (`runsOf`); where less than 20 m lie between two there is none, nor on a road
-  under 5.5 m wide. A vertex carries the place in that count in the third byte of its colour (`laneAt`, 63: no line).
+  under 5.5 m wide. A road in one direction, on the ground and on a deck, is a kind of its own (`oneway/…` of `paints.js`), told to the shader by the lowest bit of the
+  green of its colour (`oneWay` of `natural.js`): it has dashes between lanes of 3 m, two to six of them; a broad road of both directions has a whole line
+  in the middle and dashes for two to four lanes a side. A vertex carries the place in that count in the third byte of its colour (`laneAt`, 63: no line).
   All corners of a triangle must tell one count, since the card takes it from one of them: where it changes, the line
   has its point twice. On decks they are counted along each edge by its place on the map.
 - Tunnels, indoor, classes: tunnel stretches are hidden; with `?tunnels=1` or the switch
@@ -240,10 +251,12 @@ that it looks joined; everywhere else they stay as they are.
   begins there. A ramp that leaves a road on the ground begins at the height that road is drawn at, the ground's
   under its middle (`levelAt`), level from edge to edge. The corners of an end stay at the height of the point
   where what they meet falls away steeply.
-- **Over the cuts** a junction of streets on the ground has its surface (above); the cuts beneath it are the same.
+- **Over the cuts** a junction of streets on the ground has its surface (above). Two ends that go on into one another beneath it are not cut
+  nor widened, for its outline leads the one width into the other (`paved` of `joints.js`); without that, widths that differ from stretch to stretch
+  add a tenth to the ribbons of Osaka. A side that comes in is cut as elsewhere.
 - **The looks.** The cuts are worked out for the widths of every look that shares a geometry, with the same
   cross-sections, and carried by the way a vertex goes to its place in another look; so every look must have the
-  same vertices, and openings lie at the same places in all. The lines of bridges are moved to the
+  same vertices, and openings lie at the same places in all. The lines of bridges and of streets are moved to the
   middle of their room (`road-room.js`); where two ends are joined each comes over to the middle between them by
   a metre in ten, everywhere else they stay where the look has moved them.
 - **The markings** of a road end where its strip is cut and bend with it.
@@ -367,9 +380,9 @@ the file assumes it. The values are `OVER`, `UNDER` and `MOUTH`.
   none in a wall between two buildings, nor where a tunnel goes on beyond the wall. A way through a building without a mark
   gets none: nothing is known of a passage there, and the way runs up to the wall.
 
-A street as wide as its class often reaches into the houses beside it, along a third of the residential streets of Osaka
-and Bangkok. It is drawn so: the houses hide what is too much, and in photographs such streets are paved from wall to
-wall.
+A street whose width is only assumed ends before the houses beside it, from junction to junction alike (`street-widths.js`,
+above). What still stands on a roadway is a house over the middle of a line, a roof, a street that has no more room, or one whose width the
+file states: of 1 000 houses 9 in Boston, 1 in Tokyo, 2 in Osaka and 14 in Bangkok.
 
 On a slope a roof over a street moves up as a whole, so that 2.5 m stay open at its upper end, and has no wall down to the
 ground; a station stays beneath its tracks (`over` of `withFeet`, `buildingStands`).
@@ -577,7 +590,9 @@ One opened map keeps the page's process and the browser's graphics process small
   first part of the houses after theirs, in full the first part of the roads after the cuts) is sent to the thread that
   has that one in hand before its results are on the page (`#follow` of `pool.js`): the thread keeps what is read of them
   (`keep`), and begins at once, though the page may stand still by then. What nobody else reads is not kept by the page
-  when it comes (`early`).
+  when it comes (`early`). Steps may follow one another in a chain, and each reads what any before it kept (`before` of `Preparation`).
+- **The widths of the streets** are worked out beside the layer of the roads, not in its thread: `streets/kerbs` follows `streets`, which has the lines in one
+  piece already, and `streets/widths`, for which the houses have to be there, follows that. `fitted` waits for both the layer and the widths.
 - **The layers and the ground first.** The page stands still longest for the shaders of the first look, as soon as the
   small pictures and the ground are there. So the layers of the city and the ground, for which the roads are not cut
   before, are made before those pictures (`hasten`), and before it stands still every thread

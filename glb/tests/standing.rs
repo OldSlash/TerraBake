@@ -369,10 +369,17 @@ fn mapped_trees_stand_on_the_ground() {
 fn a_mapped_tree_stands_beside_the_road_and_in_no_house() {
     let tree = |at: Q| row(TREES, 0, 0, &[(0, &[at])]);
     let square: &[Q] = &[[2000, 80], [2400, 80], [2400, 900], [2000, 900]];
+    // 20 m wide, as the file states, so that it does not give way to the house
+    let mut motorway = row(SEGMENTS, 1, 0, &[(0, &[[-5000, 0], [5000, 0]])]);
+    motorway.road = Some(Box::new(Road {
+        class: 1,
+        spans: vec![rules::span::WIDTH, 200, 0, 1],
+        ..Road::default()
+    }));
     let city = map(
         vec![
             row(BUILDINGS, 0, 100, &[(0, square)]),
-            row(SEGMENTS, 1, 0, &[(0, &[[-5000, 0], [5000, 0]])]), // a motorway, 20 m wide
+            motorway,
             tree([100, 90]),
             tree([-100, -60]),
             tree([500, 104]),
