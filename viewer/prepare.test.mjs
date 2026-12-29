@@ -5,8 +5,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Pool } from './pool.js'
 import { STRIDE } from './visibility.js'
-import { FAR, StepRunner, handOver, pass, receive, lookNeeds, packInts, packLayer, planSteps, unpackLayer } from './prepare.js'
-import { openCity, readCity, readCityGroups } from './reader.js'
+import { FAR, LAID, ON_CARD, StepRunner, handOver, pass, receive, lookNeeds, packInts, packLayer, planSteps, stays, unpackLayer } from './prepare.js'
+import { LAYER_NAMES, openCity, readCity, readCityGroups } from './reader.js'
 import { openTerrain } from './terrain.js'
 import { fileOrigin } from './tiles.js'
 
@@ -199,6 +199,75 @@ test('the roads of every part and their joints stay until their last reader has 
   }
 })
 
+// The page as main.js has it, with threads that work nothing out, and a file that is said to hold every layer: the opening, and then one look after another, each time with what is made ahead
+// meanwhile or, `hurried`, without.
+async function throughLooks ({ light = false, markings = false, hurried = false }) {
+  const files = { 'city:0': golden('full'), 'terrain:0': golden('full', 'terrain') }
+  const ran = []
+  let held = null
+  globalThis.Worker = class {
+    constructor () { setImmediate(() => this.onmessage({ data: { ready: true } })) }
+    postMessage ({ map, step }) {
+      if (!step) return
+      setImmediate(() => {
+        ran.push(step)
+        const { gives } = held.plan.steps.get(step)
+        this.onmessage({ data: { map, step, ms: 1, results: made(gives ?? [step]) } })
+      })
+    }
+
+    terminate () {}
+  }
+  const pool = new Pool({ count: 4, here: false, leisure: light ? 2 : 1 })
+  try {
+    const task = taskOf(files['city:0'], 4, files['terrain:0'])
+    const groups = Object.keys(LAYER_NAMES).map(code => ({ layer: Number(code), length: 100000 }))
+    held = pool.open({ ...task, files: [{ ...task.files[0], groups }], nodes: 200000, far: !light, light }, files)
+    const card = new Set()
+    const drawn = new Set()
+    held.taker = name => ON_CARD.test(name) && Boolean(card.add(name))
+    const want = (style, urgent, levels = ['']) => {
+      const names = lookNeeds(held.plan, { style, flow: style ? 1 : 0, markings, levels: card.has('city/ground' + FAR) ? ['', FAR] : levels })
+        .filter(name => !card.has(name) && !(drawn.has('natural') && /^natural\/(noise|canopy|leaves|material)$/.test(name)))
+      assert.ok(!held.lacks(names), `the files would be read again for the look ${style}`)
+      return held.want(names, urgent)
+    }
+    const release = () => held.release(name => stays(name, own => card.has(own)))
+    const whole = held.want([...held.plan.steps.keys()].filter(name => name.startsWith('layer:')), 0.5)
+    for (const style of ['natural', 'model', null, 'natural', 'model', null]) {
+      await want(style, 2)
+      await whole
+      for (const name of ['relief', 'city/skyline']) card.add(name)
+      drawn.add(style)
+      release()
+      if (hurried) continue
+      if (light) await held.layAside(LAID)
+      else await want(style, 0, ['', FAR])
+      release()
+      for (const other of ['natural', 'model', null]) if (other !== style) await want(other, 0)
+      pool.rest()
+      held.release(name => !/^(city|terrain):\d+$/.test(name))
+      release()
+    }
+  } finally {
+    pool.close()
+    delete globalThis.Worker
+  }
+  return ran
+}
+
+test('no step runs twice, and no file is read again, from the opening through all looks and back', async () => {
+  for (const light of [false, true]) {
+    for (const markings of [false, true]) {
+      for (const hurried of [false, true]) {
+        const ran = await throughLooks({ light, markings, hurried })
+        assert.ok(['fitted/cuts', 'trees', 'openings', 'plain/standing', 'city/bridges', 'model/crowns'].every(name => ran.includes(name)))
+        assert.deepEqual(ran.filter((name, n) => ran.indexOf(name) < n), [], JSON.stringify({ light, markings, hurried }))
+      }
+    }
+  }
+})
+
 test('a step that matters more does not stand behind what a worker was given ahead', () => {
   const buffer = golden('segments')
   globalThis.Worker = class { postMessage () {} terminate () {} }
@@ -218,6 +287,32 @@ test('a step that matters more does not stand behind what a worker was given ahe
     pool.feed(500)
     assert.deepEqual([...one.steps.keys()], ['layer:segments'])
     assert.ok(other.steps.size > 1, String(other.steps.size))
+  } finally {
+    pool.close()
+    delete globalThis.Worker
+  }
+})
+
+test('nor does one that follows what a worker has in hand and waits for others besides', () => {
+  const buffer = golden('segments')
+  globalThis.Worker = class { postMessage () {} terminate () {} }
+  const pool = new Pool({ count: 2, here: false })
+  try {
+    const held = pool.open(taskOf(buffer, 4), { 'city:0': buffer })
+    pool.start(2)
+    const [one, other] = pool.workers
+    for (const seat of pool.workers) seat.ready = true
+    // the widths are worked out by the one, the layer of the roads, which the fitting follows, by the other
+    for (const name of [...held.plan.steps.get('layer:segments').after, 'streets/kerbs']) if (!held.has(name)) held.results.set(name, null)
+    for (const [seat, name] of [[one, 'streets/widths'], [other, 'layer:segments']]) {
+      seat.steps.set(name, 1)
+      held.running.add(name)
+    }
+    held.want(['city/segments', 'natural/material', 'natural/leaves', 'natural/canopy', 'natural/noise'], 1).catch(() => {})
+    held.hasten(name => name === 'fitted/cuts', 2)
+    pool.feed(500)
+    assert.deepEqual([...other.steps.keys()], ['layer:segments'])
+    assert.ok(one.steps.size > 1, String(one.steps.size))
   } finally {
     pool.close()
     delete globalThis.Worker
@@ -268,8 +363,10 @@ test('a step that follows another is sent to its thread before what that one mak
     assert.equal(worker, seat.worker)
     assert.deepEqual(Object.keys(cuts.given).toSorted(), ['heights', 'surface'])
     assert.ok(cuts.spent.includes('meets') && !cuts.spent.includes('fitted') && !cuts.drop.includes('fitted') && !cuts.drop.includes('layer:segments'))
-    // and the first part of the roads behind them
-    assert.deepEqual([...seat.steps.keys()].slice(0, 3), ['layer:segments', 'fitted', 'fitted/cuts'])
+    // and behind them the surfaces up on decks, which read what they and the fitting before them give
+    assert.deepEqual([...seat.steps.keys()].slice(0, 4), ['layer:segments', 'fitted', 'fitted/cuts', 'city/floors'])
+    assert.equal(last('city/floors')[0], seat.worker)
+    assert.deepEqual(last('city/floors')[1].given, {})
     // what nobody else reads does not stay on the page when it comes
     const results = made(roads.gives)
     answer('layer:segments', { results })

@@ -19,6 +19,7 @@
 //       frame by `invalidate`, at most 60 times a second, and sets window.setWaterTime; stop()
 //       when the look is left
 import * as THREE from './vendor/three/three.module.js'
+import { free } from './free.js'
 
 export const FIELD_CELL_M = 8
 const FIELD_MAX = 2048 // cells a side; a larger map gets larger cells
@@ -252,6 +253,8 @@ export function flowField ({ extent, offset = [0, 0], unit, areas, lines, height
     data[4 * k + 1] = Math.round(128 - 127 * clamp(vy[k], -1, 1))
     data[4 * k + 2] = Math.round(85 * clamp(pace[k], 0, 3))
   }
+  // (forty megabytes for a city, which would lie in the thread until its collector comes)
+  free(area, shore, depth, wet, vx, vy, pace, reach, count, own)
   return { ...grid, data, lines: paths.length, turned: paths.filter(line => line.turned).length }
 }
 
@@ -337,6 +340,7 @@ function shoreDistance (area, { w, h, cell, x0, y0 }, layer, unit) {
   }
   const out = new Uint8Array(w * h)
   for (let k = 0; k < out.length; k++) out[k] = Math.round(clamp(((area[k] ? best[k] : -best[k]) + SHORE.outside) * SHORE.scale, 0, 255))
+  free(best)
   return out
 }
 
@@ -430,6 +434,7 @@ function spreadCurrent ({ wet, vx, vy, pace, reach, count, own, depth }, { w, h,
     if (k >= w) visit(k - w, s)
     if (k + w < size) visit(k + w, s)
   }
+  free(queue, from)
 }
 
 // Means with the wet neighbours, so that a turn, a fork or two lines side by side flow into
