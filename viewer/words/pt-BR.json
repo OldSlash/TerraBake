@@ -623,6 +623,7 @@
   "help.bake.bridges.gap_m": "maior vão entre uma via e uma calçada da mesma ponte",
   "help.bake.bridges.turn_deg": "maior ângulo entre uma via e uma calçada da mesma ponte",
   "help.bake.bridges.beside": "parte de uma calçada que precisa seguir ao lado da via para estar em sua ponte",
+  "help.bake.corrections.enabled": "corrigir larguras e posições das vias, casas sobre ruas e árvores no arquivo unido",
   "help.bake.walls.tolerance_m": "simplificação das linhas dos muros",
   "help.bake.walls.wall_m": "altura de um muro para o qual os dados não dão nenhuma",
   "help.bake.walls.retaining_wall_m": "altura de um muro de arrimo",

@@ -373,6 +373,15 @@ pub mod span {
     pub const WIDTH: i32 = 4;
     pub const INDOOR: i32 = 5;
     pub const COVERED: i32 = 6;
+    /// The kinds that hold corrections (`corrections`), the first the least of them: on which sides the deck goes on beyond an
+    /// edge (`State::joined`), the corrected width, how far a stretch lies to the left of its place in the data, and how far
+    /// a vertex then lies east and north of there.
+    pub use terrabake_reader::{
+        SPAN_BESIDE as BESIDE, SPAN_EAST as EAST, SPAN_NORTH as NORTH, SPAN_SHIFT as SHIFT,
+        SPAN_WIDTH as CORRECTED,
+    };
+    /// The last three are given in centimetres, so many metres.
+    pub const FINE_M: f64 = 0.01;
     /// Numbers of a span: kind, value, first vertex, last vertex.
     pub const FIELDS: usize = 4;
 }

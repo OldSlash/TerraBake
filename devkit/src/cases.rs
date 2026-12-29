@@ -93,6 +93,11 @@ impl Def {
         insert: &[(&str, &str)],
         tail: &str,
     ) -> &mut Self {
+        // the joins hold what the tiles do, but for the case of the corrections
+        let mut changes = changes;
+        if changes.iter().all(|(table, ..)| *table != "corrections") {
+            changes.push(("corrections", "enabled", json!(false)));
+        }
         let text = settings_text(&crate::repo().join("bake.toml"), &changes, insert, tail)
             .expect("the shipped settings take these keys");
         self.file(name, text)
@@ -269,6 +274,76 @@ fn point_case(size: f64) -> Def {
         .city("bake", "synthetic", &["--ids"], "bake.toml", "baked/tiles")
         .city("join", "synthetic", &["--ids"], "bake.toml", "baked/tiles")
         .city("bake", "synthetic", &[], "bake-join.toml", "baked/joined");
+    d
+}
+
+/// What the corrections find in a town: a street between walks that lie at unequal distances from it, over the border of
+/// two tiles, a tree on it and one beside it, a roof over it, and a passage for walkers through a house.
+fn corrected_rows(p: &Place) -> Rows {
+    let mut rows = rich_rows(p);
+    let sources = || osm("w2@1");
+    let mut add = |kind: &'static str, more: Vec<Feature>| {
+        rows.entry(kind).or_default().extend(more);
+    };
+    let walk = |id: &str, y: f64| {
+        let line = p.line(&[(-700.0, y), (700.0, y)]);
+        road(id, line, "footway", &[])
+    };
+    let street = p.line(&[(-700.0, 800.0), (700.0, 800.0)]);
+    let passage = p.line(&[(300.0, 900.0), (300.0, 940.0)]);
+    add(
+        "segment",
+        vec![
+            road("s-street", street, "residential", &[]),
+            walk("s-walk-left", 805.0),
+            walk("s-walk-right", 791.0),
+            road("s-passage", passage, "footway", &[])
+                .with("road_flags", flags(&["is_covered"], Some([0.2, 0.8]))),
+        ],
+    );
+    let house = |id: &str, class: &str, at: [f64; 4]| {
+        let ring = p.rect(at[0], at[1], at[2], at[3]);
+        feature(id, ring, json!({"class": class, "sources": sources()}))
+    };
+    add(
+        "building",
+        vec![
+            house("b-roof", "roof", [100.0, 788.0, 130.0, 812.0]),
+            house("b-passage", "apartments", [280.0, 908.0, 320.0, 932.0]),
+        ],
+    );
+    let tree = |id: &str, x: f64, y: f64| {
+        feature(
+            id,
+            p.point(x, y),
+            json!({"subtype": "tree", "sources": sources()}),
+        )
+    };
+    add(
+        "land",
+        vec![tree("t-on", 200.0, 804.0), tree("t-beside", 200.0, 850.0)],
+    );
+    rows
+}
+
+/// The rows of `corrected_rows` around Tokyo's anchor, baked and joined in one step with the data corrected, then joined again
+/// from the tiles kept.
+fn corrections_case() -> Def {
+    let mut d = Def::new("corrections");
+    d.rows = Some(corrected_rows(&Place::new(TOKYO)));
+    d.area("synthetic", &area_anchor(TOKYO, 4000.0));
+    let on = ("corrections", "enabled", json!(true));
+    let joined = vec![
+        ("output", "join", json!(true)),
+        ("output", "keep_tiles", json!(true)),
+        on.clone(),
+    ];
+    d.bake_settings("bake.toml", vec![on])
+        .bake_settings("bake-join.toml", joined)
+        .fetch(&["synthetic"], "bake.toml")
+        .city("bake", "synthetic", &["--ids"], "bake-join.toml", "baked")
+        .city("bake", "synthetic", &["--ids"], "bake.toml", "again")
+        .city("join", "synthetic", &["--ids"], "bake.toml", "again");
     d
 }
 
@@ -1654,6 +1729,7 @@ pub fn all() -> Result<Vec<Def>> {
     let mut out: Vec<Def> = SIZES.iter().map(|&s| point_case(s)).collect();
     out.extend([
         grid_case(),
+        corrections_case(),
         wide_chunk(),
         graph_infrastructure(),
         roads_alone(),

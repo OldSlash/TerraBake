@@ -50,11 +50,12 @@ else the deck would end in a step.
 | with a lane count | 91 % | 94 % | 50 % | 81 % | 62 % |
 | inside a bridge outline | 13 % | 28 % | 22 % | 19 % | 0 % |
 
-### On the ground: in the drawing
+### On the ground: in the joined file
 
 The data have no kerbs and no lanes. A stated width is often that of the whole street from house to house, some state far too
 little, and most roads state none. So a width is worked out from what lies beside the line, each side by itself
-(`street-widths.js`), and a line that is not in the middle of its roadway is moved there.
+(`glb/src/street_widths.rs`, called by the join, [bake-layers.md](bake-layers.md#corrections-of-the-whole-map)), and a line that is not in
+the middle of its roadway is moved there. The viewer and the export draw what the file holds.
 
 | What tells of a side | What it says | How sure |
 |---|---|---|
@@ -77,6 +78,8 @@ little, and most roads state none. So a width is worked out from what lies besid
   stretch are those of the crossing. Where it goes straight on in a longer one, that one's kerbs count.
 - **One width from junction to junction.** The lines of a street between two junctions get the mean of their sides, by their length; beside houses all
   of it is as narrow as at its narrowest place.
+- **No step over a junction.** Streets that go on in one another share their place at the junction and go over to their own room from there; a roundabout has one inner edge
+  all the way round. Each taken by itself, 4344 of the 10 617 places in Boston where a road goes on had a step of more than 0.3 m, and 1329 one of more than a metre.
 - **Houses.** A street of an assumed width moves over to where there is room and is made narrower down to 0.43 of its class's width, a
   one-way one to 0.3, and never under 2.5 m. A house that reaches over the middle line by more than a metre is not beside the street but
   on it: neither is changed.

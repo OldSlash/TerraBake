@@ -65,7 +65,7 @@ fn golden_files_dump_alike() -> Result<()> {
             checked += 1;
         }
     }
-    assert!(checked >= 28, "{checked} files");
+    assert!(checked >= 29, "{checked} files");
     Ok(())
 }
 
@@ -73,7 +73,7 @@ fn golden_files_dump_alike() -> Result<()> {
 #[test]
 fn damaged_files_refused_by_both() -> Result<()> {
     let damaged = files("testdata/damaged", ".city.parquet")?;
-    assert_eq!(damaged.len(), 33);
+    assert_eq!(damaged.len(), 36);
     for p in damaged {
         let path = p.to_string_lossy().into_owned();
         assert!(

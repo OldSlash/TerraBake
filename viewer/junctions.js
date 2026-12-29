@@ -26,7 +26,9 @@ const STREETS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary'
 const [THROUGH, START, END] = [0, 1, 2] // what a line does at a meeting point (meets.js)
 const FARTHEST_M = 32 // from its middle a surface reaches along an arm
 const BEND = Math.cos(12 * Math.PI / 180) // an arm is straight as far as its way turns by less
-const ASIDE_M = 1 // and comes no farther aside: over a long way small turns add up, and the surface would lie beside its street
+// and comes no farther aside: over a long way small turns add up, and the surface would lie beside its street. (Roads lie aside by whole centimetres: this
+// limit and `STEP_M` are none, or the last bits would decide)
+const ASIDE_M = 1.002
 const STRAIGHT = 165 * Math.PI / 180 // two arms that part by more than this have no corner between them
 const NARROW = 30 * Math.PI / 180 // and two by less are a fork, whose lines go on
 const ARC = 3 // points of a corner
@@ -34,7 +36,8 @@ const ARC = 3 // points of a corner
 const CORNER = [3, 0.6, 7]
 const OVER_M = 0.05 // the start of a ramp lies over the ramp
 const STEEP = 0.15 // an arm that climbs more is no part of a surface
-const STEP_M = 0.1 // edges that lie less apart are one
+const STEP_M = 0.102 // edges that lie less apart are one
+const BESIDE_M = 1.002 // two that go the same way so far apart are two carriageways
 const CROSSED_M = 30 // so long at most is a way between two junctions of one crossing
 const PAST = 1.3 // so far each of them paves its middle, 1 the middle itself
 const CORNERED = Math.sin(50 * Math.PI / 180) // and so much it turns there
@@ -270,6 +273,8 @@ export function junctionsOf (layer, unit, table, looks, counts = {}, ramps = fal
   return out
 }
 
+const alike = (arm, other) => Math.abs(other.turn - arm.turn) < 0.02
+
 function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = false) {
   const { parts, ahead } = table
   const { x, y, vertexOffsets } = layer
@@ -337,7 +342,8 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
       const vx = x[v] * unit
       const vy = y[v] * unit
       s += Math.hypot(vx - px, vy - py)
-      if (s >= end) return null
+      // (a junction may stand where the deck begins; `ahead` is told in 32 bits)
+      if (s >= end - 1e-3) return null
       const state = edges[(dir > 0 ? v : v - 1) - v0]
       if (state.tunnel || state.enclosed) return null
       if (state.bridge) {
@@ -462,13 +468,21 @@ function surfacesOf (layer, unit, table, looks, counts, ramps = false, high = fa
     }
     arms.sort((a, b) => a.turn - b.turn)
     const n = arms.length
-    // the same way twice, as where a line is mapped twice: no way round
-    for (let i = 0; i < n; i++) if (n > 1 && Math.abs(arms[(i + 1) % n].turn - arms[i].turn) < 0.02) { counts.twice = (counts.twice ?? 0) + 1; return null }
+    // Two that go the same way: the carriageways of one street, of which the one farther to the left comes later; or the same way twice, as where a line is
+    // mapped twice: no way round.
+    for (let i = 0; n > 1 && i < n; i++) {
+      const j = (i + 1) % n
+      const [arm, other] = [arms[i], arms[j]]
+      if (!alike(arm, other)) continue
+      const aside = arm.dx * (other.y - arm.y) - arm.dy * (other.x - arm.x)
+      if (Math.abs(aside) < BESIDE_M) { counts.twice = (counts.twice ?? 0) + 1; return null }
+      if (aside < 0 === i < j) [arms[i], arms[j]] = [other, arm]
+    }
     const gaps = []
     for (let i = 0; i < n; i++) {
       const arm = arms[i]
       const other = arms[(i + 1) % n]
-      gaps.push({ arm, other, angle: ((other.turn - arm.turn) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) })
+      gaps.push({ arm, other, angle: alike(arm, other) ? 0 : ((other.turn - arm.turn) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) })
     }
     return { main, cx, cy, arms, gaps }
   }

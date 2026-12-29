@@ -625,6 +625,7 @@
   "help.bake.bridges.gap_m": "najväčšia medzera medzi cestou a chodníkom na tom istom moste",
   "help.bake.bridges.turn_deg": "najväčší uhol medzi cestou a chodníkom na tom istom moste",
   "help.bake.bridges.beside": "podiel chodníka, ktorý musí viesť vedľa cesty, aby ležal na jej moste",
+  "help.bake.corrections.enabled": "opraviť šírky a polohy ciest, domy nad ulicami a stromy v spojenom súbore",
   "help.bake.walls.tolerance_m": "zjednodušenie línií múrov",
   "help.bake.walls.wall_m": "výška múru, pre ktorý ju údaje neuvádzajú",
   "help.bake.walls.retaining_wall_m": "výška oporného múru",

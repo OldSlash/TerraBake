@@ -6,9 +6,9 @@ import { pathToFileURL } from 'node:url'
 
 const folder = resolve(process.argv[2])
 const load = name => import(pathToFileURL(join(folder, name)))
-const [THREE, segments, roads, landuse, green, water, walls, works, mesh, drape, { SHAPE }, { HOUSE }, { ORDER }, reader, params, lighting, prepare, { ARCHES }, { MOUTH, OVER, UNDER }, trunks] = await Promise.all([
+const [THREE, segments, roads, landuse, green, water, walls, works, mesh, drape, { SHAPE }, { HOUSE }, { ORDER }, reader, params, lighting, prepare, { ARCHES }, trunks] = await Promise.all([
   'vendor/three/three.module.js', 'segments.js', 'roads.js', 'landuse.js', 'green.js', 'water.js', 'walls.js', 'infrastructure.js', 'mesh.js',
-  'drape.js', 'shape.js', 'houses.js', 'order.js', 'reader.js', 'params.js', 'lighting.js', 'prepare.js', 'arches.js', 'openings.js', 'trunks.js'
+  'drape.js', 'shape.js', 'houses.js', 'order.js', 'reader.js', 'params.js', 'lighting.js', 'prepare.js', 'arches.js', 'trunks.js'
 ].map(load))
 
 const out = {}
@@ -24,10 +24,7 @@ Object.assign(out, {
   'level roads: spacing, bend, face': [LEVEL.spacing, LEVEL.bend, LEVEL.face],
   'mouths: lean, lean for, steep': [LEVEL.lean, LEVEL.leanFor, LEVEL.steep],
   'the shaped ground': Object.values(SHAPE),
-  'houses on a slope': Object.values(HOUSE),
-  'houses over a street': Object.values(OVER),
-  'houses under a deck': Object.values(UNDER),
-  'mouths of passages': Object.values(MOUTH)
+  'houses on a slope': Object.values(HOUSE)
 })
 // the shade in the middle of slopes that rise so much a metre to the east and to the north
 for (const [east, north] of [[0, 0], [0.5, 0], [0, 0.5], [-0.2, 0.1], [3, 3], [-1, -1]]) {
@@ -128,7 +125,7 @@ Object.assign(out, { 'width of a tower': works.TOWER_WIDTH_M, 'colour of a tower
 
 // --- trees: the corners of the template and their colours, each once
 out['step of the template trees'] = params.DEFAULT_TREE_STEP_M
-out['room of a trunk'] = [trunks.TRUNK.half, trunks.TRUNK.beside, trunks.TRUNK.under]
+out['room of a trunk'] = trunks.TRUNK.half
 const template = prepare.treeTemplate()
 const { position, color } = template.attributes
 const corners = new Set()

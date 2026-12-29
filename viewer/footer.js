@@ -103,7 +103,7 @@ function inParts (buffer) {
   if (rows !== num(none.num_rows)) throw new Other()
   const all = new Float64Array(chunks.reduce((n, part) => n + part.length, 0))
   chunks.reduce((at, part) => { all.set(part, at); return at + part.length }, 0)
-  return { buffer, metadata: null, header, groups, table: { columns: columnsOf(none), chunks: all, groups: groups.map(({ layer, block, rows }) => ({ layer, block, rows })) } }
+  return { buffer, metadata: null, header, groups, table: { corrections: Boolean(header.corrections), columns: columnsOf(none), chunks: all, groups: groups.map(({ layer, block, rows }) => ({ layer, block, rows })) } }
 }
 
 /** A city file opened as `openCity` does, its rows not yet read, with the table the threads read them by in

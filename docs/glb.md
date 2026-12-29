@@ -48,8 +48,10 @@ picture of the map differs, which a file cannot carry:
 
 Roads, walks, decks and ramps that share a point are joined as the viewer joins them, by the same rules
 ([viewer-drawing.md](viewer-drawing.md#where-lines-meet)): the meeting points (`meets.rs`), who goes on (`goes_on.rs`),
-the cuts (`joints.rs`), what is given up again (`breaks.rs`, `judge.rs`), how wide each street on the ground is and
-where it lies (`street_widths.rs`), and the room that the lines of one bridge share (`road_room.rs`). So are the piers with their heads and the rows of frames (`piers.rs`,
+the cuts (`joints.rs`) and what is given up again (`breaks.rs`, `judge.rs`). How wide each road is and where it lies, which edges of
+a deck another goes on beside, what stands over a street and where the mapped trees stand is what the city file holds: the export corrects no
+data, and a file without corrections is drawn as its data stand. Who goes on and on whose deck a walk lies go by the
+widths and the places of the data (`Net::new`), what is drawn by the corrected ones (`corrected` of `road_room.rs`). So are the piers with their heads and the rows of frames (`piers.rs`,
 `piers/seams.rs` and `piers/rows.rs`, with the water and the houses of `water.rs`; a head is closed from beneath, a beam
 from above too), the bodies of the bridges the file calls arches, with the piers at mapped supports (`arches.rs`; as in
 the viewer only on terrain), the surfaces of the junctions, on the ground and on decks, with the paved needles between
@@ -67,9 +69,8 @@ that what is drawn later shows through them; in the export they hide what is beh
 On terrain everything stands on the ground the viewer shapes for streets, houses and water
 ([viewer-drawing.md](viewer-drawing.md#the-shaped-ground)): `shape.rs`, `shape/humps.rs`, `shape/brinks.rs` and `shape/water.rs` do what
 `shape.js` does, with the same squares cut finer, `deck_ground.rs` gives the decks over a cut one ground as `deck-ground.js` does, and `buildings.rs` gives a house the foot, the roof and the steps of
-`houses.js`, for which a bridge over it is no hill; `sections.rs` cuts the steps. `openings.rs` finds the roofs and stations that stand over
-a street, the shops that end under a deck and the mouths of passages, as `openings.js` does; the undersides of the first two lie in the node of
-the buildings. The base of a house on a slope is only a
+`houses.js`, for which a bridge over it is no hill; `sections.rs` cuts the steps. The mouths of passages are read from the file (`Openings` of `openings.rs`); the undersides of the roofs and stations over a street
+lie in the node of the buildings. The base of a house on a slope is only a
 wall without windows, and no wall has any in the plain look. The heights are the viewer's to the millimetre. A change of
 the rules in the viewer has to be made here too; the crate's tests hold both to one another.
 
@@ -98,8 +99,7 @@ What it holds:
   is marked unlit (`KHR_materials_unlit`, which a program may ignore). There are no normals, so a
   program shades every face flat, as the plain look does. There are no textures.
 - **Trees.** The mapped trees, which the plain look leaves out, are one mesh that many nodes share. They stand
-  where the other looks have them, beside the ways and in no house (`trees.rs` does what `trunks.js` does), and
-  the report counts those without room.
+  where the city file has them, as in the other looks.
   The template trees are in the file only with `--trees`, as the node `template_trees`; without it
   a forest is a green surface.
 

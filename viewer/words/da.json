@@ -621,6 +621,7 @@
   "help.bake.bridges.gap_m": "største afstand mellem en vej og en gangsti på samme bro",
   "help.bake.bridges.turn_deg": "største vinkel mellem en vej og en gangsti på samme bro",
   "help.bake.bridges.beside": "den del af en gangsti, der skal løbe langs vejen for at ligge på dens bro",
+  "help.bake.corrections.enabled": "ret veje i bredde og placering, huse over gader og træer i den samlede fil",
   "help.bake.walls.tolerance_m": "forenkling af murlinjer",
   "help.bake.walls.wall_m": "højde på en mur, som dataene ikke angiver nogen for",
   "help.bake.walls.retaining_wall_m": "højde på en støttemur",

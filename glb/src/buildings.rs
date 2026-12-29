@@ -9,14 +9,13 @@ use crate::{
     lines::Clearance,
     mesh::{Mesh, Paint, Patch, Square, square_of},
     net::{P, round},
-    openings::Openings,
     outline::{self, Failed},
     rules::{self, house as rule},
     sections::{self, Ring},
 };
 use anyhow::Result;
 use std::collections::BTreeMap;
-use terrabake_reader::Row;
+use terrabake_reader::{OVER_HALL, Row};
 
 /// The colours stand at the corners, so the paint takes nothing from them.
 const PAINT: Paint = Paint {
@@ -27,29 +26,18 @@ const DECIMETRES: f64 = 10.;
 
 /// Every house of the map, by the squares that hold the middles of their boxes. A house with an
 /// outline that cannot be filled is left out whole. `decks`: where bridges lie, in units (`Roads`); an
-/// elevation model may have kept one as a ridge, which is no hill of a house. `open`: those that stand over a street or end
-/// under a deck.
-pub fn layer(
-    city: &City,
-    decks: &Clearance,
-    open: &Openings,
-    ground: &Ground,
-    cancel: &Cancel,
-) -> Result<Layer> {
+/// elevation model may have kept one as a ridge, which is no hill of a house.
+pub fn layer(city: &City, decks: &Clearance, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
     let mut squares: BTreeMap<[i32; 2], Vec<House>> = BTreeMap::new();
     let mut out = Layer {
         name: "buildings",
         ..Layer::default()
     };
-    for (number, row) in city.layer("buildings").enumerate() {
-        let other = open.houses.get(&number);
-        let over = other
-            .filter(|row| row.min > 0)
-            .map(|_| match open.halls.contains(&number) {
-                true => Over::Hall,
-                false => Over::Roof,
-            });
-        let row = other.unwrap_or(row);
+    for row in city.layer("buildings") {
+        let over = (row.over > 0 && row.min > 0).then_some(match row.over {
+            OVER_HALL => Over::Hall,
+            _ => Over::Roof,
+        });
         let Some([east, north]) = middle(city, row) else {
             *out.left_out.entry("without an outline").or_default() += 1;
             continue;
@@ -161,7 +149,7 @@ fn holds<'a>(rings: impl Iterator<Item = &'a Vec<P>>, p: P) -> bool {
     crossed.count() % 2 == 1
 }
 
-/// Of a house that stands over a street (`Openings`): what it is.
+/// Of a house that stands over a street by a correction: what it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Over {
     /// A roof, which moves up with what is highest beneath it as a whole, so that a man can walk there still.

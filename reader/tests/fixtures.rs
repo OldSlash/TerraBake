@@ -9,7 +9,22 @@ static RUN: AtomicBool = AtomicBool::new(false);
 
 /// Each damaged file with the message the format gives for it, and whether a read of the
 /// buildings alone is refused too (a fault of the header or of the layers' order).
-const DAMAGED: [(&str, &str, bool); 33] = [
+const DAMAGED: [(&str, &str, bool); 36] = [
+    (
+        "corrected-mouth",
+        "row group 0 (layer buildings, block 0): a mouth of a passage is not whole",
+        true,
+    ),
+    (
+        "corrected-span",
+        "row group 1 (layer segments, block 0): a span lies outside its feature's vertices",
+        false,
+    ),
+    (
+        "corrected-tree",
+        "row group 2 (layer trees, block 0): a tree's correction is not two numbers",
+        false,
+    ),
     (
         "graph-node-alone",
         "row group 0 (layer segments, block 0): the road graph's columns are not both there",
@@ -308,7 +323,7 @@ fn file_of_another_tool_is_read() {
 #[test]
 fn every_golden_city_file_is_read() {
     let golden = files("golden");
-    assert_eq!(golden.len(), 19);
+    assert_eq!(golden.len(), 20);
     let mut wrong = vec![];
     for (how, read) in READS {
         let refused: Vec<_> = golden

@@ -621,6 +621,7 @@
   "help.bake.bridges.gap_m": "grootste opening tussen een weg en een voetpad op dezelfde brug",
   "help.bake.bridges.turn_deg": "grootste hoek tussen een weg en een voetpad op dezelfde brug",
   "help.bake.bridges.beside": "deel van een voetpad dat naast de weg moet lopen om op de brug ervan te liggen",
+  "help.bake.corrections.enabled": "breedte en plaats van wegen, huizen boven straten en bomen in het samengevoegde bestand corrigeren",
   "help.bake.walls.tolerance_m": "vereenvoudiging van muurlijnen",
   "help.bake.walls.wall_m": "hoogte van een muur waarvoor de gegevens er geen geven",
   "help.bake.walls.retaining_wall_m": "hoogte van een keermuur",

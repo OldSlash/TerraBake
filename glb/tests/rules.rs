@@ -38,7 +38,7 @@ fn ours() -> Map<String, Value> {
             rules::LEVEL_STEEP
         ]),
     );
-    use rules::{house, mouth, over, shape, under};
+    use rules::{house, shape};
     put(
         "the shaped ground",
         json!([
@@ -77,46 +77,6 @@ fn ours() -> Map<String, Value> {
             house::STEPS,
             house::DEEP_M,
             house::NARROW_M,
-        ]),
-    );
-    put(
-        "houses over a street",
-        json!([
-            over::ROOF,
-            over::HALL,
-            over::RAILS_M,
-            over::HIGH,
-            over::ROOM,
-            over::WALK,
-            over::SLAB,
-            over::THICK,
-            over::CELL_M,
-        ]),
-    );
-    put(
-        "houses under a deck",
-        json!([
-            under::SHARE,
-            under::LOW,
-            under::RAMP,
-            under::GAP,
-            under::ENDS
-        ]),
-    );
-    put(
-        "mouths of passages",
-        json!([
-            mouth::ROAD,
-            mouth::WALK,
-            mouth::RAIL,
-            mouth::ABOVE,
-            mouth::LEAST,
-            mouth::WIDE_M,
-            mouth::SKIMS,
-            mouth::REACH_M,
-            mouth::END_M,
-            mouth::OFF_M,
-            mouth::BEND,
         ]),
     );
     for [east, north] in [
@@ -282,12 +242,7 @@ fn ours() -> Map<String, Value> {
     put("colour of a tower", json!(rules::TOWER_COLOUR));
 
     put("step of the template trees", json!(rules::TREE_STEP_M));
-    let trunks = [
-        rules::TRUNK_ROOM_M,
-        rules::TREE_BESIDE_M,
-        rules::TREE_UNDER_M,
-    ];
-    put("room of a trunk", json!(trunks));
+    put("room of a trunk", json!(rules::TRUNK_ROOM_M));
     put("corners of a tree", corners_of_a_tree());
     out
 }

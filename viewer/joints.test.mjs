@@ -9,7 +9,8 @@ import { markedStretches, markingGeometry } from './markings.js'
 import { modelRoadWidth } from './model-fields.js'
 import { ribbonLook } from './natural.js'
 import { cutPacked, packLayer, unpackLayer } from './prepare.js'
-import { fitRoads, withPoints } from './road-room.js'
+import { CORRECTED } from './reader.js'
+import { apart, asMapped, drawnRoads } from './road-room.js'
 import { ASIDE_M, LOOKS, looksOf, widthsOf } from './roads.js'
 import { halfWidth, placePiers, segmentPart, segmentStyle } from './segments.js'
 import { mergeLayers } from './tiles.js'
@@ -105,16 +106,22 @@ test('a joint beside the border of two tiles is the one of the joined file', () 
   assert.deepEqual([...drawn(merged)], [...drawn(joined)])
 })
 
+// the lines as they are drawn, of a layer whose lines lie so many metres to the left of where the data have them
+function drawnOf (layer, aside) {
+  const spans = layer.columns.spans.map((list, f) => (aside[f] ? [...list, CORRECTED.shift, Math.round(aside[f] / CORRECTED.unitM), 0, 0] : list))
+  const [mapped, drawn] = apart(asMapped({ ...layer, columns: { ...layer.columns, spans } }))
+  return drawnRoads(mapped, UNIT, drawn)
+}
+
 test('the points stay where they are when a deck gets more vertices', () => {
-  const layer = layerOf([
-    { points: [[0, 0], [40, 0]] }, bridge([[40, 0, 0], [140, 0, 6.5], [240, 0, 6.5]]), { points: [[90, 40, 6.5], [90, 20, 6.5], [215, 0, 6.5]] }, bridge([[140, 0], [140, 60]])
-  ])
-  const more = withPoints(layer, UNIT)
-  assert.ok(more.added.size > 0)
+  // (as `drawnRoads` puts them along its long edges)
+  const layer = layerOf([{ points: [[0, 0], [40, 0]] }, bridge([[40, 0, 0], [140, 0, 6.5], [240, 0, 6.5]]), { points: [[90, 40, 6.5], [90, 20, 6.5], [215, 0, 6.5]] }, bridge([[140, 0], [140, 60]])])
+  const drawn = drawnOf(layer, [])
+  assert.deepEqual([...drawn.added], [[1, [0, 3, 6]], [3, [0, 2]]])
   const places = (layer, table) => Array.from(table.vertices, (v, m) => { const t = table.along[m]; return [0, 1].map(k => { const list = k ? layer.y : layer.x; return Math.round(list[v] + (t ? t * (list[v + 1] - list[v]) : 0)) }) })
   const table = meetingPoints(layer, UNIT)
   assert.equal(table.starts.length, 5)
-  assert.deepEqual(places(more, withAdded(table, more)), places(layer, table))
+  assert.deepEqual(places(drawn, withAdded(table, drawn)), places(layer, table))
 })
 
 test('an end cut at the border of what is loaded is no end', () => {
@@ -185,9 +192,27 @@ test('a wide road comes down to a narrow one', () => {
   // 7 m on either side come down to 3 over 8 m
   assert.deepEqual([[50.2, 6.7], [54, 4.9], [54, -4.9], [57.9, 3.2], [58.1, 3.2], [54, 5.1]].map(([x, y]) => covers(list, x, y)), [1, 1, 1, 0, 0, 0].map((n, k) => (k === 3 ? covers(list, 57.9, 3.0) && 0 : n)))
   for (const [x, y] of about(50, 0, 12)) assert.ok(covers(list, x, y) <= 1)
-  // the same inside one line whose width changes
+  // inside one line whose width changes over twice as long a way
   const one = triangles(stripsOf(layerOf([{ points: [[0, 0], [50, 0], [100, 0]], spans: [WIDTH, 140, 0, 1, WIDTH, 60, 1, 2] }])))
-  for (const [x, y] of about(50, 0, 12)) assert.equal(covers(one, x, y), covers(list, x, y))
+  assert.deepEqual([[50.2, 6.8], [58, 4.9], [58, -4.9], [58, 5.1], [65, 3.1], [66.2, 3.1]].map(([x, y]) => covers(one, x, y)), [1, 1, 1, 0, 1, 0])
+  for (const [x, y] of about(50, 0, 20)) assert.ok(covers(one, x, y) <= 1)
+})
+
+test('a road comes to the width of the bridge before it, and not where a walk or rails go on beside that', () => {
+  const road = (bridge, own, joined = 0) => {
+    const layer = layerOf([{ points: [[0, 0], [50, 0], [100, 0]], spans: [BRIDGE, 0, 0, 1, WIDTH, bridge, 0, 1, WIDTH, own, 1, 2] }])
+    if (joined) layer.joined = new Map([[0, Uint8Array.of(joined, 0)]])
+    return new Joints(layer, UNIT, meetingPoints(layer, UNIT), STATED).inner(0, 1, 1, 20)
+  }
+  const sides = cut => cut && [cut.looks[0].l[1], cut.looks[0].r[1]].map(v => +v.toFixed(2))
+  // wider and narrower than the bridge, a metre on either side: over four metres
+  assert.deepEqual([road(120, 100), road(100, 120)].map(sides), [[6, -6], [5, -5]])
+  assert.deepEqual([road(120, 100).clear, road(100, 120).clear], [4, 4])
+  // beside rails on its right it stays as narrow as it is
+  assert.deepEqual(sides(road(120, 100, 10)), [6, -5])
+  // the bridge itself ends square
+  const layer = layerOf([{ points: [[0, 0], [50, 0], [100, 0]], spans: [BRIDGE, 0, 0, 1, WIDTH, 100, 0, 1, WIDTH, 120, 1, 2] }])
+  assert.equal(new Joints(layer, UNIT, meetingPoints(layer, UNIT), STATED).inner(0, 1, -1, 20, true), null)
 })
 
 test('a side street reaches under the edge of the wider one and no farther', () => {
@@ -233,7 +258,8 @@ test('the end of a strip is right for every look, on terrain and off it', () => 
     { points: [[80, 109], [80, 160]], code: RESIDENTIAL },
     { points: [[80, 160], [120, 190]], kind: 2, code: 1 }
   ])
-  const fitted = fitRoads(layer, UNIT)
+  // the two carriageways a little off their lines in the data
+  const fitted = drawnOf(layer, [-1.2, 0, 1.2, 0, 0])
   const own = { natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false) }
   const joints = new Joints(fitted, UNIT, withAdded(meetingPoints(layer, UNIT), fitted), looksOf(own), { only: 'lying' })
   const ground = new Ground({ header: { cell_m: 20, height_unit_m: 0.1, first_point: [0, 0] }, pointsX: 11, pointsY: 11, heights: Int32Array.from({ length: 121 }, (_, k) => 8 * (k % 11) + 5 * Math.floor(k / 11)) }, 20)
@@ -616,8 +642,8 @@ test('a street that leaves another where that gets narrower is cut along the edg
   const joints = new Joints(layer, UNIT, meetingPoints(layer, UNIT), STATED)
   const quads = joints.quads(joints.arm(joints.members[1] - 1, 1), STATED[0], 100, null, true)
   const edge = x => { const q = quads.find(q => q.corners[0] <= x && q.corners[2] >= x); return q.corners[1] + (x - q.corners[0]) / (q.corners[2] - q.corners[0]) * (q.corners[3] - q.corners[1]) }
-  // it comes down by a metre in two behind the vertex at 40
-  for (const [x, half] of [[20, 7.5], [40, 7.5], [44, 5.5], [48, 3.5], [70, 3.5]]) assert.ok(Math.abs(edge(x) - half) < 0.02, `${edge(x)} at ${x}`)
+  // it comes down by a metre in four behind the vertex at 40
+  for (const [x, half] of [[20, 7.5], [40, 7.5], [48, 5.5], [56, 3.5], [70, 3.5]]) assert.ok(Math.abs(edge(x) - half) < 0.02, `${edge(x)} at ${x}`)
 })
 
 test('a deck that comes in beside another at a flat angle leaves no wedge open', () => {
@@ -963,10 +989,10 @@ test('a road on terrain is as wide as ever between a hairpin and an end that is 
   // its corner at the hairpin is cut short, and lies nearer to its middle than its edge does
   const layer = layerOf([{ points: [[100, 60], [20, 60], [100, 72]], code: RESIDENTIAL }, { points: [[100, 72], [140, 90]], code: RESIDENTIAL }])
   const ground = new Ground({ header: { cell_m: 20, height_unit_m: 0.1, first_point: [0, 0] }, pointsX: 11, pointsY: 11, heights: Int32Array.from({ length: 121 }, (_, k) => 30 * (k % 2) + 5 * Math.floor(k / 11)) }, 20)
-  const fitted = fitRoads(layer, UNIT)
+  const fitted = drawnRoads(layer, UNIT)
   const own = { natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false) }
   const partOf = joints => segmentPart(fitted, all(fitted), UNIT, { only: 'lying', joints, kind: () => 1, faceKind: 2, widths: widthsOf({ ...own, flat: false }), level: { line: (xs, ys, half, rests) => levelLine(xs, ys, ground, half, rests), groundAt: (x, y) => ground.heightAt(x, y), face: 99, faceColour: [2, 0, 0] } }).level
-  const [joined, alone] = [partOf(new Joints(fitted, UNIT, withAdded(meetingPoints(layer, UNIT), fitted), looksOf(own), { only: 'lying' })), partOf(null)].map(part => triangles(part, 1, 0, part.asides))
+  const [joined, alone] = [partOf(new Joints(fitted, UNIT, meetingPoints(layer, UNIT), looksOf(own), { only: 'lying' })), partOf(null)].map(part => triangles(part, 1, 0, part.asides))
   // (but for the outer corner where the two ends meet, which is round)
   for (const [x, y] of about(66, 67, 28)) if (x < 92 && [-0.2, 0.2].every(by => covers(alone, x, y + by))) assert.ok(covers(joined, x, y) > 0, `${x.toFixed(1)}, ${y.toFixed(1)}`)
 })
@@ -1153,9 +1179,9 @@ test('of two joined lines neither has the rank of the other', () => {
 })
 
 test('the ends of moved carriageways come together where they are joined, and nowhere else', () => {
-  // two bridges end to end, a walk beside the first moves its line
+  // two bridges end to end, the line of the first lies nearer to the walk beside it
   const layer = layerOf([bridge([[0, 0], [60, 0]], { oneway: true }), bridge([[60, 0], [120, 0]], { oneway: true }), bridge([[0, 6], [60, 6]], { code: FOOTWAY })])
-  const fitted = fitRoads(layer, UNIT)
+  const fitted = drawnOf(layer, [0.7, 0, 0])
   const ends = Array.from(fitted.x, (at, v) => [at, fitted.y[v], v]).filter(([at, north]) => Math.abs(at - 600) < 1e-6 && north < 40)
   assert.equal(ends.length, 2)
   assert.notEqual(ends[0][1], ends[1][1])
@@ -1197,7 +1223,8 @@ function town (seed) {
     lines.push({ points: raised ? points.map(([x, y]) => [x, y, 6]) : points, code: pick([PRIMARY, SECONDARY, RESIDENTIAL, RESIDENTIAL, FOOTWAY]), spans: raised ? [BRIDGE, 0, 0, points.length - 1, ...spans] : spans, oneway: random() < 0.3 })
   }
   const given = layerOf(lines)
-  const layer = fitRoads(given, UNIT)
+  // some lie off their lines in the data
+  const layer = drawnOf(given, lines.map(() => (random() < 0.4 ? 3 * random() - 1.5 : 0)))
   const looks = looksOf({ natural: ribbonLook(false).half, model: style => modelRoadWidth(style, false) })
   return { layer, looks, table: withoutBreaks(layer, UNIT, withAdded(chosenOf(given), layer), looks.slice(0, 2)) }
 }

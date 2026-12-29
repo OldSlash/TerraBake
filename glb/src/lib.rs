@@ -10,11 +10,13 @@ use std::{
     },
 };
 
+#[cfg(feature = "c-interface")]
 mod abi;
 mod arches;
 pub mod breaks;
 pub mod buildings;
 pub mod city;
+pub mod corrections;
 mod deck_floor;
 pub mod deck_ground;
 mod deck_plate;
@@ -22,11 +24,16 @@ pub mod decks;
 pub mod drape;
 pub mod goes_on;
 pub mod ground;
+#[cfg(feature = "c-interface")]
 mod jobs;
 pub mod joints;
 mod judge;
 pub mod junctions;
 pub mod lines;
+/// The transcendental functions of the bake, which give the same bits on every system.
+#[path = "../../native/math.rs"]
+#[allow(dead_code)]
+mod math;
 pub mod meets;
 pub mod mesh;
 pub mod meta;
@@ -34,11 +41,13 @@ pub mod net;
 pub mod openings;
 pub mod outline;
 mod piers;
+mod rings;
 pub mod road_room;
 pub mod roads;
 pub mod rules;
 pub mod sections;
 mod shape;
+mod shifts;
 pub mod street_widths;
 pub mod structures;
 pub mod trees;
@@ -172,14 +181,13 @@ fn layers(city: &City, options: &Options, cancel: &Cancel) -> Result<Vec<Layer>>
     let (raised, openings) = decks::layers(city, &roads, &ground, cancel).context("segments")?;
     let parapets = walls::parapets(city, &roads.net);
     let paved = trees::Paved::new(&roads);
-    let mapped = trees::mapped(city, &roads, &paved, &ground, cancel).context("trees")?;
-    let (decks, open) = (roads.decks, roads.openings);
+    let decks = roads.decks;
     let mut parts = ground::ground(city, &ground, areas, openings, cancel).context("the ground")?;
     parts.extend(raised);
-    parts.push(buildings::layer(city, &decks, &open, &ground, cancel).context("buildings")?);
+    parts.push(buildings::layer(city, &decks, &ground, cancel).context("buildings")?);
     parts.push(walls::layer(city, &parapets, &ground, cancel).context("walls")?);
     parts.push(structures::layer(city, &ground, cancel).context("infrastructure")?);
-    parts.push(mapped);
+    parts.push(trees::mapped(city, &ground));
     if options.trees {
         parts.push(trees::template(city, &paved, &ground, cancel).context("template trees")?);
     }

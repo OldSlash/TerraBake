@@ -434,3 +434,52 @@ one bridge one height, so that a reader can draw one deck. What is told apart, a
   report gives rows read by type and geometry, rows left to other layers, features written by
   type and geometry, with a height, with several parts, and the classes that took an "other"
   code.
+
+## Corrections of the whole map
+
+What the data give of a street, a deck, a house or a tree is often wrong beside what else they give of the same place. The
+joined file of an area holds it corrected (`[corrections] enabled`; `correct` of `glb/src/corrections.rs`, called by the join): every
+rule needs the whole map with its neighbours, so a tile and a grid strip keep the data as they stand. The code is in the crate
+of the GLB export, whose net of lines (`net.rs`) and joints it works on; the viewer and the export correct nothing. How it is stored is
+in [city-file.md](city-file.md). The work is shared by the threads of the bake and gives the same bytes for any number of them; angles come from
+`native/math.rs`.
+
+- **Input.** The rows of the joined file as they would be written, cut at the edge of the box, with the stated widths and the places of the
+  data. Openings, widths and rows of trees are each found from these, none from what another correction made.
+- **Streets on the ground** (`street_widths.rs`): how far each reaches to its left and to its right, by the walks, roads, rails, viaducts,
+  stairs and houses beside it, one width from junction to junction; the line goes over to the middle. The rules and what they
+  were measured with: [road-construction-rules.md](road-construction-rules.md#on-the-ground-in-the-joined-file).
+- **Streets that go on in one another** (`shifts.rs`). Each street has the room it finds from one junction to the next. Where two or more go on in one
+  another, turning by less than 30 degrees, their ends share one shift, so that the roadway has no step there: a wide and a long one has more say, one between houses twenty times
+  as much, and a deck keeps its place. From there each comes to its own shift within 30 m, or by its next vertex; a piece shorter than 60 m goes the more by its
+  neighbours the shorter it is. Where a road of both directions parts into its two carriageways, each begins in the middle of its half.
+- **Roundabouts** (`rings.rs`): a ring of up to 32 one-way pieces, 700 m around at most, that turns one way all along and is nearly a circle. All of it reaches as far inwards, by the
+  mean of its pieces, and outwards at least as far; where two roads have come together it keeps the room it has there.
+- **Decks** (`road_room.rs`). A long edge of a deck is divided into parts of some 30 m (`with_points`), so that it can follow what comes and goes beside it; the file does not
+  hold these points, for whoever reads it divides the edges alike.
+  A stated width that runs over what lies beside it is another's too. A carriageway reaches over the gap to its neighbour,
+  up to 0.3 m to another carriageway, 6 m to a walk and 3.5 m to rails, and the edge they share is marked (span `beside`).
+  A one-way line of an expressway whose lanes are known on its bridges alone keeps that width down to the junction where its class is wider (`ramps`).
+  A road that turns back beside itself is as narrow as its turns leave it room. The first 12 m of a carriageway where a bridge parts have the room
+  of the stretch behind them, for what lies beside them there lies beside the other carriageway.
+- **Rows of trees.** A road wider than its class, and a walk, end where a row of mapped trees stands within them: three trees and more, each for
+  12 m to either side of it, along half of the stretch; the road ends 0.6 m before the middle of the trunks of all but a quarter of
+  them, and is never narrower than 0.8 of its class.
+- **Carriageways that part on a deck** (`part_at_forks`). The data have them all begin at the middle of the deck of both directions. Where they part by
+  less than 30 degrees and are together about as wide as it, each begins at its own half and comes back to its line within 60 m.
+- **Houses over a street** (`openings.rs`). An outbuilding (a roof, a shelter, a garage) of whose outline streets and walks on the ground cover a tenth stands
+  above them: 5 m are open over a street, 2.5 m over a walk, and an assumed height counts from there; one of a known height keeps its top and
+  is at most 3 m thick. A building of assumed height through which a railway runs 10 m and more high up, and of which streets
+  on the ground cover 0.3 and more, is a station: it stands 5 m above the street and reaches up to its tracks. A height the data know stays.
+- **Houses under a deck.** A building of assumed height of which decks cover 0.4 and more ends 0.2 m below nearly all of them. One in
+  which two railways end is the hall of a terminus and stays.
+- **Mouths of passages.** Where a way with a tunnel or a covered span goes through the wall of a building at its own height, a mouth lies before the
+  wall, as wide as the way, 4.5 m high for a street, 3 m for a walk and 5.5 m for rails, at least 0.5 m below the roof. It follows slight bends of the
+  wall and ends at its corners. A mark may begin up to 6 m inside. There is none in a wall between two buildings, nor where a tunnel
+  goes on beyond the wall, and a way through a building without a mark gets none.
+- **Mapped trees** (`standing` of `trees.rs`). Ways are drawn as wide as their class, so one trunk in six would stand in a roadway, on a walk or on rails. A tree
+  that does, or stands on the surface of a junction, in a house, in water or on a water line, goes to the nearest free place, 6 m away at most: out over either edge of the ways near by, or on circles
+  0.5 m apart. Of two places as near the one farther west, then south, is taken. The ways count as wide as the widest look draws them,
+  with 0.4 m for the trunk; decks 8 m up and higher do not count. Where a kerb and a walk leave less room than a trunk needs it stands at the very
+  edge of the walk. A tree without any such place is left out. The model look draws trails wider on a mountain, land over
+  400 m: the bake has no terrain, so the highest elevation the terrain points name decides that.

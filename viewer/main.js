@@ -665,6 +665,7 @@ async function main () {
   pool ??= new Pool(threads)
   const [{ source, forward, cam, now: first }] = await Promise.all([ahead?.begun ?? begin(window.location.search, { params, light, pool, viewsRead, dropped }), named])
   state.file = source.name
+  state.corrections = Boolean(source.header?.corrections) // whether the bake has corrected its data
   const hashed = sha256(source.bytes).then(hash => { state.sha256 = hash })
   if (source.glb) {
     pool.close()

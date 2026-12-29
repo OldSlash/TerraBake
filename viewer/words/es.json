@@ -623,6 +623,7 @@
   "help.bake.bridges.gap_m": "mayor hueco entre una carretera y una acera del mismo puente",
   "help.bake.bridges.turn_deg": "mayor ángulo entre una carretera y una acera del mismo puente",
   "help.bake.bridges.beside": "parte de una acera que debe ir junto a la carretera para estar en su puente",
+  "help.bake.corrections.enabled": "corregir anchos y posiciones de las vías, casas sobre calles y árboles en el archivo unido",
   "help.bake.walls.tolerance_m": "simplificación de las líneas de los muros",
   "help.bake.walls.wall_m": "altura de un muro para el que los datos no dan ninguna",
   "help.bake.walls.retaining_wall_m": "altura de un muro de contención",

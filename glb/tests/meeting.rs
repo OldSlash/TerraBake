@@ -15,6 +15,8 @@ use terrabake_glb::{
 };
 use terrabake_reader::{Part, Row};
 
+mod corrected;
+
 const PRIMARY: u8 = 3;
 const SECONDARY: u8 = 4;
 const RESIDENTIAL: u8 = 6;
@@ -129,7 +131,7 @@ fn map_on(roads: &[Road], height: Option<&dyn Fn(f64, f64) -> f64>) -> Map {
         }
     });
     let rows = roads.iter().map(Road::row).collect();
-    let city = City::of_rows(header, rows, terrain).expect("a map");
+    let city = corrected::city(header, rows, terrain);
     let ground = Ground::new(&city);
     let roads = Roads::new(&city, &ground, &Cancel::new()).expect("roads");
     Map {
@@ -325,7 +327,9 @@ fn points_stay_where_they_are_when_a_deck_gets_more_vertices() {
         road(&[[90., 40., 6.5], [90., 20., 6.5], [215., 0., 6.5]]),
         bridge(&[[140., 0.], [140., 60.]]),
     ];
-    let net = Net::new(&map(&roads).city);
+    let header = json!({"unit_m": 0.1, "extent_m": [-1000., -1000., 1000., 1000.]});
+    let rows = roads.iter().map(Road::row).collect();
+    let net = Net::new(&City::of_rows(header, rows, None).expect("a map"));
     let points = meets::points(&net);
     let (more, added) = road_room::with_points(&net);
     assert!(more.units.len() > net.units.len());
@@ -377,13 +381,20 @@ fn a_wide_road_comes_down_to_a_narrow_one() {
     ] {
         assert_eq!(covers(&list, x, y), n, "{x}, {y}");
     }
-    // the same inside one line whose width changes, and nothing lies twice
+    // inside one line whose width changes over twice as long a way, and nothing lies twice
     let one = street(&[[0., 0.], [50., 0.], [100., 0.]]);
     let one = one.with(span::WIDTH, 140, 0, 1).with(span::WIDTH, 60, 1, 2);
     let one = map(&[one]).strips();
-    for [x, y] in about(50., 0., 12.) {
-        assert!(covers(&list, x, y) <= 1);
-        assert_eq!(covers(&one, x, y), covers(&list, x, y), "{x}, {y}");
+    for ([x, y], n) in [
+        ([58., 4.9], 1),
+        ([58., 5.1], 0),
+        ([65., 3.1], 1),
+        ([66.2, 3.1], 0),
+    ] {
+        assert_eq!(covers(&one, x, y), n, "{x}, {y}");
+    }
+    for [x, y] in about(50., 0., 20.) {
+        assert!(covers(&list, x, y) <= 1 && covers(&one, x, y) <= 1);
     }
 }
 

@@ -621,6 +621,7 @@
   "help.bake.bridges.gap_m": "a legnagyobb rés egy út és egy járda között ugyanazon a hídon",
   "help.bake.bridges.turn_deg": "a legnagyobb szög egy út és egy járda között ugyanazon a hídon",
   "help.bake.bridges.beside": "a járda azon része, amelynek az út mellett kell futnia, hogy a hídján legyen",
+  "help.bake.corrections.enabled": "az utak szélességének és helyének, az utcák fölötti házaknak és a fáknak a javítása az egyesített fájlban",
   "help.bake.walls.tolerance_m": "a falak vonalainak egyszerűsítése",
   "help.bake.walls.wall_m": "a fal magassága, ha az adatok nem adják meg",
   "help.bake.walls.retaining_wall_m": "a támfal magassága",

@@ -1610,6 +1610,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "terrabake-glb"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "arrow-array",
+ "bytes",
+ "serde_json",
+ "terrabake-reader",
+]
+
+[[package]]
 name = "terrabake-native"
 version = "0.1.0"
 dependencies = [
@@ -1637,6 +1648,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "terrabake-glb",
  "terrabake-reader",
  "thrift",
  "tiny_http",

@@ -13,7 +13,9 @@ pub fn element(d: D) -> Arc<Field> {
 pub fn list(d: D) -> D {
     D::List(element(d))
 }
-pub fn schema(rows: &[Row], graph: bool) -> Arc<Schema> {
+/// The columns of a city file. `graph`: with those of the road graph; `corrected`: of one with corrections, where buildings
+/// and trees have a list of their own in `spans` too.
+pub fn schema(rows: &[Row], graph: bool, corrected: bool) -> Arc<Schema> {
     let mut fields = vec![];
     for (k, t) in [
         ("layer", D::Int8),
@@ -47,7 +49,11 @@ pub fn schema(rows: &[Row], graph: bool) -> Arc<Schema> {
         ("node_vertex", list(D::Int32), graph && has[2]),
         ("oneway", D::Boolean, has[2]),
         ("piece_start_dm", D::UInt32, lines),
-        ("spans", list(D::Int32), has[2]),
+        (
+            "spans",
+            list(D::Int32),
+            has[2] || (corrected && (has[1] || has[6])),
+        ),
         ("subclass", D::UInt8, has[2]),
         ("zs", list(D::Int32), has[2] || has[10]),
     ] {
@@ -263,7 +269,11 @@ fn validate_header(h: &Value, actual: &Schema) -> Result<()> {
         cut_anchors(h)?;
         anchorless_rows(h)?;
         // Version zero allows optional columns and future layer codes.
-        schema(&[], false)
+        ensure!(
+            h.get(CORRECTIONS).is_none_or(Value::is_boolean),
+            "corrections is neither true nor false"
+        );
+        schema(&[], false, false)
     } else {
         let _: Q =
             serde_json::from_value(h["first_point"].clone()).context("invalid first_point")?;
@@ -467,6 +477,46 @@ fn infrastructure(roles: &[i8], sizes: &[i32]) -> Result<()> {
     Ok(())
 }
 
+/// What the bake corrected of a building, whether it stands over a street and the mouths in its walls, or of a tree, how far
+/// off it is mapped; nothing for one that stays as the data have it.
+fn corrections(r: &mut Row, list: &[i32]) -> Result<()> {
+    match (r.layer, list) {
+        (_, []) => {}
+        (1, [over, rest @ ..]) => {
+            r.over = u8::try_from(*over).context("a building's first correction is no code")?;
+            mouths(rest)?;
+            r.mouths = rest.to_vec();
+        }
+        (_, &[east, north]) => r.mapped = Some([east, north]),
+        _ => bail!("a tree's correction is not two numbers"),
+    }
+    Ok(())
+}
+/// The list of a building or a tree that `corrections` reads.
+pub fn corrections_of(r: &Row) -> Vec<i32> {
+    if r.over > 0 || !r.mouths.is_empty() {
+        let over = std::iter::once(i32::from(r.over));
+        return over.chain(r.mouths.iter().copied()).collect();
+    }
+    r.mapped.map_or_else(Vec::new, |q| q.to_vec())
+}
+
+/// The mouths of a house, each `n, z, height, class, into east, into north` and n places of two numbers.
+fn mouths(mut list: &[i32]) -> Result<()> {
+    while !list.is_empty() {
+        let whole = usize::try_from(list[0])
+            .ok()
+            .filter(|&n| n >= 2)
+            .and_then(|n| n.checked_mul(2)?.checked_add(MOUTH_HEAD));
+        list = whole
+            .and_then(|whole| list.get(whole..))
+            .context("a mouth of a passage is not whole")?;
+    }
+    Ok(())
+}
+/// Numbers of a mouth of a passage before its places.
+pub const MOUTH_HEAD: usize = 6;
+
 /// Decode row `i` with the checks the format asks of a row: the lists of its
 /// geometry, the part roles its layer allows, its first vertex at (x0, y0), and the columns
 /// of its layer that the file holds (a column the file lacks is not read): line piece
@@ -557,6 +607,9 @@ pub fn decode(b: &RecordBatch, i: usize) -> Result<Row> {
     if layer == 1 && has("has_parts") {
         r.has_parts = column!(BooleanArray, "has_parts");
     }
+    if matches!(layer, 1 | 6) && b.column_by_name("spans").is_some_and(|c| c.is_valid(i)) {
+        corrections(&mut r, list("spans")?)?;
+    }
     if layer == 9 && has("marking") {
         r.marking = column!(UInt8Array, "marking");
     }
@@ -624,11 +677,10 @@ pub fn decode(b: &RecordBatch, i: usize) -> Result<Row> {
                 "a feature's spans are not whole (four values per span)"
             );
             ensure!(
-                road.spans
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .all(|s| s[2] >= 0 && s[2] <= s[3] && (s[3] as usize) < off),
+                road.spans.as_chunks::<4>().0.iter().all(|s| {
+                    // those of the corrections count the points of divided edges too
+                    s[2] >= 0 && s[2] <= s[3] && (s[0] >= SPAN_BESIDE || (s[3] as usize) < off)
+                }),
                 "a span lies outside its feature's vertices"
             );
         }

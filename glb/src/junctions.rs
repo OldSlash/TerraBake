@@ -10,6 +10,7 @@ use crate::{
         way::{Way, miter},
     },
     lines::length,
+    math,
     mesh::Paint,
     net::{Net, P, State, midway},
     roads::Roads,
@@ -22,8 +23,9 @@ use std::{
 
 /// From its middle a surface reaches so far along an arm.
 const FARTHEST_M: f64 = 32.;
-/// An arm comes no farther aside than this from where it begins to go: small turns add up over a long way.
-const ASIDE_M: f64 = 1.;
+/// An arm comes no farther aside than this from where it begins to go: small turns add up over a long way. (Roads lie aside
+/// by whole centimetres: this limit and `STEP_M` are none, or the last bits would decide.)
+const ASIDE_M: f64 = 1.002;
 /// Two arms that part by more than this have no corner between them, and two by less are a fork, whose lines
 /// go on.
 const STRAIGHT: f64 = 165. * PI / 180.;
@@ -43,7 +45,9 @@ const NOSE_LAP_M: f64 = 0.05;
 /// Less road than this between two junctions is none.
 const LEFT_M: f64 = 3.;
 /// Edges that lie less apart are one.
-const STEP_M: f64 = 0.1;
+const STEP_M: f64 = 0.102;
+/// Two that go the same way so far apart are two carriageways.
+const BESIDE_M: f64 = 1.002;
 /// So long at most is a way between two junctions of one crossing of divided roads, and so far each of its four
 /// corners paves its middle, 1 the middle itself.
 const CROSSED_M: f64 = 30.;
@@ -345,7 +349,7 @@ impl Junctions<'_> {
         let points = &self.roads.table.points;
         let vertices = net.parts[arm.part].vertices.clone();
         let own = net.edges[arm.edge];
-        let bend = (12. * PI / 180.).cos();
+        let bend = math::cos(12. * PI / 180.);
         let mut aside = 0.;
         let mut p = arm.at;
         let mut v = arm.next;
@@ -599,24 +603,42 @@ impl Junctions<'_> {
                 arm.half = arm.half.max(half);
             }
         }
-        let turn = |arm: &Arm| arm.to[1].atan2(arm.to[0]);
+        let turn = |arm: &Arm| math::atan2(arm.to[1], arm.to[0]);
         arms.sort_by(|a, b| turn(a).total_cmp(&turn(b)));
         let n = arms.len();
+        // two that go the same way: the carriageways of one street, of which the one farther to the left comes later; or
         // the same way twice, as where a line is mapped twice: no way round
-        if (0..n).any(|i| (turn(&arms[(i + 1) % n]) - turn(&arms[i])).abs() < 0.02) {
-            return None;
+        let alike = |arm: &Arm, other: &Arm| (turn(other) - turn(arm)).abs() < 0.02;
+        for i in 0..n {
+            let j = (i + 1) % n;
+            if !alike(&arms[i], &arms[j]) {
+                continue;
+            }
+            let ([ax, ay], [bx, by]) = (arms[i].place(0., 0.), arms[j].place(0., 0.));
+            let [dx, dy] = arms[i].to;
+            let aside = dx * (by - ay) - dy * (bx - ax);
+            if aside.abs() < BESIDE_M {
+                return None;
+            }
+            if (aside < 0.) == (i < j) {
+                arms.swap(i, j);
+            }
         }
         let angles: Vec<f64> = (0..n)
-            .map(|i| (turn(&arms[(i + 1) % n]) - turn(&arms[i])).rem_euclid(2. * PI))
+            .map(|i| {
+                let (arm, other) = (&arms[i], &arms[(i + 1) % n]);
+                if alike(arm, other) {
+                    0.
+                } else {
+                    (turn(other) - turn(arm)).rem_euclid(2. * PI)
+                }
+            })
             .collect();
         let mut ends = vec![0f64; n];
         // how far along either arm a corner goes, and where the edges meet
         let mut corners: Vec<Option<(f64, f64, P)>> = vec![None; n];
         for i in 0..n {
             let (angle, j) = (angles[i], (i + 1) % n);
-            if !(NARROW..=STRAIGHT).contains(&angle) {
-                continue;
-            }
             let (arm, other) = (&arms[i], &arms[j]);
             let (w, u) = (arm.half, other.half);
             if arm.deck.is_some() || other.deck.is_some() {
@@ -631,6 +653,9 @@ impl Junctions<'_> {
                 }
                 continue;
             }
+            if !(NARROW..=STRAIGHT).contains(&angle) {
+                continue;
+            }
             let (p, q) = (arm.place(0., w), other.place(0., -u));
             let (gap, a, b) = ([q[0] - p[0], q[1] - p[1]], arm.to, other.to);
             let sine = a[0] * b[1] - a[1] * b[0];
@@ -638,7 +663,7 @@ impl Junctions<'_> {
             let t = (gap[0] * a[1] - gap[1] * a[0]) / sine;
             let free = (arm.way - s).min(other.way - t).min(FARTHEST_M - s.max(t));
             let wanted = CORNER_M[2].min(CORNER_M[0].max(CORNER_M[1] * w.min(u) + 1.5));
-            let reach = (wanted / (angle / 2.).tan()).min(free);
+            let reach = (wanted / math::tan(angle / 2.)).min(free);
             if reach < 0.2 {
                 continue;
             }
@@ -658,7 +683,7 @@ impl Junctions<'_> {
         // an arm reaches at least past what crosses it, and all the way to a junction that is as near
         for i in 0..n {
             let others = (0..n).filter(|j| *j != i).map(|j| {
-                let across = (turn(&arms[j]) - turn(&arms[i])).sin().abs();
+                let across = math::sin(turn(&arms[j]) - turn(&arms[i])).abs();
                 arms[j].half * across
             });
             let across = others.fold(0., f64::max);
@@ -774,7 +799,7 @@ fn beside(arm: &Arm, other: &Arm, middle: P) -> Option<(f64, f64, P)> {
     let to = |arm: &Arm| arm.deck.map_or(arm.to, |deck| deck.to);
     let (a, b) = (to(arm), to(other));
     let sine = a[0] * b[1] - a[1] * b[0];
-    let angle = sine.atan2(a[0] * b[0] + a[1] * b[1]);
+    let angle = math::atan2(sine, a[0] * b[0] + a[1] * b[1]);
     if !(NARROW..=STRAIGHT).contains(&angle) {
         return None;
     }
@@ -788,7 +813,7 @@ fn beside(arm: &Arm, other: &Arm, middle: P) -> Option<(f64, f64, P)> {
     let s = (gap[0] * b[1] - gap[1] * b[0]) / sine;
     let t = (gap[0] * a[1] - gap[1] * a[0]) / sine;
     let wanted = CORNER_M[2].min(CORNER_M[0].max(CORNER_M[1] * arm.half.min(other.half) + 1.5));
-    let reach = wanted / (angle / 2.).tan();
+    let reach = wanted / math::tan(angle / 2.);
     let [on, onto] = [(arm, s), (other, t)].map(|(own, at)| {
         if own.deck.is_some() {
             -at
@@ -918,7 +943,7 @@ fn crossed(roads: &Roads, streets: &[usize], on: &[Vec<usize>]) -> HashSet<usize
     };
     let cross = |a: P, b: P| a[0] * b[1] - a[1] * b[0];
     let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1];
-    let (cornered, straight) = ((50. * PI / 180.).sin(), (25. * PI / 180.).cos());
+    let (cornered, straight) = (math::sin(50. * PI / 180.), math::cos(25. * PI / 180.));
     // from a way that came in the one that leaves to the left of it: the short one that turns by a corner
     let turn = |back: usize| {
         let point = Some(points.point_of(back / 2)).filter(|k| streets.contains(k))?;

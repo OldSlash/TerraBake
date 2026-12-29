@@ -621,6 +621,7 @@
   "help.bake.bridges.gap_m": "största glipa mellan en väg och en gångväg på samma bro",
   "help.bake.bridges.turn_deg": "största vinkel mellan en väg och en gångväg på samma bro",
   "help.bake.bridges.beside": "den del av en gångväg som måste gå längs vägen för att ligga på dess bro",
+  "help.bake.corrections.enabled": "rätta vägars bredd och läge, hus över gator och träd i den sammanfogade filen",
   "help.bake.walls.tolerance_m": "förenkling av murlinjer",
   "help.bake.walls.wall_m": "höjd på en mur som data inte anger någon för",
   "help.bake.walls.retaining_wall_m": "höjd på en stödmur",

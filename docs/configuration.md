@@ -7,7 +7,7 @@
 - `licences.toml`: the allowed licences and the library files the package holds beside the
   crates.
 - `bake.toml`: the bake settings, written into every city file's header except `[tiles]`,
-  `[output]`, `[run]`, `[extras]` and `[tool]`: `[heights]` (the rules of the segment heights, `held_m` and `reach_m`), `[bridges]` (the width of a road on a
+  `[output]`, `[run]`, `[corrections]`, `[extras]` and `[tool]`: `[heights]` (the rules of the segment heights, `held_m` and `reach_m`), `[bridges]` (the width of a road on a
   bridge from its lanes, and which walk lies on the bridge of a road), `[format]`
   (unit 0.1 m, block edge 2 km, zstd level 1 to 19, 19 by default), `[tolerance_m]` per
   layer (`buildings`, `segments`, `water` and `green` required, `land_use` may be left out,
@@ -17,7 +17,9 @@
   (forest source and land cover level), `[walls]` (tolerance and the height of each kind),
   `[infrastructure]` (`types`, the infrastructure types to bake, none by default, and
   `tolerance_m`, 0.5 m; the shipped file holds it commented out), `[tiles]`, `[output]`,
-  `[run]`, `[extras]` and `[tool].source`. `[extras]` holds nine switches, each `false` by default,
+  `[run]`, `[corrections]`, `[extras]` and `[tool].source`. `[corrections]` holds `enabled` (default true): whether the joined file of an
+  area holds the data corrected ([bake-layers.md](bake-layers.md#corrections-of-the-whole-map)). It goes into no tile and into
+  no `settings`; the header of a corrected file says `corrections: true`. `[extras]` holds nine switches, each `false` by default,
   of the optional fields a bake writes into an `.extras.parquet` file beside each city tile
   (`native/extras.rs`): `street_names`, `places`, `roof_shape`, `facade_material`,
   `num_floors`, `building_names`, `speed_limits`, `prohibited_transitions` and

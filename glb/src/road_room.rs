@@ -6,17 +6,23 @@
 //! reaches over the gap to its neighbour, a little way in under a walk or rails, so that the lines of one bridge make one deck. A walk of such a deck stands on the
 //! ground its road stands on. A road that runs back beside itself in tight turns is as narrow as they
 //! leave it room.
+//!
+//! The bake works this out (`corrections`) and the file holds it; what a map is drawn from are the file's
+//! numbers. Which way a walk rides on a bridge (`rides`) is asked when it is drawn.
 use crate::{
-    Cancel,
+    Cancel, City,
     drape::Ground,
-    in_order,
-    net::{Line, Net, P, State, half_width, hypot, room_in_turns, round, states},
+    in_order, math,
+    net::{Line, Net, P, Part, State, half_width, hypot, room_in_turns, round, states},
     rules::span,
-    street_widths::is_open,
+    shifts::{self, Shift},
+    street_widths::{Sides, is_open},
 };
 use anyhow::Result;
 use std::collections::HashMap;
 
+/// A shorter stretch of a deck at the end of a carriageway has nothing beside it that is its own, in metres.
+const BRIEF_M: f64 = 12.;
 /// Metres of a square of the grid of edges.
 const CELL_M: f64 = 60.;
 /// The least cosine between lines that run side by side.
@@ -499,11 +505,20 @@ fn middle(room: &[Room], way: impl Fn(&Free) -> f64) -> f64 {
 }
 
 /// What a line gets: of every edge its new width in metres (0: as it was) and the sides on which the
-/// deck goes on, and new places in units of some vertices.
+/// deck goes on, and the stretches that move over.
 struct Fitted {
     widths: Vec<f64>,
     joined: Vec<u8>,
-    moved: Vec<(usize, P)>,
+    shifts: Vec<Shift>,
+}
+
+/// How the lines of a net were moved.
+#[derive(Clone, Debug, Default)]
+pub struct Moves {
+    /// By line, its vertices counted from its first.
+    pub shifts: Vec<Vec<Shift>>,
+    /// How far some vertices then lie from there, east and north in units, where carriageways part on a deck.
+    pub apart: Vec<(usize, P)>,
 }
 
 /// The two sides of an edge of a deck while they are worked out.
@@ -574,7 +589,7 @@ fn fit(net: &Net, beside: &Beside, number: usize, sides: [f64; 2]) -> Option<Fit
     let mut out = Fitted {
         widths: vec![0.; count],
         joined: vec![0; count],
-        moved: vec![],
+        shifts: vec![],
     };
     let mut changed = false;
     for part in &net.parts[line.parts.clone()] {
@@ -597,7 +612,7 @@ fn fit(net: &Net, beside: &Beside, number: usize, sides: [f64; 2]) -> Option<Fit
             if sides != [0.; 2] && is_open(&net.edges[line.vertices.clone()], run.start - first) {
                 if let Some([l, r]) = street(net, beside, run.clone(), sides, [own, stated]) {
                     out.widths[run.start - first..run.end - first].fill(l + r);
-                    shift(net, run.start..=run.end, (l - r) / 2., &mut out.moved);
+                    shift(run.start..=run.end, (l - r) / 2., &mut out.shifts);
                     changed = true;
                 }
                 continue;
@@ -637,6 +652,7 @@ fn fit(net: &Net, beside: &Beside, number: usize, sides: [f64; 2]) -> Option<Fit
             let like = |a: &Row, b: &Row| {
                 a.joined == b.joined && (0..2).all(|k| (b.half[k] - a.half[k]).abs() < STEP_M)
             };
+            let mut stretches = vec![];
             let mut i = 0;
             while i < rows.len() {
                 let more = rows[i + 1..].iter().take_while(|row| like(&rows[i], row));
@@ -649,10 +665,16 @@ fn fit(net: &Net, beside: &Beside, number: usize, sides: [f64; 2]) -> Option<Fit
                 let (l, r) = (far(0), far(1));
                 let from = if i > 0 { rows[i].edge } else { run.start };
                 let to = rows.get(j).map_or(run.end, |row| row.edge);
-                out.widths[from - first..to - first].fill(l + r);
-                out.joined[from - first..to - first].fill(rows[i].joined);
-                shift(net, from..=to, (l - r) / 2., &mut out.moved);
+                stretches.push((from..to, [l, r], rows[i].joined));
                 i = j;
+            }
+            if line.oneway {
+                brief(net, part, &mut stretches);
+            }
+            for (edges, [l, r], joined) in stretches {
+                out.widths[edges.start - first..edges.end - first].fill(l + r);
+                out.joined[edges.start - first..edges.end - first].fill(joined);
+                shift(edges.start..=edges.end, (l - r) / 2., &mut out.shifts);
             }
             changed = true;
         }
@@ -688,6 +710,33 @@ fn fit(net: &Net, beside: &Beside, number: usize, sides: [f64; 2]) -> Option<Fit
         }
     }
     changed.then_some(out)
+}
+
+/// A stretch of the deck of one carriageway: its edges, how far it reaches to either side, and on which the deck goes on.
+type Stretch = (std::ops::Range<usize>, [f64; 2], u8);
+
+/// Where the carriageways of a bridge part their lines begin at one point, and what lies beside the first metres of one lies beside the
+/// other: a short stretch at the end of a part has the room of the one it goes on in.
+fn brief(net: &Net, part: &Part, stretches: &mut [Stretch]) {
+    let count = stretches.len();
+    let long = |edges: &std::ops::Range<usize>| -> f64 {
+        let edge = |v: usize| {
+            let (a, b) = (net.places[v], net.places[v + 1]);
+            hypot(b[0] - a[0], b[1] - a[1])
+        };
+        edges.clone().map(edge).sum()
+    };
+    if count < 2 {
+        return;
+    }
+    for (k, next) in [(0, 1), (count - 1, count - 2)] {
+        let edges = &stretches[k].0;
+        let ends = edges.start == part.first() || edges.end == part.last();
+        if ends && long(edges) < BRIEF_M {
+            let (_, room, bits) = stretches[next].clone();
+            (stretches[k].1, stretches[k].2) = (room, bits);
+        }
+    }
 }
 
 /// The room along a run of edges: a measure at every edge, of a long one of a deck several.
@@ -768,24 +817,12 @@ fn rows(room: &[Room], half: f64) -> Vec<Row<'_>> {
     rows
 }
 
-/// The vertices of a stretch moved `by` metres to its left.
-fn shift(net: &Net, vertices: std::ops::RangeInclusive<usize>, by: f64, out: &mut Vec<(usize, P)>) {
-    if by.abs() < 0.05 {
-        return;
-    }
-    let (from, to) = (*vertices.start(), *vertices.end());
-    for v in vertices {
-        let (a, b) = (
-            net.units[from.max(v.saturating_sub(1))],
-            net.units[to.min(v + 1)],
-        );
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let long = hypot(dx, dy);
-        if long != 0. {
-            let [x, y] = net.units[v];
-            let at = [x - dy / long * by / net.unit, y + dx / long * by / net.unit];
-            out.push((v, at));
-        }
+/// A stretch moves `by` metres to its left, if that is worth it.
+fn shift(vertices: std::ops::RangeInclusive<usize>, by: f64, out: &mut Vec<Shift>) {
+    let by = shifts::whole(by);
+    if by != 0. {
+        let (from, to) = vertices.into_inner();
+        out.push(Shift { from, to, by });
     }
 }
 
@@ -825,6 +862,7 @@ fn walk(net: &Net, beside: &Beside, number: usize) -> Option<(Vec<u8>, Vec<Ride>
             if light {
                 out[v - first] = at(0.5).map_or(0, |road| road.2);
             }
+            // (of two edges of a road that meet beside it the last bits decide, so both ends are told along the edge)
             for (end, t) in [(v, 0.), (v + 1, 1.)] {
                 if net.heights[end] <= 0. || rides.iter().any(|ride| ride.0 == end) {
                     continue;
@@ -910,46 +948,75 @@ fn ramps(net: &mut Net) {
     }
 }
 
-/// The net, whose decks got their points, with every road as wide as it has room and the lines of
-/// bridge carriageways moved to the middle of their room; and what the vertices of walks ride on.
-/// `sides`: how far each reaches on the ground (`street_widths`); `trees`: the places of the mapped trees, whose rows
-/// end a road.
-pub fn fitted(
-    mut net: Net,
-    sides: &[[f64; 2]],
-    trees: &[P],
-    threads: usize,
-    cancel: &Cancel,
-) -> Result<(Net, Vec<Ride>)> {
-    ramps(&mut net);
-    let beside = Beside::new(&net, trees);
-    // without a stated width or a bridge a line is as wide as its class, but for a road in its turns
-    let spanned: Vec<usize> = (0..net.lines.len())
+/// The numbers of the lines something may be known of beside them: without a stated width or a bridge a
+/// line is as wide as its class, but for a road in its turns.
+fn spanned(net: &Net) -> Vec<usize> {
+    (0..net.lines.len())
         .filter(|&n| {
             let line = &net.lines[n];
             !line.spans.is_empty() || !(line.way.light || line.rail())
         })
-        .collect();
+        .collect()
+}
+
+/// What the vertices of walks on the decks of roads, and of the ways of a bridge of a known kind, ride on.
+///
+/// # Errors
+///
+/// Once `cancel` is set.
+pub fn rides(net: &Net, threads: usize, cancel: &Cancel) -> Result<Vec<Ride>> {
+    let beside = Beside::new(net, &[]);
+    let lines = spanned(net);
+    let shares: Vec<&[usize]> = lines.chunks(256).collect();
+    let found = in_order(&shares, threads, cancel, |share| {
+        let own = share.iter().filter_map(|&n| walk(net, &beside, n));
+        Ok(own.flat_map(|(_, rides)| rides).collect::<Vec<_>>())
+    })?;
+    Ok(found.into_iter().flatten().collect())
+}
+
+/// The net, whose decks got their points, with every road as wide as it has room and the lines of
+/// bridge carriageways moved to the middle of their room; and how they were moved.
+/// `sides`: how far each reaches on the ground (`street_widths`); `trees`: the places of the mapped trees, whose rows
+/// end a road.
+///
+/// # Errors
+///
+/// Once `cancel` is set.
+pub fn fitted(
+    mut net: Net,
+    sides: &Sides,
+    trees: &[P],
+    threads: usize,
+    cancel: &Cancel,
+) -> Result<(Net, Moves)> {
+    ramps(&mut net);
+    let beside = Beside::new(&net, trees);
+    let spanned = spanned(&net);
     let shares: Vec<&[usize]> = spanned.chunks(256).collect();
     let found = in_order(&shares, threads, cancel, |share| {
-        let one = |&n: &usize| (n, fit(&net, &beside, n, sides[n]), walk(&net, &beside, n));
+        let one = |&n: &usize| {
+            (
+                n,
+                fit(&net, &beside, n, sides.reach[n]),
+                walk(&net, &beside, n),
+            )
+        };
         Ok(share.iter().map(one).collect::<Vec<_>>())
     })?;
     drop(beside);
     let given = net.units.clone();
     let mut out = net;
-    let mut rides = vec![];
+    // how far each vertex goes to the left when every road is taken by itself; between two stretches the later one counts
+    let mut by = vec![0.; given.len()];
     for (number, fitted, walk) in found.into_iter().flatten() {
         let vertices = out.lines[number].vertices.clone();
         let edges = vertices.start..vertices.end.saturating_sub(1);
-        let mut joined = walk.map(|(bits, own)| {
-            rides.extend(own);
-            bits
-        });
+        let mut joined = walk.map(|(bits, _)| bits);
         if let Some(Fitted {
             widths,
             joined: bits,
-            moved,
+            shifts,
         }) = fitted
         {
             let line = &mut out.lines[number];
@@ -957,13 +1024,8 @@ pub fn fitted(
             let zs = &out.zs[vertices.clone()];
             let own = states(&line.spans, vertices.len(), |v| zs[v]);
             out.edges[edges.clone()].copy_from_slice(&own);
-            // of a vertex between two stretches the later one counts
-            let moved: HashMap<usize, P> = moved.into_iter().collect();
-            for (v, at) in moved {
-                if at != out.units[v] {
-                    out.units[v] = at;
-                    out.places[v] = at.map(|c| c * out.unit);
-                }
+            for own in shifts {
+                by[own.from..=own.to].fill(own.by);
             }
             joined = bits.iter().any(|b| *b != 0).then_some(bits);
         }
@@ -971,8 +1033,74 @@ pub fn fitted(
             out.edges[edge].joined = bits;
         }
     }
-    part_at_forks(&mut out, &given);
-    Ok((out, rides))
+    let shifts = shifts::shared(&out, &by, &sides.tight);
+    for (line, own) in shifts.iter().enumerate() {
+        shifts::moved(&mut out, &given, line, own);
+    }
+    let apart = part_at_forks(&mut out, &given);
+    Ok((out, Moves { shifts, apart }))
+}
+
+/// The net of a file with corrections as it is drawn: every line where they put it, as wide as they make it, with what goes on
+/// beside its edges; of any other file the net as it is. `net`: with its data and the points of its decks (`with_points`).
+pub fn corrected(mut net: Net, city: &City) -> Net {
+    if !city.corrected {
+        return net;
+    }
+    let rows: Vec<_> = city.layer("segments").collect();
+    let given = net.units.clone();
+    for number in 0..net.lines.len() {
+        let line = &net.lines[number];
+        let Some(road) = rows[line.number].road.as_ref() else {
+            continue;
+        };
+        let (first, last) = (line.vertices.start, line.vertices.end.saturating_sub(1));
+        let own = road.spans.as_chunks::<{ span::FIELDS }>().0.iter();
+        let mut shifts: Vec<Shift> = own
+            .filter(|own| own[0] == span::SHIFT)
+            .map(|&[_, value, from, to]| {
+                let [from, to] =
+                    [from, to].map(|v| (last - first).min(usize::try_from(v).unwrap_or(0)));
+                let by = f64::from(value) * span::FINE_M;
+                Shift { from, to, by }
+            })
+            .collect();
+        // one alone from 0 to 0 is the whole line
+        if let [own] = &mut shifts[..]
+            && own.to == 0
+        {
+            own.to = last - first;
+        }
+        shifts::moved(&mut net, &given, number, &shifts);
+        for &[kind, value, from, to] in road.spans.as_chunks::<{ span::FIELDS }>().0 {
+            let at = |v: i32| last.min(first + usize::try_from(v).unwrap_or(0));
+            let vertex = matches!(kind, span::EAST | span::NORTH);
+            // a range from 0 to 0 is the whole line
+            let (from, to) = match to {
+                0 if !vertex => (first, last),
+                to => (at(from), at(to)),
+            };
+            let metres = f64::from(value) * span::FINE_M;
+            match kind {
+                span::BESIDE => net.edges[from..to]
+                    .iter_mut()
+                    .for_each(|e| e.joined = value as u8),
+                span::CORRECTED => {
+                    let wide = f64::from(value) / 10.;
+                    net.edges[from..to].iter_mut().for_each(|e| e.width = wide);
+                }
+                span::EAST => net.units[from][0] += metres / net.unit,
+                span::NORTH => net.units[from][1] += metres / net.unit,
+                _ => {}
+            }
+        }
+    }
+    net.places = net
+        .units
+        .iter()
+        .map(|at| at.map(|c| c * net.unit))
+        .collect();
+    net
 }
 
 /// So far from a fork on a deck a carriageway comes back to its line.
@@ -1006,7 +1134,8 @@ impl End {
 /// Where a deck of both directions goes on in carriageways of one direction, the data have all of them begin at its
 /// middle, so that they would narrow to a neck before it: moves their beginnings over to the half of that deck each belongs
 /// to, and lets them come back to their own lines. `given`: the places as the file has them.
-fn part_at_forks(net: &mut Net, given: &[P]) {
+fn part_at_forks(net: &mut Net, given: &[P]) -> Vec<(usize, P)> {
+    let mut apart = vec![];
     let mut places: Vec<Vec<End>> = vec![];
     let mut known: HashMap<[u64; 2], usize> = HashMap::new();
     for (number, line) in net.lines.iter().enumerate() {
@@ -1068,7 +1197,7 @@ fn part_at_forks(net: &mut Net, given: &[P]) {
             .filter(|end| end.line != deck.line || end.v != deck.v)
             .map(|&end| {
                 let [dx, dy] = direction(end);
-                let turn = (by * dx - bx * dy).atan2(-(bx * dx + by * dy));
+                let turn = math::atan2(by * dx - bx * dy, -(bx * dx + by * dy));
                 (end, turn, width(end))
             })
             .collect();
@@ -1125,11 +1254,13 @@ fn part_at_forks(net: &mut Net, given: &[P]) {
                 }
             }
         }
-        for (v, off) in moved {
+        for &(v, off) in &moved {
             net.units[v] = [net.units[v][0] + off[0], net.units[v][1] + off[1]];
             net.places[v] = net.units[v].map(|c| c * net.unit);
         }
+        apart.extend(moved);
     }
+    apart
 }
 
 /// The ground under the vertices of walks that lie on the deck of a road, and of the ways of a bridge that go

@@ -18,6 +18,7 @@ use terrabake_glb::{
 };
 use terrabake_reader::{Part, Q, Road, Row};
 
+mod corrected;
 mod viewer;
 
 const GREEN: i8 = 5;
@@ -77,9 +78,8 @@ fn slope() -> Terrain {
     }
 }
 
-fn mapped_trees(city: &City, ground: &Ground, cancel: &Cancel) -> anyhow::Result<Layer> {
-    let roads = Roads::new(city, ground, cancel)?;
-    trees::mapped(city, &roads, &Paved::new(&roads), ground, cancel)
+fn mapped_trees(city: &City, ground: &Ground, _: &Cancel) -> anyhow::Result<Layer> {
+    Ok(trees::mapped(city, ground))
 }
 fn template_trees(city: &City, ground: &Ground, cancel: &Cancel) -> anyhow::Result<Layer> {
     let roads = Roads::new(city, ground, cancel)?;
@@ -376,18 +376,17 @@ fn a_mapped_tree_stands_beside_the_road_and_in_no_house() {
         spans: vec![rules::span::WIDTH, 200, 0, 1],
         ..Road::default()
     }));
-    let city = map(
-        vec![
-            row(BUILDINGS, 0, 100, &[(0, square)]),
-            motorway,
-            tree([100, 90]),
-            tree([-100, -60]),
-            tree([500, 104]),
-            tree([2200, 95]), // with a house in place of its nearer edge
-            tree([2200, 400]),
-        ],
-        None,
-    );
+    let rows = vec![
+        row(BUILDINGS, 0, 100, &[(0, square)]),
+        motorway,
+        tree([100, 90]),
+        tree([-100, -60]),
+        tree([500, 104]),
+        tree([2200, 95]), // with a house in place of its nearer edge
+        tree([2200, 400]),
+    ];
+    let header = json!({"unit_m": 0.1, "extent_m": [-2000, -2000, 2000, 2000]});
+    let city = corrected::city(header, rows, None);
     let layer = on(&city, mapped_trees);
     let places = &layer.copies[0].places;
     let at = |k: usize| [places[k].0[0], -places[k].0[2]].map(|v| (v * 10.).round() as i32);
@@ -395,8 +394,8 @@ fn a_mapped_tree_stands_beside_the_road_and_in_no_house() {
         [at(0), at(1), at(2)],
         [[100, 105], [-100, -105], [500, 104]]
     );
+    // those by the house have no room
     assert_eq!((layer.drawn, places.len()), (3, 3));
-    assert_eq!(layer.left_out.values().sum::<usize>(), 2);
 }
 
 #[test]

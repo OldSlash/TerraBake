@@ -47,8 +47,10 @@ const UNDER_M = 0.5 // so far a strip on the ground reaches in under the one it 
 const FLARE = 2 // metres in which a wider way comes down by one metre on either side, and the most it takes: farther on it
 // would lie over what stands beside it
 const FLARE_M = 12
+const [EASE, EASE_M] = [4, 20] // the same of a road that is no bridge where its width changes on its way
 const DROP_M = 9 // a way that comes down by more on either side keeps its ledge, on the ground too
 export const taper = more => Math.min(FLARE_M, FLARE * more)
+const ease = (more, bridge) => (bridge ? taper(more) : Math.min(EASE_M, EASE * more))
 const SLANTS = 2.5 // half widths an end is cut slanted at the most
 const BEHIND = 1.2 // half widths an end reaches back behind its point to close the corner beside it; one is enough up to
 // a right angle
@@ -371,20 +373,24 @@ export class Joints {
   }
 
   /** The end of a stretch at a vertex of its own line, `dir` as one goes from there into it, where the
-   * stretch before is wider: it begins as wide, within `room` metres. Null where it is not. */
+   * stretch before is wider: it begins as wide, within `room` metres. Null where it is not. Where that is a deck and this lies on the ground it
+   * begins as narrow as well: a deck is as wide as it is up to its end. */
   inner (f, v, dir, room, raised = false) {
     const { v0, edges } = this.facts(f)
     // where a deck begins a parapet does, which would stand slanted there, a stub that nothing goes on from
-    if (edges[v - 1].bridge !== edges[v].bridge) return null
+    const [at, before] = dir > 0 ? [edges[v], edges[v - 1]] : [edges[v - 1], edges[v]]
+    if (at.bridge && !before.bridge) return null
     const own = this.halves(f, dir > 0 ? v : v - 1)
     const other = this.halves(f, dir > 0 ? v - 1 : v)
     const more = Math.max(...own.map((w, n) => other[n] - w))
     if (this.turns(v0 + v)) return raised || Math.abs(more) > DROP_M ? null : this.around(f, v, dir, room, own, other)
-    if (more <= LEAST_M || more > DROP_M) return raised ? null : this.seam(f, v, dir, own)
-    const [onLeft, onRight] = this.beside(f, v, dir)
+    const less = !at.bridge && before.bridge ? Math.max(...own.map((w, n) => w - other[n])) : 0
+    const narrows = more <= LEAST_M && less > LEAST_M && less <= DROP_M
+    if (!narrows && (more <= LEAST_M || more > DROP_M)) return raised ? null : this.seam(f, v, dir, own)
+    const [onLeft, onRight] = narrows ? NO_DECK : this.beside(f, v, dir)
     if (onLeft && onRight) return null
     const lean = this.leans(v0 + v, Math.max(...own, ...other))
-    const clear = this.straight(f, v, dir, Math.min(Math.max(taper(more), lean), room))
+    const clear = this.straight(f, v, dir, Math.min(Math.max(ease(narrows ? less : more, at.bridge), lean), room))
     // no room for a square cross-section beyond the seam: the two would cross
     if (clear < lean - LEAST_M) return null
     const looks = this.looks.map((look, n) => {
@@ -392,6 +398,10 @@ export class Joints {
       const d = Math.hypot(bx - ax, by - ay) || 1
       const e = Math.hypot(cx - bx, cy - by) || 1
       miter((bx - ax) / d, (by - ay) / d, (cx - bx) / e, (cy - by) / e)
+      if (narrows) {
+        const [l, r] = corners(bx, by, Math.min(own[n], other[n]))
+        return { l, r }
+      }
       const [[l, r], [nl, nr]] = [Math.max(own[n], other[n]), own[n]].map(w => corners(bx, by, w))
       return { l: onLeft ? nl : l, r: onRight ? nr : r, nl, nr }
     })
@@ -530,7 +540,10 @@ export class Joints {
   // up to what leaves the line there.
   beside (f, v, dir) {
     const { edges, v0 } = this.facts(f)
-    const sides = beyond(edges[dir > 0 ? v : v - 1], dir)
+    const [at, before] = dir > 0 ? [edges[v], edges[v - 1]] : [edges[v - 1], edges[v]]
+    // (on the ground before a deck what that has beside it is a walk or rails, over which the road would come)
+    if (!at.bridge && before.bridge) return beyond(before, dir)
+    const sides = beyond(at, dir)
     if (!sides[0] && !sides[1]) return NO_DECK
     const { x, y } = this.layer
     for (const step of [1, -1]) {
@@ -1236,8 +1249,11 @@ export class Joints {
     for (let n = 1; n + 1 < way.length; n++) {
       const before = way.e[n - 1]
       const after = way.e[n]
-      if (before === after || edges[before] === edges[after] || edges[before].bridge !== edges[after].bridge) continue
+      if (before === after || edges[before] === edges[after]) continue
       const more = this.half(look, arm.f, before) - this.half(look, arm.f, after)
+      // a deck is as wide as it is up to its end (`inner`)
+      const [wide, thin] = more > 0 ? [before, after] : [after, before]
+      if (edges[thin].bridge && !edges[wide].bridge) continue
       if (Math.abs(more) <= LEAST_M || Math.abs(more) > DROP_M || way.v[n] < 0 || this.turns(arm.v0 + way.v[n])) continue
       // the narrower stretch, as far as its edges are alike
       const [step, own] = more > 0 ? [1, after] : [-1, before]
@@ -1245,7 +1261,7 @@ export class Joints {
       while (end > 0 && end + 1 < way.length && Math.abs(this.half(look, arm.f, way.e[step > 0 ? end : end - 1]) - this.half(look, arm.f, own)) <= LEAST_M) end += step
       const most = Math.max(...this.halves(arm.f, before).map((w, k) => Math.abs(w - this.half(this.looks[k], arm.f, after))))
       const lean = this.leans(arm.v0 + way.v[n], Math.max(...this.halves(arm.f, before), ...this.halves(arm.f, after)))
-      const long = this.straight(arm.f, way.v[n], step * arm.dir, Math.min(Math.max(taper(most), lean), 0.45 * Math.abs(way.s[end] - way.s[n])))
+      const long = this.straight(arm.f, way.v[n], step * arm.dir, Math.min(Math.max(ease(most, edges[thin].bridge), lean), 0.45 * Math.abs(way.s[end] - way.s[n])))
       // `beside`, in the direction of the arm
       if (long < lean - LEAST_M) continue
       const [one, other] = this.beside(arm.f, way.v[n], step * arm.dir)

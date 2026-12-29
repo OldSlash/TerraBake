@@ -619,6 +619,7 @@
   "help.bake.bridges.gap_m": "같은 다리의 차도와 보도 사이의 최대 간격",
   "help.bake.bridges.turn_deg": "같은 다리의 차도와 보도 사이의 최대 각도",
   "help.bake.bridges.beside": "보도가 다리에 놓이려면 차도 옆을 따라야 하는 비율",
+  "help.bake.corrections.enabled": "합친 파일에서 도로의 폭과 위치, 거리 위의 건물, 나무를 바로잡기",
   "help.bake.walls.tolerance_m": "벽 선의 단순화",
   "help.bake.walls.wall_m": "데이터에 높이가 없는 벽의 높이",
   "help.bake.walls.retaining_wall_m": "옹벽의 높이",

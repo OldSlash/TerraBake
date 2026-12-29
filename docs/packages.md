@@ -225,6 +225,9 @@ The window of `TerraBake.exe` around the panel of the baker ([native.md](native.
 
 ## `terrabake-glb`: the GLB export
 
+The baker uses its library too, for the corrections of the data (`corrections`), which are worked out from the same net of lines as the export
+draws; the parts `street_widths`, `openings::Corrected` and `road_room::fitted` serve the bake alone.
+
 - Responsibility: a city file and its terrain file made into a GLB that shows what the viewer's
   plain look shows ([glb.md](glb.md)); the program `terrabake-glb` and the library
   `terrabake_glb.dll`.

@@ -1,17 +1,20 @@
-//! How buildings and ways share a place, as the viewer's `openings.js` has it: the street stays open beneath
+//! How buildings and ways share a place: the street stays open beneath
 //! a roof or a station that stands above it, shops beneath a viaduct end under it, and a passage the
 //! file marks through a house has a mouth in its wall.
 //!
 //! The file seldom says on which level a building stands, and of many it knows no height; what runs
 //! through the outline tells which it is. No building goes, none gets another outline, and a height the
 //! file knows stays.
+//!
+//! The bake finds this (`Found`) and the file holds it, from which a map is drawn (`Openings`).
 use crate::{
     City,
-    net::{Line, Net, P, State, hypot},
-    rules::{house::ASSUMED, mouth, over, span, under},
+    net::{Line, Net, P, State, hypot, round},
+    rules::{RAIL_KIND, house::ASSUMED, mouth, over, span, under},
 };
+use anyhow::Result;
 use std::collections::{HashMap, HashSet};
-use terrabake_reader::Row;
+use terrabake_reader::{OVER_HALL, Q, Row, codec::MOUTH_HEAD};
 
 /// The dark mouth of a passage in the wall of a house.
 #[derive(Clone, Debug)]
@@ -25,15 +28,97 @@ pub struct Mouth {
     pub into: P,
 }
 
-/// What stays open under the buildings and through them.
+/// What stays open under the buildings and through them, as the file has it.
 #[derive(Debug, Default)]
 pub struct Openings {
-    /// The buildings that stand otherwise than the heights of the file alone say, by their numbers in their layer, with the
-    /// heights they are drawn with.
-    pub houses: HashMap<usize, Row>,
-    /// Those of them that are stations over a street, beneath which the piers of the tracks stand.
+    /// The stations over a street, by their numbers in their layer, beneath which the piers of the tracks stand.
     pub halls: HashSet<usize>,
     pub mouths: Vec<Mouth>,
+}
+
+impl Openings {
+    pub fn new(city: &City) -> Openings {
+        let mut out = Openings::default();
+        for (number, row) in city.layer("buildings").enumerate() {
+            if row.over == OVER_HALL {
+                out.halls.insert(number);
+            }
+            let mut list = &row.mouths[..];
+            while let Some((mouth, rest)) = read(city, row, list) {
+                out.mouths.push(mouth);
+                list = rest;
+            }
+        }
+        out
+    }
+}
+
+/// The first mouth of a list of the file, and what follows it.
+fn read<'a>(city: &City, row: &Row, list: &'a [i32]) -> Option<(Mouth, &'a [i32])> {
+    let (&[n, foot, high, _, east, north], rest) = list.split_first_chunk::<MOUTH_HEAD>()?;
+    let (places, rest) = rest.split_at_checked(2 * usize::try_from(n).ok()?)?;
+    let from = city.at(row.points().next()?);
+    let line = places.as_chunks::<2>().0.iter();
+    let at = |p: &[i32; 2]| [0, 1].map(|k| from[k] + f64::from(p[k]) / PLACES_PER_M);
+    let mouth = Mouth {
+        line: line.map(at).collect(),
+        foot: f64::from(foot) / 10.,
+        high: f64::from(high) / 10.,
+        into: [east, north].map(|v| f64::from(v) / 1000.),
+    };
+    Some((mouth, rest))
+}
+
+/// The places of a mouth are given in millimetres.
+const PLACES_PER_M: f64 = 1000.;
+
+/// What a class of a railway has more in a mouth than its number, for roads have the same numbers.
+const RAIL_CLASSES: i32 = 100;
+
+/// A mouth the bake found, in the wall of a house.
+#[derive(Clone, Debug)]
+pub struct Found {
+    /// The house by its number in its layer.
+    pub house: usize,
+    /// The class of the way in the file.
+    class: i32,
+    /// Along the wall, a little before it, in units from the origin of the map.
+    line: Vec<P>,
+    /// In decimetres.
+    foot: f64,
+    high: f64,
+    into: P,
+}
+
+impl Found {
+    /// As the file stores it, in the wall of a house whose first corner is `from`.
+    ///
+    /// # Errors
+    ///
+    /// Where a number is beyond 32 bits.
+    pub fn stored(&self, city: &City, from: Q) -> Result<Vec<i32>> {
+        let from = city.units(from);
+        let [east, north] = self.into.map(|v| round(1000. * v));
+        let head = [round(self.foot), round(self.high)];
+        let mut out = vec![i32::try_from(self.line.len())?];
+        out.extend(head.map(|v| v as i32));
+        out.extend([self.class, east as i32, north as i32]);
+        for at in &self.line {
+            out.extend([0, 1].map(|k| round((at[k] - from[k]) * city.unit * PLACES_PER_M) as i32));
+        }
+        Ok(out)
+    }
+}
+
+/// What the bake finds of the buildings of a map and the ways through them.
+#[derive(Debug, Default)]
+pub struct Corrected {
+    /// The feet and the tops in decimetres of the buildings that stand otherwise than the data say, by their numbers in their
+    /// layer.
+    pub houses: HashMap<usize, [u16; 2]>,
+    /// Those of them that are stations over a street.
+    pub halls: HashSet<usize>,
+    pub mouths: Vec<Found>,
 }
 
 type Square = [i64; 2];
@@ -68,9 +153,12 @@ struct Passage {
     /// endless where another passage begins.
     since: f64,
     until: f64,
+    /// Its height over the ground in decimetres.
     z: f64,
     half: f64,
     high: f64,
+    /// The class of the way as a mouth has it.
+    class: i32,
 }
 
 /// A house something may be the matter with.
@@ -257,6 +345,10 @@ fn passages(net: &Net) -> Vec<Passage> {
         } else {
             mouth::ROAD
         };
+        let class = match line.kind {
+            RAIL_KIND => RAIL_CLASSES + i32::from(line.class),
+            _ => i32::from(line.class),
+        };
         for part in &net.parts[line.parts.clone()] {
             let mut before = 0;
             for v in part.vertices.start..part.vertices.end.saturating_sub(1) {
@@ -279,9 +371,10 @@ fn passages(net: &Net) -> Vec<Passage> {
                     to: 1.,
                     since: f64::NEG_INFINITY,
                     until: 0.,
-                    z: net.heights[v].min(net.heights[v + 1]),
+                    z: net.zs[v].min(net.zs[v + 1]),
                     half,
                     high,
+                    class,
                 });
             }
         }
@@ -353,9 +446,9 @@ impl Beside {
     }
 }
 
-impl Openings {
-    /// Of a map by its lines as the file has them. `thickness`: of decks and of those of light ways in metres.
-    pub fn new(city: &City, net: &Net, thickness: [f64; 2]) -> Openings {
+impl Corrected {
+    /// Of a map by its lines as the data have them. `thickness`: of decks and of those of light ways in metres.
+    pub fn new(city: &City, net: &Net, thickness: [f64; 2]) -> Corrected {
         let cell = over::CELL_M / net.unit;
         let passages = passages(net);
         let mut passed = HashSet::new();
@@ -439,7 +532,7 @@ impl Openings {
         for line in &net.lines {
             ways(net, line, thickness, &beside, &mut some);
         }
-        let mut out = Openings::default();
+        let mut out = Corrected::default();
         for one in &mut some {
             let Some([foot, top]) = stands(one, &ends, net.unit) else {
                 continue;
@@ -450,12 +543,7 @@ impl Openings {
             }
             one.open = over;
             one.top = top;
-            let row = Row {
-                min: foot as u16,
-                height: top as u16,
-                ..one.row.clone()
-            };
-            out.houses.insert(one.number, row);
+            out.houses.insert(one.number, [foot as u16, top as u16]);
         }
         out.mouths = mouths(&passages, &beside, &some, net.unit);
         out
@@ -582,7 +670,7 @@ fn stands(one: &mut One, ends: &HashMap<[u64; 2], Option<P>>, unit: f64) -> Opti
     Some([foot.max(one.top - over::THICK).min(thin), one.top])
 }
 
-fn mouths(passages: &[Passage], beside: &Beside, some: &[One], unit: f64) -> Vec<Mouth> {
+fn mouths(passages: &[Passage], beside: &Beside, some: &[One], unit: f64) -> Vec<Found> {
     let mut out = vec![];
     for passage in passages {
         let near: Vec<&One> = beside
@@ -608,7 +696,7 @@ fn mouth_at(
     near: &[&One],
     (cuts, k, odd): (&[Cut], usize, bool),
     unit: f64,
-) -> Option<Mouth> {
+) -> Option<Found> {
     let [a, b] = passage.ends;
     let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
     let long = hypot(dx, dy);
@@ -626,7 +714,7 @@ fn mouth_at(
     if passage.since + gone > mouth::END_M && passage.until - gone > mouth::END_M {
         return None;
     }
-    let top = passage.high.min(one.top - 10. * passage.z - mouth::ABOVE);
+    let top = passage.high.min(one.top - passage.z - mouth::ABOVE);
     if top < mouth::LEAST {
         return None;
     }
@@ -669,13 +757,13 @@ fn mouth_at(
     }
     // a little before the wall, round slight bends of it
     let off = (turn * out).signum() * mouth::OFF_M / unit;
-    Some(Mouth {
-        line: line
-            .iter()
-            .map(|[p, n]| [0, 1].map(|k| (p[k] + off * n[k]) * unit))
-            .collect(),
+    let before = |[p, n]: &[P; 2]| [0, 1].map(|k| p[k] + off * n[k]);
+    Some(Found {
+        house: one.number,
+        class: passage.class,
+        line: line.iter().map(before).collect(),
         foot: passage.z,
-        high: top / 10.,
+        high: top,
         into: [-out * dx / long, -out * dy / long],
     })
 }
