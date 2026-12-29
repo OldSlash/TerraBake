@@ -13,6 +13,7 @@ use terrabake_glb::{
 use terrabake_reader::{Part, Road, Row};
 
 mod common;
+mod corrected;
 mod viewer;
 
 /// A place and its colour.
@@ -55,7 +56,7 @@ fn slope() -> Terrain {
 fn houses(city: &City) -> Layer {
     let (ground, cancel) = (Ground::new(city), Cancel::new());
     let roads = Roads::new(city, &ground, &cancel).expect("roads");
-    buildings::layer(city, &roads.decks, &roads.openings, &ground, &cancel).expect("houses")
+    buildings::layer(city, &roads.decks, &ground, &cancel).expect("houses")
 }
 
 /// The corners a GLB of the layer holds, read back out of its bytes, with their colours.
@@ -76,6 +77,11 @@ fn corners(city: &City, layer: &Layer, small: bool) -> Vec<Corner> {
     };
     let glb = common::Glb::parse(&written.bytes);
     glb.parts().into_iter().flat_map(of).collect()
+}
+
+/// Whether a house stands over a street by a correction, so that one sees it from beneath.
+fn closed_beneath(row: &Row) -> bool {
+    row.over > 0 && row.min > 0
 }
 
 #[test]
@@ -117,6 +123,9 @@ fn look_at_corners(small: bool, high: f64) {
                 if foot < height(row.height) {
                     wanted.extend([(height(row.height), walls), (foot, walls)]);
                 }
+                if closed_beneath(row) {
+                    wanted.push((foot, rules::CONCRETE));
+                }
                 for (up, colour) in wanted {
                     let near = |c: &Corner| {
                         let [x, y, z] = c.0;
@@ -154,9 +163,11 @@ fn look_at_corners(small: bool, high: f64) {
 fn walls_face_outward_and_roofs_up() {
     for (name, city) in cities() {
         let layer = houses(&city);
-        let (mut up, mut sides, mut solid) = (0., 0., 0.);
+        let (mut up, mut down, mut sides, mut solid) = (0., 0., 0., 0.);
         for mesh in layer.patches.iter().map(|p| &p.mesh) {
+            let shades = mesh.shades.as_deref().expect("a colour per corner");
             for t in &mesh.triangles {
+                let beneath = shades[t[0] as usize] == rules::CONCRETE;
                 let [a, b, c] = t.map(|k| mesh.places[k as usize]);
                 let (u, v) = (
                     [0, 1, 2].map(|k| b[k] - a[k]),
@@ -167,6 +178,10 @@ fn walls_face_outward_and_roofs_up() {
                     u[2] * v[0] - u[0] * v[2],
                     u[0] * v[1] - u[1] * v[0],
                 ];
+                if beneath {
+                    down -= normal[1] / 2.;
+                    continue;
+                }
                 assert!(normal[1] >= 0., "{name}: a triangle that looks down");
                 up += normal[1] / 2.;
                 if normal[1] == 0. {
@@ -177,7 +192,7 @@ fn walls_face_outward_and_roofs_up() {
                 }
             }
         }
-        let (mut area, mut wall, mut volume) = (0., 0., 0.);
+        let (mut area, mut under, mut wall, mut volume) = (0., 0., 0., 0.);
         for row in city.layer("buildings") {
             let high = f64::from(row.height - row.min.min(row.height)) / 10.;
             for part in &row.parts {
@@ -191,6 +206,7 @@ fn walls_face_outward_and_roofs_up() {
                     twice.abs() / 2.
                 };
                 area += own;
+                under += if closed_beneath(row) { own } else { 0. };
                 volume += own * high;
                 wall += high
                     * edges()
@@ -200,6 +216,7 @@ fn walls_face_outward_and_roofs_up() {
         }
         for (what, got, wanted) in [
             ("roofs", up, area),
+            ("undersides", down, under),
             ("walls", sides, wall),
             ("inside", solid, volume),
         ] {
@@ -420,14 +437,13 @@ fn way(kind: i16, class: u8, points: [[i32; 2]; 2], high: i32, spans: Vec<i32>) 
     }
 }
 
-/// The feet and the tops in decimetres of the houses that stand otherwise than the file says, by their numbers.
+/// The feet and the tops in decimetres of the houses that stand otherwise than the data say, by their numbers.
 fn stand_otherwise(rows: Vec<Row>) -> BTreeMap<usize, [u16; 2]> {
     let header = json!({"unit_m": 0.1, "extent_m": [0, 0, 200, 200]});
-    let city = City::of_rows(header, rows, None).expect("a map");
-    let ground = Ground::new(&city);
-    let roads = Roads::new(&city, &ground, &Cancel::new()).expect("roads");
-    let houses = roads.openings.houses.iter();
-    houses.map(|(n, row)| (*n, [row.min, row.height])).collect()
+    let city = corrected::city(header, rows, None);
+    let houses = city.layer("buildings").enumerate();
+    let houses = houses.filter(|(_, row)| row.over > 0);
+    houses.map(|(n, row)| (n, [row.min, row.height])).collect()
 }
 
 #[test]

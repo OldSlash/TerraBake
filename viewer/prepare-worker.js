@@ -11,7 +11,7 @@ const FILES = [
   'blocks.js', 'skyline.js', 'thin.js', 'visibility.js', 'detail.js', 'lean.js', 'infrastructure.js',
   'landuse.js', 'walls.js', 'markings.js', 'params.js', 'folders.js', 'snow-line.js', 'fog.js', 'landscape.js',
   'natural.js', 'raster.js', 'natural-textures.js', 'natural-pixels.js', 'model-fields.js',
-  'model-paint.js', 'model-buildings.js', 'model-trees.js', 'road-room.js', 'street-widths.js',
+  'model-paint.js', 'model-buildings.js', 'model-trees.js', 'road-room.js',
   'three-of-page.js', 'triangles.js', 'vendor/three/earcut.js', 'vendor/fzstd/index.mjs',
   ...['index', 'indexes', 'constants', 'convert', 'wkb', 'metadata', 'schema', 'thrift', 'geoparquet', 'read',
   'filter', 'bloom', 'xxhash', 'utils', 'plan', 'rowgroup', 'assemble', 'variant', 'column', 'datapage',

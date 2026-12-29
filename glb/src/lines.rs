@@ -8,7 +8,7 @@ use crate::{
     joints::{Corners, Cut, Joints, LEAST_M, Look, Only, is_round, way::round_end},
     junctions,
     mesh::Paint,
-    net::{Mode, Net, P, State, half_width, hypot, midway, states},
+    net::{Mode, Net, P, State, half_width, hypot, midway, of_data, states},
     roads::Roads,
     rules::{self, span},
 };
@@ -49,6 +49,8 @@ pub(crate) struct End {
 #[derive(Clone, Debug)]
 pub struct Line<'a> {
     pub row: &'a Row,
+    /// The number of its row in the layer.
+    pub number: usize,
     pub way: rules::Way,
     pub tracks: Vec<Track>,
     /// Nothing ties it to the ground but its own ends.
@@ -136,6 +138,7 @@ pub fn lines(city: &City) -> Vec<Line<'_>> {
         }
         out.push(Line {
             row,
+            number,
             way: rules::way_of(row.kind, class),
             tracks,
             anchorless: anchorless.contains(&(number as i64)),
@@ -156,15 +159,18 @@ pub fn lines(city: &City) -> Vec<Line<'_>> {
     out
 }
 
-/// The order of two lines of the same points: by their parts, then by what else the file says of them, in
-/// the order of the columns' names.
+/// The order of two lines of the same points: by their parts, then by what else the data say of them, in
+/// the order of the columns' names, and at last by what the bake has corrected.
 fn by_content(a: &Row, b: &Row) -> Ordering {
     let parts = |row: &Row| -> Vec<_> { row.parts.iter().map(|p| (p.pts.len(), p.role)).collect() };
     let road = |row: &Row| {
         let road = row.road.as_ref();
-        road.map(|r| (r.class, r.oneway, r.subclass, r.spans.clone()))
+        road.map(|r| (r.class, r.oneway, r.subclass, of_data(&r.spans)))
             .unwrap_or_default()
     };
+    fn all(row: &Row) -> &[i32] {
+        row.road.as_ref().map_or(&[], |road| &road.spans)
+    }
     let ((class, oneway, subclass, spans), other) = (road(a), road(b));
     let start = |row: &Row| row.line.map(|line| line.1);
     a.parts
@@ -181,6 +187,7 @@ fn by_content(a: &Row, b: &Row) -> Ordering {
         .then_with(|| spans.cmp(&other.3))
         .then(subclass.cmp(&other.2))
         .then_with(|| a.zs.cmp(&b.zs))
+        .then_with(|| all(a).cmp(all(b)))
 }
 
 // ---------------------------------------------------------------- stretches and their stations

@@ -18,6 +18,7 @@ use terrabake_glb::{
 };
 use terrabake_reader::{Part, Q, Road, Row};
 
+mod corrected;
 mod viewer;
 
 const PRIMARY: u8 = 3;
@@ -65,7 +66,7 @@ fn city(rows: Vec<Row>, slope: Option<fn(f64, f64) -> f64>) -> City {
             .collect(),
         anchors: Default::default(),
     });
-    City::of_rows(header, rows, terrain).expect("a made-up map")
+    corrected::city(header, rows, terrain)
 }
 
 fn roads(city: &City) -> Roads {
@@ -663,8 +664,7 @@ fn golden_file() -> Result<()> {
 fn undersides(city: &City) -> Vec<viewer::Triangle> {
     let (ground, cancel) = (Ground::new(city), Cancel::new());
     let roads = roads(city);
-    let houses =
-        buildings::layer(city, &roads.decks, &roads.openings, &ground, &cancel).expect("houses");
+    let houses = buildings::layer(city, &roads.decks, &ground, &cancel).expect("houses");
     let of = |mesh: &Mesh| {
         let shades = mesh.shades.clone().unwrap_or_default();
         let own = mesh.triangles.iter();

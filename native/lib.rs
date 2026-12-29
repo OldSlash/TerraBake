@@ -105,7 +105,7 @@ pub mod dev {
     pub use crate::geometry::dense;
     pub use crate::grid::Grid;
     pub use crate::lines::{SeamRows, Seams, cut_ends, seams};
-    pub use crate::math::{asin, asinh, atan, atanh, sincos, sinhcosh, tanh};
+    pub use crate::math::{asin, asinh, atan, atan2, atanh, cos, sin, sincos, sinhcosh, tan, tanh};
     pub use crate::panel::STEPS;
     pub use crate::terrain::nearest_equator;
     /// The grids an area meets with their tiles, for tiles of `size_m` in units of `unit_m`:

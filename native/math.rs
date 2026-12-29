@@ -189,6 +189,10 @@ pub fn sincos(x: f64) -> (f64, f64) {
     }
 }
 fn ratio(n: f64, d: f64) -> f64 {
+    angle(n, d, 0)
+}
+/// The angle whose tangent is n / d, both 0 or more; `from` 8: that angle taken from a half turn.
+fn angle(n: f64, d: f64, from: usize) -> f64 {
     let swap = n > d;
     let (n, d) = if swap { (d, n) } else { (n, d) };
     let a = n / d;
@@ -205,11 +209,28 @@ fn ratio(n: f64, d: f64) -> f64 {
     let u = if i == 0 { a } else { (n - c * d) / (d + c * n) };
     let z = u * u;
     let p = u + u * (z * poly(z, &ATAN));
-    let j = i + 4 * usize::from(swap);
+    let j = i + 4 * usize::from(swap) + from;
     ATAN_HI[j] + (ATAN_LO[j] + ATAN_SIGN[j] * p)
 }
 pub fn atan(x: f64) -> f64 {
     ratio(x.abs(), 1.).copysign(x)
+}
+/// The angle of the way `x` east and `y` north, from -PI to PI; 0 of no way.
+pub fn atan2(y: f64, x: f64) -> f64 {
+    if x == 0. && y == 0. {
+        return 0.;
+    }
+    angle(y.abs(), x.abs(), if x < 0. { 8 } else { 0 }).copysign(y)
+}
+pub fn sin(x: f64) -> f64 {
+    sincos(x).0
+}
+pub fn cos(x: f64) -> f64 {
+    sincos(x).1
+}
+pub fn tan(x: f64) -> f64 {
+    let (sin, cos) = sincos(x);
+    sin / cos
 }
 pub fn asin(x: f64) -> f64 {
     let a = x.abs();
@@ -291,5 +312,33 @@ pub fn atanh(x: f64) -> f64 {
             t / (1. - a)
         }))
         .copysign(x)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn angles_and_their_functions() {
+        let near =
+            |a: f64, b: f64| assert!((a - b).abs() < 1e-15 * (1. + b.abs()), "{a} is not {b}");
+        for k in -720..=720 {
+            let turn = f64::from(k) * std::f64::consts::PI / 720.;
+            near(sin(turn), turn.sin());
+            near(cos(turn), turn.cos());
+            for long in [1e-3, 1., 7e4] {
+                let (y, x) = (long * turn.sin(), long * turn.cos());
+                near(atan2(y, x), y.atan2(x));
+            }
+            if turn.cos().abs() > 0.1 {
+                near(tan(turn), turn.tan());
+            }
+        }
+        assert_eq!([atan2(0., 0.), atan2(0., 2.)], [0., 0.]);
+        assert_eq!(
+            [atan2(0., -2.), atan2(3., 0.), atan2(-3., 0.)],
+            [180f64, 90., -90.].map(f64::to_radians)
+        );
     }
 }

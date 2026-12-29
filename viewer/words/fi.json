@@ -621,6 +621,7 @@
   "help.bake.bridges.gap_m": "suurin rako saman sillan tien ja jalkakäytävän välillä",
   "help.bake.bridges.turn_deg": "suurin kulma saman sillan tien ja jalkakäytävän välillä",
   "help.bake.bridges.beside": "osuus jalkakäytävästä, jonka on kuljettava tien vieressä ollakseen sen sillalla",
+  "help.bake.corrections.enabled": "korjaa teiden leveydet ja paikat, katujen yllä olevat talot ja puut yhdistetyssä tiedostossa",
   "help.bake.walls.tolerance_m": "muuriviivojen yksinkertaistus",
   "help.bake.walls.wall_m": "muurin korkeus, kun tiedoissa ei ole sitä",
   "help.bake.walls.retaining_wall_m": "tukimuurin korkeus",

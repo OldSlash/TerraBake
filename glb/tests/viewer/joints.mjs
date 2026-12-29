@@ -3,7 +3,8 @@
 //   node joints.mjs <viewer folder> <city file> <terrain file or -> <origin east> <origin north> <list>...
 //
 // In place of the city file may stand a map made up by a test, as JSON: { unit, lines: [{ kind, class, oneway,
-// spans, zs, points }], houses: [{ kind, source, height, ring }], water: [ring], supports: [place], trees: [place], terrain: null or { header, pointsX, pointsY, heights } }.
+// spans, zs, points }], houses: [{ kind, source, height, min, spans, ring }], water: [ring], supports: [place], terrain: null or { header, pointsX, pointsY, heights } }.
+// It is one the bake has corrected.
 // The origin is that of the library, in units, so that both have the same places to the last bit. The output
 // is a line of JSON, how many numbers each list has, and then the numbers as 64-bit floats. The lists:
 //
@@ -15,7 +16,7 @@
 //   roles    of every member
 //   square   of every way out of a point
 //   high     the points where a way is off the ground
-//   room     with every road as wide as it has room: of every vertex east, north and height in metres
+//   room     the roads as they are drawn: of every vertex east, north and height in metres
 //   states   the same: of every edge tunnel, bridge, enclosed, level, width, where the deck goes on and what a bridge is built as
 //   added    of every member its vertex and its way along the edge then
 //   chosen   of every point whether it is joined by the lines as the file has them
@@ -33,7 +34,6 @@
 //   mouths   of every mouth of a passage through a building its foot over the ground, its height, how many points
 //            it has and the first and the last of them in metres, in order
 //   junctions the triangles of the surfaces of the junctions, as the plain look has them
-//   trees    where the mapped trees stand that have room, east and north in metres, in order
 import { readFileSync, writeSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -42,7 +42,7 @@ const [viewer, cityFile, terrainFile, east, north, ...lists] = process.argv.slic
 const load = name => import(pathToFileURL(join(resolve(viewer), name)))
 const { deckGround } = await load('deck-ground.js')
 const { deckFloors } = await load('deck-floor.js')
-const [{ Pool }, { openCity, readCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { fitRoads }, { streetWidths }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { LEVEL, carriedBases, levelLine, segmentBases }, { shapedGround, streetsOf }, { readTerrain }, { waterTest }, { junctionsOf, withStreets, openingsOf: surfacesOver }, { openingsOf }, trunks, { polygonClearance }, { waterLinePieces }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'street-widths.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'shape.js', 'terrain.js', 'water.js', 'junctions.js', 'openings.js', 'trunks.js', 'green.js', 'prepare.js'].map(load))
+const [{ Pool }, { openCity, readCity }, { openTerrain }, params, { packLayer, unpackLayer }, { mergeLayers }, meets, joints, { apart, asMapped, drawnRoads }, segments, { looksOf, widthsOf }, { ribbonLook }, { isMountain, modelRoadWidth }, { LEVEL, carriedBases, levelLine, segmentBases }, { shapedGround, streetsOf }, { readTerrain }, { waterTest }, { junctionsOf, withStreets, openingsOf: surfacesOver }, { mouthsOf }] = await Promise.all(['pool.js', 'reader.js', 'terrain.js', 'params.js', 'prepare.js', 'tiles.js', 'meets.js', 'joints.js', 'road-room.js', 'segments.js', 'roads.js', 'natural.js', 'model-fields.js', 'drape.js', 'shape.js', 'terrain.js', 'water.js', 'junctions.js', 'openings.js'].map(load))
 
 const bytes = path => {
   const data = readFileSync(path)
@@ -72,17 +72,19 @@ async function layerOfFile () {
     workers: 1,
     params: { layers: null, indoor: false, hide: [], colour: 'default', treeSteps: { plain: params.DEFAULT_TREE_STEP_M, model: params.STYLES.model.treeStep } }
   }, { 'city:0': city, ...(terrain && { 'terrain:0': terrain }) })
-  const [built, wet, known, planted, streams] = [1, 3, 9, 6, 4].map(code => groups.some(g => g.layer === code)) // the codes of houses, areas of water, points of roads, trees and lines of water
-  await held.want(['layer:segments', ...(planted ? ['layer:trees'] : []), ...(streams ? ['layer:water_lines'] : []), ...(wet ? ['layer:water_areas'] : []), ...(built ? ['layer:buildings'] : []), ...(known ? ['layer:road_points'] : [])])
-  const all = terrain && mergeLayers([await readCity(city)], origin)
-  const [streets, water, lines] = [2, 3, 4].map(code => all?.find(l => l.code === code) ?? null)
+  const [built, wet, known] = [1, 3, 9].map(code => groups.some(g => g.layer === code)) // the codes of houses, areas of water and points of roads
+  await held.want([...(wet ? ['layer:water_areas'] : []), ...(built ? ['layer:buildings'] : []), ...(known ? ['layer:road_points'] : [])])
+  const read = await readCity(city)
+  const all = mergeLayers([header.corrections ? { ...read, layers: read.layers.map(l => (l.code === 2 ? asMapped(l) : l)) } : read], origin)
+  const [layer, drawn] = apart(all.find(l => l.code === 2))
+  const [water, lines] = [3, 4].map(code => all.find(l => l.code === code) ?? null)
   const points = known && unpackLayer(held.get('layer:road_points'))
   const supports = Array.from({ length: points ? points.featureCount : 0 }, (_, f) => f).filter(f => points.kind[f] >= 4).map(f => [points.x[f] * unit, points.y[f] * unit, points.kind[f]])
-  return { supports, trees: planted && unpackLayer(held.get('layer:trees')), streams: streams && unpackLayer(held.get('layer:water_lines')), houses: built && unpackLayer(held.get('layer:buildings')), water: wet && unpackLayer(held.get('layer:water_areas')), unit, layer: unpackLayer(held.get('layer:segments')), surface: terrain && shapedGround(await readTerrain(terrain), terrainStep, origin.map(v => v * unit), unit, { water, lines, streets: streetsOf(streets, unit) }), heights: settings?.heights ?? {} }
+  return { supports, drawn, houses: built && unpackLayer(held.get('layer:buildings')), water: wet && unpackLayer(held.get('layer:water_areas')), unit, layer, surface: terrain && shapedGround(await readTerrain(terrain), terrainStep, origin.map(v => v * unit), unit, { water, lines, streets: streetsOf(layer, unit) }), heights: settings?.heights ?? {} }
 }
 // the same of a made-up map
 function layerOfLines () {
-  const { unit, lines, terrain, houses, water, supports, trees } = JSON.parse(readFileSync(cityFile))
+  const { unit, lines, terrain, houses, water, supports } = JSON.parse(readFileSync(cityFile))
   // areas of one ring each
   const areas = rings => {
     const out = { featureCount: rings.length, partOffsets: [0], vertexOffsets: [0], x: [], y: [] }
@@ -102,12 +104,12 @@ function layerOfLines () {
     layer.vertexOffsets.push(layer.x.length)
     layer.partOffsets.push(layer.vertexOffsets.length - 1)
   }
-  const [merged] = mergeLayers([{ header: { unit_m: unit }, layers: [layer] }], origin)
+  const [merged, drawn] = apart(mergeLayers([{ header: { unit_m: unit }, layers: [asMapped(layer)] }], origin)[0])
   const built = areas(houses.map(house => house.ring))
-  if (built) Object.assign(built, { kind: houses.map(house => house.kind), columns: { height_dm: houses.map(house => house.height), height_source: houses.map(house => house.source), min_height_dm: houses.map(() => 0) } })
-  return { unit, layer: merged, houses: built, water: river, trees: areas(trees.map(place => [place])), supports: supports.map(p => p.map((v, k) => (v - origin[k]) * unit)), surface: terrain && shapedGround({ ...terrain, heights: Int32Array.from(terrain.heights) }, params.DEFAULT_TERRAIN_STEP_M, origin.map(v => v * unit), unit, { water: river, streets: streetsOf(merged, unit) }), heights: {} }
+  if (built) Object.assign(built, { kind: houses.map(house => house.kind), columns: { height_dm: houses.map(house => house.height), height_source: houses.map(house => house.source), min_height_dm: houses.map(house => house.min), spans: houses.map(house => house.spans) } })
+  return { unit, layer: merged, drawn, houses: built, water: river, supports: supports.map(p => p.map((v, k) => (v - origin[k]) * unit)), surface: terrain && shapedGround({ ...terrain, heights: Int32Array.from(terrain.heights) }, params.DEFAULT_TERRAIN_STEP_M, origin.map(v => v * unit), unit, { water: river, streets: streetsOf(merged, unit) }), heights: {} }
 }
-const { unit, layer, surface, heights, water = null, houses = null, supports, trees = null, streams = null } = cityFile.endsWith('.json') ? layerOfLines() : await layerOfFile()
+const { unit, layer, surface, heights, water = null, houses = null, supports, drawn } = cityFile.endsWith('.json') ? layerOfLines() : await layerOfFile()
 
 // each list is worked out when it is asked for
 const known = new Map()
@@ -115,7 +117,7 @@ const once = (name, make) => () => { if (!known.has(name)) known.set(name, make(
 const table = once('table', () => meets.meetingPoints(layer, unit))
 const who = once('who', () => joints.whoGoesOn(layer, unit, table()))
 const fitted = once('fitted', () => {
-  const own = unpackLayer(packLayer(fitRoads(layer, unit, trees || null, streetWidths(layer, unit, houses ? [houses] : []))))
+  const own = unpackLayer(packLayer(drawnRoads(layer, unit, drawn)))
   if (surface) {
     const { vertices, bases } = carriedBases(own, unit, surface, meets.onAdded(deckGround(layer, unit, surface, table()), layer, own))
     own.carried = new Map(Array.from(vertices, (v, k) => [v, bases[k]]))
@@ -161,7 +163,9 @@ const faces = ({ index, positions, colours }, colourOf) => {
   return out
 }
 const every = l => Array.from({ length: l.featureCount }, (_, f) => f)
-const open = once('open', () => (houses ? openingsOf(houses, layer, unit, [10 * (heights.deck_thickness_m ?? segments.DECK_THICKNESS_M), 10 * (heights.light_deck_thickness_m ?? segments.LIGHT_DECK_THICKNESS_M)]) : { features: [], halls: [], mouths: [] }))
+const told = h => houses?.columns?.spans?.[h] ?? houses?.columns?.spans?.get?.(h) ?? []
+const over = houses?.columns?.spans ? every(houses).filter(h => told(h)[0] > 0) : []
+const open = once('open', () => ({ halls: over.filter(h => told(h)[0] === 2), mouths: houses?.columns?.spans ? mouthsOf(houses, unit) : [] }))
 const inOrder = rows => rows.sort((a, b) => { const k = a.findIndex((v, n) => v !== b[n]); return k < 0 ? 0 : a[k] - b[k] }).flat()
 const stood = once('stood', () => {
   const { own, base } = standing()
@@ -210,7 +214,7 @@ const make = {
   joined: () => Array.from(joined().joined),
   ends: () => { const { roles, square } = joined(); return each(roles.length, m => [roles[m], square[2 * m], square[2 * m + 1]]) },
   bases: () => (surface ? each(layer.featureCount, f => Array.from(standing().base(f))) : []),
-  openings: () => inOrder(open().features.map((h, k) => [...(v => [houses.x[v], houses.y[v]])(houses.vertexOffsets[houses.partOffsets[h]]), open().feet[k], open().tops[k], Number(open().halls.includes(h))])),
+  openings: () => inOrder(over.map(h => [...(v => [houses.x[v], houses.y[v]])(houses.vertexOffsets[houses.partOffsets[h]]), houses.columns.min_height_dm[h], houses.columns.height_dm[h], Number(open().halls.includes(h))])),
   mouths: () => inOrder(open().mouths.map(({ xs, ys, z, high }) => [z, high, xs.length, xs[0], ys[0], xs.at(-1), ys.at(-1)])),
   junctions: () => {
     const out = []
@@ -228,15 +232,6 @@ const make = {
       }
     }
     return out
-  },
-  trees: () => {
-    if (!trees) return []
-    const rings = trunks.pavedRings(fitted(), unit, withStreets(fitted(), joined(), unit), () => true)
-    const [wet, inHouse] = [water && waterTest(water, 1, 200 / unit), houses && polygonClearance(houses, every(houses), 400)]
-    const inStream = streams && segments.ribbonClearance(Float64Array.from(waterLinePieces(streams, unit).flat()))
-    const taken = (u, v) => Boolean(wet?.(u, v) || inHouse?.(u, v) || inStream?.(u, v))
-    const { places, seeds } = trunks.standingTrees(trees, unit, origin, { ways: trunks.waysOf(fitted(), unit, { looks: looks() }), rings, taken })
-    return inOrder(Array.from(seeds, (_, n) => [places[2 * n], places[2 * n + 1]]))
   },
   standing: () => cutRows(standing().own, 1),
   lying: () => cutRows(lying(), 3),

@@ -621,6 +621,7 @@
   "help.bake.bridges.gap_m": "größte Lücke zwischen Straße und Gehweg auf derselben Brücke",
   "help.bake.bridges.turn_deg": "größter Winkel zwischen Straße und Gehweg auf derselben Brücke",
   "help.bake.bridges.beside": "Anteil eines Gehwegs, der neben der Straße verlaufen muss, um auf ihrer Brücke zu liegen",
+  "help.bake.corrections.enabled": "Breiten und Lage der Straßen, Häuser über Straßen und Bäume in der zusammengefügten Datei berichtigen",
   "help.bake.walls.tolerance_m": "Vereinfachung der Mauerlinien",
   "help.bake.walls.wall_m": "Höhe einer Mauer, für die die Daten keine angeben",
   "help.bake.walls.retaining_wall_m": "Höhe einer Stützmauer",

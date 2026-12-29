@@ -5,7 +5,7 @@ import { Ground, LEVEL, levelLine } from './drape.js'
 import { FACE_KIND, KINDS, bodyKinds, kindOf, landKind, paintsOf, plainPaints, roadKind, toKinds } from './paints.js'
 import { LAND_USE_COLOURS } from './landuse.js'
 import { LAND_USE_KINDS } from './reader.js'
-import { fitRoads } from './road-room.js'
+import { drawnRoads } from './road-room.js'
 import { ASIDE_M, FITTED, LOOKS, besideBodies, packSpots, spotGrid, widthsOf } from './roads.js'
 import { modelPaints, modelRoadWidth, paintModel } from './model-fields.js'
 import { naturalPaints, ribbonLook } from './natural.js'
@@ -65,14 +65,14 @@ function trianglesOf ({ positions, index, asides, colours }, look) {
 }
 
 const own = {
-  natural: layer => [fitRoads(layer, UNIT), ribbonLook(false)],
-  model: layer => [fitRoads(layer, UNIT), { width: style => modelRoadWidth(style, false) }],
-  plain: layer => [fitRoads(layer, UNIT), {}]
+  natural: layer => [drawnRoads(layer, UNIT), ribbonLook(false)],
+  model: layer => [drawnRoads(layer, UNIT), { width: style => modelRoadWidth(style, false) }],
+  plain: layer => [drawnRoads(layer, UNIT), {}]
 }
 for (const name of ['level', 'ground']) {
   test(`one ribbon is as wide in every look as the look's own (${name === 'level' ? 'on terrain' : 'flat'})`, () => {
     const layer = street()
-    const fitted = fitRoads(layer, UNIT)
+    const fitted = drawnRoads(layer, UNIT)
     const classes = segmentClasses(layer, all(layer))
     const more = name === 'level' ? { level } : {}
     const shared = segmentPart(fitted, all(fitted), UNIT, {

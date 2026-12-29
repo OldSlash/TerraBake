@@ -623,6 +623,7 @@
   "help.bake.bridges.gap_m": "distanza massima tra una strada e un marciapiede dello stesso ponte",
   "help.bake.bridges.turn_deg": "angolo massimo tra una strada e un marciapiede dello stesso ponte",
   "help.bake.bridges.beside": "parte di un marciapiede che deve correre accanto alla strada per stare sul suo ponte",
+  "help.bake.corrections.enabled": "correggere larghezza e posizione delle strade, case sopra le strade e alberi nel file unito",
   "help.bake.walls.tolerance_m": "semplificazione delle linee dei muri",
   "help.bake.walls.wall_m": "altezza di un muro per cui i dati non ne danno una",
   "help.bake.walls.retaining_wall_m": "altezza di un muro di sostegno",

@@ -192,6 +192,26 @@ test('the corner beside a bridge that turns off is that of the deck', () => {
   assert.ok(ring.some(p => Math.hypot(p[0] - 8, p[1] - 13) < 1e-6) !== ring.some(p => Math.hypot(p[0] - 8, p[1] - 3) < 1e-6), `${ring}`)
 })
 
+test('two carriageways that begin beside one another and run on alike are two arms, a road mapped twice is none', () => {
+  // the road of both directions comes from the right, a side street from below; the carriageways lie 5.2 m to either side of their lines
+  const lines = [{ points: [[60, 0], [0, 0]] }, { points: [[0, 0], [-60, 0]] }, { points: [[-60, 0.2], [0, 0]] }, { points: [[0, 0], [0, -60]] }]
+  const made = by => {
+    const layer = layerOf(lines)
+    const table = withStreets(layer, meetingPoints(layer, UNIT), UNIT)
+    const y = Float64Array.from(layer.y)
+    for (const [f, d] of [[1, -by], [2, by]]) for (let v = layer.vertexOffsets[f]; v < layer.vertexOffsets[f + 1]; v++) y[v] += 10 * d
+    const counts = {}
+    return [junctionsOf({ ...layer, y }, UNIT, table, looks, counts), counts]
+  }
+  const [[one], counts] = made(5.2)
+  assert.equal(counts.twice, undefined)
+  sound(one)
+  // it reaches over both
+  for (const [x, y] of [[-2, 8], [-2, -8], [2, 3]]) assert.ok(holds(roundOf(one), [x, y]), `${x}, ${y}`)
+  const [none, twice] = made(0)
+  assert.deepEqual([none.length, twice.twice], [0, 1])
+})
+
 test('two junctions near one another meet, two far apart do not', () => {
   const pair = apart => {
     const counts = {}

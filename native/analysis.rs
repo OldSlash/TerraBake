@@ -32,7 +32,13 @@ fn leaves(v: &Value, path: &str, lines: &mut Vec<(String, String)>) {
 }
 fn attributes(b: &RecordBatch, i: usize, r: &Row, out: &mut String) -> Result<()> {
     let keys: &[&str] = match r.layer {
-        1 => &["has_parts", "height_dm", "height_source", "min_height_dm"],
+        1 => &[
+            "has_parts",
+            "height_dm",
+            "height_source",
+            "min_height_dm",
+            "spans",
+        ],
         2 => &[
             "class",
             "cut_end",
@@ -55,6 +61,7 @@ fn attributes(b: &RecordBatch, i: usize, r: &Row, out: &mut String) -> Result<()
             "line_key",
             "piece_start_dm",
         ],
+        6 => &["spans"],
         9 => &["marking"],
         10 => &["zs"],
         11 => &["height_dm"],
@@ -64,6 +71,10 @@ fn attributes(b: &RecordBatch, i: usize, r: &Row, out: &mut String) -> Result<()
         let Some(c) = b.column_by_name(k) else {
             continue;
         };
+        // only a file with corrections says something of a building or a tree there
+        if k == "spans" && r.layer != 2 && c.is_null(i) {
+            continue;
+        }
         write!(out, "attr {k}")?;
         if c.as_any().is::<ListArray>() {
             if c.is_valid(i) {

@@ -19,7 +19,9 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
   and under Node, written from the format spec; `tools/dump.mjs` prints the canonical
   dump with it, and with `--merged` what the viewer draws from a file or a set's
   `set.json` (a strip of the grid with `--strip <k>`; its layers merged as below,
-  coordinates from the system's origin).
+  coordinates from the system's origin). What the bake has corrected (the header's `corrections`, shown as `viewerState.corrections`) lies in the column
+  `spans`: of the roads as kinds of their own (`CORRECTED`), of the buildings and the trees, which have that column in such a file alone, as told at `correctedListError`
+  ([what is drawn of them](viewer-drawing.md#roads-and-rail)). A file without them reads as one whose data stand.
 - `tiles.js`: tile sets, pure functions tested under Node.
   - Opening a set: `?file=…/set.json` opens a point set, with `&strip=<k>` one strip of the
     grid (whose one `set.json` serves every strip); a dropped `set.json` is refused, since

@@ -1,4 +1,4 @@
-//! How wide the streets on the ground are, by which every look of the viewer draws them.
+//! How wide the streets on the ground are: the bake works it out (`corrections`) and the file holds it.
 //!
 //! The width a line states is often that of the whole street from house to house, with its other
 //! carriageway and the median; some state far too little, and most state none, so that their class is all
@@ -6,11 +6,10 @@
 //! to another carriageway is shared with it, and no roadway runs through a house. Each side is looked at by
 //! itself, so a line that is not in the middle of its street is moved there (`road_room`), and a street is
 //! as wide all the way between two junctions.
-//!
-//! The arithmetic and its order are those of the viewer's `street-widths.js`.
 use crate::{
     City,
     net::{Line, Net, P, State, hypot},
+    rings,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -150,9 +149,18 @@ fn code(line: &Line) -> (u8, bool, bool) {
     (line.class, line.subclass == LINK, line.oneway)
 }
 
-/// How far every road on the ground reaches to the left and to the right of its line, in metres; both 0 where it
-/// stays as it is. `spans`: the edges as the file has them.
-pub fn street_widths(net: &Net, city: &City) -> Vec<[f64; 2]> {
+/// The room of the streets of a map.
+#[derive(Clone, Debug, Default)]
+pub struct Sides {
+    /// How far every road on the ground reaches to the left and to the right of its line, in metres; both 0 where it
+    /// stays as it is.
+    pub reach: Vec<[f64; 2]>,
+    /// Whether houses stand so near that it has no room to give way.
+    pub tight: Vec<bool>,
+}
+
+/// How far the roads of a map reach.
+pub fn street_widths(net: &Net, city: &City) -> Sides {
     let count = net.lines.len();
     let whats: Vec<Option<What>> = net.lines.iter().map(what).collect();
     let classes: Vec<Class> = net.lines.iter().map(Class::of).collect();
@@ -224,8 +232,9 @@ pub fn street_widths(net: &Net, city: &City) -> Vec<[f64; 2]> {
     ends.even(&mut out, &looked, Some(&longs));
     let doubted = |f: usize| looked[f] && stated[f] > 0. && classes[f].name == "motorway";
     pave(doubted, &stated, &next, &mut out);
-    beside_houses(net, city, &looked, &classes, &ends, &mut out);
-    out
+    let tight = beside_houses(net, city, &looked, &classes, &ends, &mut out);
+    rings::even(net, &mut out);
+    Sides { reach: out, tight }
 }
 
 /// The two sides of one street, as far as walks, other roads and a stated width tell them, and whether they are
@@ -827,7 +836,7 @@ impl Ends {
 }
 
 /// Every street whose width is only assumed (`assumed`) ends before the houses beside it, all of it, and moves over
-/// where that leaves it less than the least of its class.
+/// where that leaves it less than the least of its class. Gives which of them do.
 fn beside_houses(
     net: &Net,
     city: &City,
@@ -835,7 +844,7 @@ fn beside_houses(
     classes: &[Class],
     ends: &Ends,
     out: &mut [[f64; 2]],
-) {
+) -> Vec<bool> {
     // the edges of these streets on the ground, by the squares each may reach
     let mut edges: Vec<(usize, P, P, f64)> = vec![];
     let mut squares: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
@@ -932,11 +941,14 @@ fn beside_houses(
         }
     }
     ends.even(&mut room, assumed, None);
+    let mut tight = vec![false; out.len()];
     for f in (0..out.len()).filter(|&f| assumed[f]) {
         if room[f][0] < out[f][0] || room[f][1] < out[f][1] {
             out[f] = fit_between(room[f], classes[f].least, out[f]);
+            tight[f] = true;
         }
     }
+    tight
 }
 
 /// Where walks go down to an underpass, each as the walls of a small house of its own, which no roadway runs over.

@@ -843,7 +843,7 @@ fn golden_city_dumps() -> Result<()> {
         );
         dumped += 1;
     }
-    assert_eq!(dumped, 19);
+    assert_eq!(dumped, 20);
     Ok(())
 }
 

@@ -1,6 +1,6 @@
 //! What the file says about the map: counts, place, credits and licences, all of it taken from
 //! the headers of the city file and the terrain file.
-use crate::{City, Layer};
+use crate::{City, Layer, math};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
 
@@ -13,11 +13,6 @@ pub const GROUND: &str = "ground";
 const PROGRAM: &str = concat!("terrabake-glb ", env!("CARGO_PKG_VERSION"));
 const ODBL: &str = "https://opendatacommons.org/licenses/odbl/1-0/";
 const DBCL: &str = "https://opendatacommons.org/licenses/dbcl/1-0/";
-
-/// The transcendental functions of the bake, which give the same bits on every system.
-#[path = "../../native/math.rs"]
-#[allow(dead_code)]
-mod math;
 
 /// The `asset` entry of the file: the credit lines, and the facts a reader of the map needs.
 pub fn asset(city: &City) -> Result<Value> {

@@ -14,6 +14,11 @@ crate-type = ["cdylib", "rlib"]
 name = "terrabake-glb"
 path = "src/main.rs"
 
+[features]
+default = ["c-interface"]
+# The functions of terrabake_glb.h; the baker, which takes the corrections of the data from this crate, leaves them out.
+c-interface = []
+
 [dependencies]
 terrabake-reader = { path = "../reader" }
 anyhow = "1"

@@ -623,6 +623,7 @@
   "help.bake.bridges.gap_m": "maior intervalo entre uma estrada e um passeio da mesma ponte",
   "help.bake.bridges.turn_deg": "maior ângulo entre uma estrada e um passeio da mesma ponte",
   "help.bake.bridges.beside": "parte de um passeio que tem de seguir ao lado da estrada para estar na sua ponte",
+  "help.bake.corrections.enabled": "corrigir larguras e posições das vias, casas sobre ruas e árvores no ficheiro unido",
   "help.bake.walls.tolerance_m": "simplificação das linhas dos muros",
   "help.bake.walls.wall_m": "altura de um muro para o qual os dados não dão nenhuma",
   "help.bake.walls.retaining_wall_m": "altura de um muro de suporte",

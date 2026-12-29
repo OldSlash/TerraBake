@@ -619,6 +619,7 @@
   "help.bake.bridges.gap_m": "同一座橋上道路與人行道之間的最大間隙",
   "help.bake.bridges.turn_deg": "同一座橋上道路與人行道之間的最大夾角",
   "help.bake.bridges.beside": "人行道須與道路並行的比例，才算在其橋上",
+  "help.bake.corrections.enabled": "在合併後的檔案中修正道路的寬度和位置、街道上方的建築以及樹木",
   "help.bake.walls.tolerance_m": "牆線的簡化",
   "help.bake.walls.wall_m": "資料中沒有高度的牆的高度",
   "help.bake.walls.retaining_wall_m": "擋土牆的高度",

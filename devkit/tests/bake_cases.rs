@@ -30,6 +30,34 @@ fn checks(name: &str, case: &Case) -> Result<()> {
             ensure!(files_ending(&baked.join("joined"), ".ids.tsv")?.is_empty());
             ensure!(files_ending(&baked.join("joined"), ".sources.parquet")?.is_empty());
         }
+        "corrections" => {
+            let name = "synthetic.city.parquet";
+            let data = fs::read(baked.join(name))?;
+            let (h, rows) = terrabake_native::read_city(data.clone())?;
+            ensure!(h["corrections"] == true, "the header does not say it");
+            ensure!(
+                data == fs::read(case.path("again").join(name))?,
+                "the join of the tiles differs from the bake that joins"
+            );
+            let ids = fs::read_to_string(baked.join("synthetic.ids.tsv"))?;
+            ensure!(ids.lines().count() == rows.len() + 1, "an id per feature");
+            let some = [
+                (rows.iter()).any(|r| {
+                    r.road.as_ref().is_some_and(|road| {
+                        (road.spans.as_chunks::<4>().0.iter())
+                            .any(|s| s[0] == terrabake_reader::SPAN_SHIFT)
+                    })
+                }),
+                rows.iter().any(|r| r.over > 0 && r.min > 0),
+                rows.iter().filter(|r| !r.mouths.is_empty()).count() == 1,
+                rows.iter().filter(|r| r.mapped.is_some()).count() == 1,
+            ];
+            ensure!(some == [true; 4], "line, roof, passage, tree: {some:?}");
+            for tile in files_ending(&baked.join("synthetic"), ".city.parquet")? {
+                let (h, _) = terrabake_native::read_city(fs::read(&tile)?)?;
+                ensure!(h["corrections"].is_null(), "a tile holds corrections");
+            }
+        }
         "wide-chunk" => {
             let ids = baked_ids(&baked)?;
             for id in ["b-edge", "t-edge", "rp-edge"] {

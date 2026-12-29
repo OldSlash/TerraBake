@@ -46,6 +46,26 @@ the set's report.
 - **THEN** the terrain tiles, their notice and report and the terrain part of `set.json`
   stay, and no city tile is left
 
+### Requirement: Data corrected in the joined file
+
+With `[corrections] enabled = true`, the default, a join SHALL correct the data over the whole
+map before the file is encoded and mark the file ("Corrected data" of the city file format): the
+widths and places of streets and decks, what stands over a street or ends under a deck, the
+mouths of passages, and the mapped trees on ways, in houses and in water. The tiles SHALL keep the
+data as they stand. The result SHALL NOT depend on the number of threads or the system. The report
+SHALL count what was corrected. With `enabled = false` the joined file SHALL hold the data as the
+tiles have them.
+
+#### Scenario: Correction on
+
+- **WHEN** a set is joined with the corrections on, by `terrabake join` or by the bake
+- **THEN** both files are the same, their header holds `corrections` true, and no tile changed
+
+#### Scenario: Correction off
+
+- **WHEN** the same set is joined with `enabled = false`
+- **THEN** the header holds no `corrections`, and lines, buildings and points are those of the tiles
+
 ### Requirement: One system only
 
 A join SHALL take tiles of one system, one release, one set of tile header settings and

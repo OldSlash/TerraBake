@@ -519,17 +519,20 @@ pub fn city(
     let first = owner(lo.map(|x| x * g.n), n);
     let last = owner(hi.map(|x| (x + 1) * g.n), n);
     let nx = last[0] - first[0] + 1;
-    for (_, r) in &mut all {
+    let block_of = |r: &Row| {
         let bb = bounds(r.points());
         let p = owner(center(bb), n);
-        r.block = if r.layer == 10 || (0..2).any(|k| bb[1][k] - bb[0][k] > n) {
+        if r.layer == 10 || (0..2).any(|k| bb[1][k] - bb[0][k] > n) {
             -1
         } else {
             (p[1].clamp(first[1], last[1]) - first[1]) * nx + p[0].clamp(first[0], last[0])
                 - first[0]
-        };
+        }
+    };
+    for (_, r) in &mut all {
+        r.block = block_of(r);
     }
-    all.sort_by_cached_key(|(position, r)| {
+    let place = |r: &Row| {
         let b = r.block.max(0);
         let k = [b % nx, b / nx];
         let origin = [(first[0] + k[0]) * n, (first[1] + k[1]) * n];
@@ -538,22 +541,20 @@ pub fn city(
             r.block < 0,
             morton(k, [0, 0]),
             morton(r.location(), origin),
-            *position,
         )
-    });
+    };
+    all.sort_by_cached_key(|(position, r)| (place(r), *position));
     let mut all = all.into_iter().map(|(_, r)| r).collect::<Vec<_>>();
     number_nodes(&mut all);
     let mut grid = g.tile(lo);
     for k in ["corner", "i", "j"] {
         grid.as_object_mut().unwrap().remove(k);
     }
-    let names = datasets(&all);
     let release = h["release"].as_str().context("missing release")?.to_owned();
     let mut header = json!({
         "tile_grid":grid, "unit_m":g.unit, "block_m":block, "block_min":first, "blocks_x":nx,
         "system":g.system(),"extent_m":extent,"box":g.bbox(extent),"release":release,
-        "area":area_label(args,name)?,"settings":h["settings"],"attribution":credit(&release,&names),
-        "license":"ODbL-1.0","tool":producer()
+        "area":area_label(args,name)?,"settings":h["settings"],"license":"ODbL-1.0","tool":producer()
     });
     let kept = all
         .iter()
@@ -577,6 +578,24 @@ pub fn city(
         }
         seams.put(&mut header);
     }
+    let mut corrections = None;
+    if s.corrections.enabled {
+        check(cancel)?;
+        let threads = rayon::current_num_threads();
+        let (rows, counts) =
+            terrabake_glb::corrections::correct(&mut header, all, threads, &Default::default())?;
+        all = rows;
+        // a tree beside its mapped place may lie in another block
+        let trees = all.partition_point(|r| r.layer < 6)..all.partition_point(|r| r.layer <= 6);
+        for r in &mut all[trees.clone()] {
+            r.block = block_of(r);
+        }
+        all[trees].sort_by_cached_key(place);
+        figures[6].written = all.iter().filter(|r| r.layer == 6).count();
+        corrections = Some(counts.report());
+    }
+    let names = datasets(&all);
+    header["attribution"] = json!(credit(&release, &names));
 
     let bytes = codec::city(
         &all,
@@ -654,7 +673,7 @@ pub fn city(
         "the first source of its first piece in the order of the tiles (by j, then i) and of \
          the rows in a tile; the set has no id files, which alone name the Overture ids"
     };
-    let joined = json!({
+    let mut joined = json!({
         "area": name, "name": label["name"], "release": release, "tool": tool(),
         "settings": h["settings"], "joined_from": from,
         "extent_m": extent, "block_m": block, "block_min": first, "blocks_x": nx,
@@ -662,6 +681,9 @@ pub fn city(
         "sources": credits.report(),
         "total_seconds": clock.elapsed().as_secs_f64(), "memory": report::memory(),
     });
+    if let Some(counts) = corrections {
+        joined["corrections"] = counts;
+    }
     json_file(&out.join(format!("{name}.report.json")), &joined)?;
     Ok(())
 }

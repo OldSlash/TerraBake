@@ -6,9 +6,9 @@
 //! tree where it lies in a forest and on no road, rail, water, building or paved area, a trunk's breadth beside
 //! the ways.
 //!
-//! A mapped tree is a real one, but the ways beside it are drawn as wide as their class: one trunk in six stood in
-//! a roadway, on a walk or on rails. It goes to the nearest place that is free of all that is paved on its own
-//! level, of houses and of water, as in the viewer's `trunks.js`; one without such a place near by is left out.
+//! A mapped tree is a real one, but the ways beside it are drawn as wide as their class: one trunk in six stands in
+//! a roadway, on a walk or on rails. The bake (`corrections`) sets it at the nearest place that is free of all that is
+//! paved on its own level, of houses and of water; one without such a place near by is left out of the file.
 use crate::{
     Cancel, City, Layer,
     drape::Ground,
@@ -16,6 +16,7 @@ use crate::{
     joints::Look,
     junctions,
     lines::Clearance,
+    math,
     mesh::{Copies, Mesh, Paint},
     net::{P, hypot},
     roads::Roads,
@@ -26,37 +27,15 @@ use std::{cell::Cell, collections::HashMap, sync::Arc};
 use terrabake_reader::{Q, Row};
 
 /// The mapped trees, all of one size; the file states none.
-pub fn mapped(
-    city: &City,
-    roads: &Roads,
-    paved: &Paved,
-    ground: &Ground,
-    cancel: &Cancel,
-) -> Result<Layer> {
-    let mut left_out = 0;
-    let mut places = vec![];
-    for place in standing(city, roads, paved, cancel)? {
-        match place {
-            Some([east, north]) => {
-                let foot = [east, ground.height_at([east, north]), -north];
-                places.push((foot, 0., 1.));
-            }
-            None => left_out += 1,
-        }
-    }
-    let drawn = places.len();
-    let mut layer = Layer {
+pub fn mapped(city: &City, ground: &Ground) -> Layer {
+    let trees = city.layer("trees").filter_map(|row| row.points().next());
+    let places: Vec<_> = trees.map(|q| (stand(city, ground, q), 0., 1.)).collect();
+    Layer {
         name: "trees",
+        drawn: places.len(),
         copies: copies(places),
-        drawn,
         ..Layer::default()
-    };
-    if left_out > 0 {
-        layer
-            .left_out
-            .insert("no room beside what is paved", left_out);
     }
-    Ok(layer)
 }
 
 /// Where the mapped trees are in the file, in metres.
@@ -191,14 +170,18 @@ fn ways(roads: &Roads) -> Vec<Way> {
     out
 }
 
-/// Of every mapped tree, in the order of the file, the place where it stands in metres; none where there is no
-/// room for it.
+/// Of every mapped tree, in the order of the file, the place where it stands in units of the file; none where
+/// there is no room for it.
+///
+/// # Errors
+///
+/// Once `cancel` is set.
 pub fn standing(
     city: &City,
     roads: &Roads,
     paved: &Paved,
     cancel: &Cancel,
-) -> Result<Vec<Option<P>>> {
+) -> Result<Vec<Option<Q>>> {
     let trees: Vec<_> = city
         .layer("trees")
         .filter_map(|row| row.points().next())
@@ -232,11 +215,12 @@ pub fn standing(
 }
 
 /// The place of one mapped tree among the ways near it.
-fn beside(city: &City, q: Q, ways: &[&Way], paved: &Paved, taken: &Taken) -> Option<P> {
+fn beside(city: &City, q: Q, ways: &[&Way], paved: &Paved, taken: &Taken) -> Option<Q> {
     let unit = city.unit;
     let start = city.units(q).map(|v| v as i64);
     let metres = |at: [i64; 2]| at.map(|v| v as f64 * unit);
     let from = metres(start);
+    let file = |at: [i64; 2]| [0, 1].map(|k| at[k] - start[k] + i64::from(q[k]));
     // where a kerb and a walk leave no room for the whole trunk it stands at the edge of the walk
     [0., 1.].into_iter().find_map(|tight| {
         let half = |way: &Way| way.half - tight * way.gives;
@@ -246,11 +230,10 @@ fn beside(city: &City, q: Q, ways: &[&Way], paved: &Paved, taken: &Taken) -> Opt
                 let ([px, py], _) = way.foot([x, y]);
                 (x - px) * (x - px) + (y - py) * (y - py) < half(way) * half(way)
             };
-            let file = [0, 1].map(|k| at[k] - start[k] + i64::from(q[k]));
-            !ways.iter().any(on) && !paved.holds([x, y]) && !taken.holds(file, CELL)
+            !ways.iter().any(on) && !paved.holds([x, y]) && !taken.holds(file(at), CELL)
         };
         if stands(start) {
-            return Some(from);
+            return Some(q);
         }
         // the nearest free place, of two alike the one farther west, then south
         let most = (rules::TREE_BESIDE_M / unit) * (rules::TREE_BESIDE_M / unit);
@@ -278,10 +261,11 @@ fn beside(city: &City, q: Q, ways: &[&Way], paved: &Paved, taken: &Taken) -> Opt
             let radius = ring as f64 * RINGS_M;
             for n in 0..RING {
                 let turn = n as f64 * 2. * std::f64::consts::PI / RING as f64;
-                ask([from[0] + radius * turn.cos(), from[1] + radius * turn.sin()]);
+                let (sin, cos) = math::sincos(turn);
+                ask([from[0] + radius * cos, from[1] + radius * sin]);
             }
         }
-        best.get().map(|(_, at)| metres(at))
+        best.get().map(|(_, at)| file(at).map(|v| v as i32))
     })
 }
 /// So far beyond the edge a tree is set, for its place is one of the file's grid.
@@ -415,6 +399,11 @@ fn mix32(mut h: u32) -> u32 {
     h ^= h >> 13;
     h = h.wrapping_mul(0xc2b2_ae35);
     h ^ (h >> 16)
+}
+
+/// The number the shape of a tree comes from that is mapped at a place of the file.
+pub fn seed([x, y]: Q) -> u32 {
+    mix32((x as u32).wrapping_mul(73_856_093) ^ (y as u32).wrapping_mul(19_349_663))
 }
 
 /// The candidate of a cell of the grid, whose lines lie `step` units apart.

@@ -612,7 +612,7 @@ export function streetsOf (roads, unit) {
     if (zs) decksOf(f, v0, zs, states, style, oneway)
     if (style.light) continue
     const lies = v => { const s = states[v - v0]; return !s.bridge && !s.tunnel && !s.enclosed && !(zs && (zs[v - v0] || zs[v + 1 - v0])) }
-    // as road-room.js draws it
+    // the bake leaves it no more in its turns
     const most = Math.max(roomInTurns(roads, f, unit, lies), halfWidth(style, { width: 0 }, oneway)) / 2
     for (let p = partOffsets[f]; p < partOffsets[f + 1]; p++) {
       for (let v = vertexOffsets[p]; v < vertexOffsets[p + 1] - 1; v++) {

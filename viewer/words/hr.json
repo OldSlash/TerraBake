@@ -623,6 +623,7 @@
   "help.bake.bridges.gap_m": "najveći razmak između ceste i pješačke staze na istom mostu",
   "help.bake.bridges.turn_deg": "najveći kut između ceste i pješačke staze na istom mostu",
   "help.bake.bridges.beside": "dio pješačke staze koji mora ići uz cestu da bi bio na njezinu mostu",
+  "help.bake.corrections.enabled": "ispravi širine i položaje cesta, kuće iznad ulica i stabla u spojenoj datoteci",
   "help.bake.walls.tolerance_m": "pojednostavljenje linija zidova",
   "help.bake.walls.wall_m": "visina zida za koji je podaci ne navode",
   "help.bake.walls.retaining_wall_m": "visina potpornog zida",

@@ -14,6 +14,7 @@
 
 import { Told, say } from './language.js'
 import { Flags, Lists, Nulls, Some, listOf, mostly } from './lists.js'
+import { DRAWN } from './road-room.js'
 export class SetError extends Told {}
 const refuse = (what, values) => { throw new SetError(say(`set.${what}`, values)) }
 
@@ -411,7 +412,8 @@ export function compareFeatures (p, q) {
     if (d) return d
   }
   if (p.kind !== q.kind) return p.kind - q.kind
-  const names = [...new Set([...Object.keys(p.columns), ...Object.keys(q.columns)])].sort()
+  // (what is drawn of a line last, for a map without corrections has its lines in the same order)
+  const names = [...new Set([...Object.keys(p.columns), ...Object.keys(q.columns)])].sort((a, b) => (a === DRAWN) - (b === DRAWN) || (a < b ? -1 : 1))
   for (const name of names) {
     const d = compareValues(p.columns[name], q.columns[name])
     if (d) return d
@@ -679,6 +681,7 @@ function joinLayer (features, unit) {
   for (const [k, pieces] of keyed) {
     for (const row of joinPieces(pieces, unit)) {
       const first = row.first
+      // (what is drawn of a line, `DRAWN`, is that of its first piece: a file with corrections is a joined one, which has no more of a row)
       const columns = { ...first.columns, spans: first.columns.spans ? row.spans : first.columns.spans, zs: first.columns.zs ? row.zs : first.columns.zs }
       columns.line_key = row.whole ? null : k
       columns.piece_start_dm = row.whole ? null : first.columns.piece_start_dm

@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 
 const [viewer, cityFile, terrainFile] = process.argv.slice(2)
 const load = name => import(pathToFileURL(join(resolve(viewer), name)))
-const [{ readCity }, { readTerrain }, { shapedGround, streetsOf }, { fileOrigin, mergeLayers }, { buildingStands, inSteps }, params, { ribbonClearance, ribbonNumbers, DECK_THICKNESS_M, LIGHT_DECK_THICKNESS_M }, { buildingGeometry }, { openingsOf, withFeet }] = await Promise.all(['reader.js', 'terrain.js', 'shape.js', 'tiles.js', 'houses.js', 'params.js', 'segments.js', 'mesh.js', 'openings.js'].map(load))
+const [{ readCity }, { readTerrain }, { shapedGround, streetsOf }, { fileOrigin, mergeLayers }, { buildingStands, inSteps }, params, { ribbonClearance, ribbonNumbers }, { buildingGeometry }, { withOver }] = await Promise.all(['reader.js', 'terrain.js', 'shape.js', 'tiles.js', 'houses.js', 'params.js', 'segments.js', 'mesh.js', 'openings.js'].map(load))
 const bytes = path => {
   const data = readFileSync(path)
   return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
@@ -25,8 +25,7 @@ const layers = mergeLayers([city], origin)
 const [given, streets, water, lines] = [1, 2, 3, 4].map(code => layers.find(l => l.code === code) ?? null)
 const ground = shapedGround(await readTerrain(bytes(terrainFile)), params.DEFAULT_TERRAIN_STEP_M, from, unit, { water, lines, streets: streets && streetsOf(streets, unit) })
 
-const { deck_thickness_m: deck = DECK_THICKNESS_M, light_deck_thickness_m: light = LIGHT_DECK_THICKNESS_M } = city.header.settings?.heights ?? {}
-const buildings = given && streets ? withFeet(given, openingsOf(given, streets, unit, [10 * deck, 10 * light])) : given
+const buildings = given && withOver(given)
 
 const out = []
 let walls = 0

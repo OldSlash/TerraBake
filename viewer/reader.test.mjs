@@ -10,7 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const golden = join(here, '..', 'testdata', 'golden')
 const damagedDir = join(here, '..', 'testdata', 'damaged')
 const TILE_NAMES = ['tile_point', 'tile_grid', 'tile_handmade', 'tile_anchors']
-const NAMES = ['handmade', 'full', 'buildings', 'former_tool', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points', 'terrain', 'infrastructure', ...TILE_NAMES, 'joined', 'graph', 'tile_graph']
+const NAMES = ['handmade', 'full', 'buildings', 'former_tool', 'segments', 'water', 'green', 'walls', 'land_use', 'road_points', 'terrain', 'infrastructure', ...TILE_NAMES, 'joined', 'graph', 'tile_graph', 'corrected']
 
 async function load (name) {
   const data = await readFile(join(golden, `${name}.city.parquet`))

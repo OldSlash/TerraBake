@@ -119,6 +119,13 @@ pub(crate) fn states(spans: &[i32], count: usize, z: impl Fn(usize) -> f64) -> V
     out
 }
 
+/// The spans of a line as the data have them, without the corrections of the file.
+pub(crate) fn of_data(spans: &[i32]) -> Vec<i32> {
+    let spans = spans.as_chunks::<{ span::FIELDS }>().0.iter();
+    let own = spans.filter(|s| s[0] < span::BESIDE);
+    own.flatten().copied().collect()
+}
+
 /// Half the width of an edge in metres: what the file states, else that of its class, halved again
 /// for a one-way road (a class's width is that of both directions).
 pub fn half_width(width: f64, state: &State, oneway: bool) -> f64 {
@@ -182,6 +189,8 @@ fn nearest_back(points: &[P], lies: &[bool]) -> f64 {
 /// A road or rail line of the net.
 #[derive(Clone, Debug)]
 pub struct Line {
+    /// The number of its row in the layer of the file.
+    pub number: usize,
     pub kind: i16,
     pub class: u8,
     pub subclass: u8,
@@ -247,7 +256,8 @@ pub struct Net {
 }
 
 impl Net {
-    /// The net of a map as its file has it.
+    /// The net of a map as the data have it, by which lines meet and go on: in a file with corrections too every line lies at
+    /// its place in the data and is as wide as they state.
     pub fn new(city: &City) -> Net {
         let mut net = Net {
             unit: city.unit,
@@ -275,11 +285,12 @@ impl Net {
                 });
             }
             let road = line.row.road.as_ref();
-            let spans = road.map_or_else(Vec::new, |road| road.spans.clone());
+            let spans = road.map_or_else(Vec::new, |road| of_data(&road.spans));
             let own = states(&spans, net.units.len() - first, |v| net.zs[first + v]);
             net.edges.extend(own);
             net.edges.resize(net.units.len(), State::default());
             net.lines.push(Line {
+                number: line.number,
                 kind: line.row.kind,
                 class: road.map_or(0, |road| road.class),
                 subclass: road.map_or(0, |road| road.subclass),

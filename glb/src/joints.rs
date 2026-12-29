@@ -40,6 +40,9 @@ const UNDER_M: f64 = 0.5;
 /// on it would lie over what stands beside it.
 const FLARE: f64 = 2.;
 const FLARE_M: f64 = 12.;
+/// The same of a road that is no bridge where its width changes on its way.
+const EASE: f64 = 4.;
+const EASE_M: f64 = 20.;
 /// A way that comes down by more on either side keeps its ledge, on the ground too.
 const DROP_M: f64 = 9.;
 /// Half widths an end is cut slanted at the most.
@@ -93,6 +96,13 @@ const TRAIL_M: f64 = 3.;
 /// Metres in which a way comes down by `more` on either side.
 pub(crate) fn taper(more: f64) -> f64 {
     (FLARE * more).min(FLARE_M)
+}
+fn ease(more: f64, bridge: bool) -> f64 {
+    if bridge {
+        taper(more)
+    } else {
+        (EASE * more).min(EASE_M)
+    }
 }
 
 /// More than 0 where two ways go the same way.
@@ -768,15 +778,17 @@ impl<'a> Joints<'a> {
 
     /// The end of a stretch at a vertex of its own line, `back` as one goes from there into it, where the
     /// stretch before is wider: it begins as wide, within `room` metres. None where it is not. `raised`: of a
-    /// deck.
+    /// deck. Where the stretch before is a deck and this lies on the ground it begins as narrow as well: a deck is as wide
+    /// as it is up to its end.
     pub fn inner(&self, line: usize, v: usize, back: bool, room: f64, raised: bool) -> Option<Cut> {
         let net = self.net;
         // where a deck begins a parapet does, which would stand slanted there, a stub that nothing goes
         // on from
-        if net.edges[v - 1].bridge != net.edges[v].bridge {
+        let (own, other) = if back { (v - 1, v) } else { (v, v - 1) };
+        let decks = [own, other].map(|edge| net.edges[edge].bridge);
+        if decks == [true, false] {
             return None;
         }
-        let (own, other) = if back { (v - 1, v) } else { (v, v - 1) };
         let halves = |edge| {
             self.looks
                 .iter()
@@ -812,10 +824,23 @@ impl<'a> Joints<'a> {
             let room = |long: f64| self.straight(line, v, back, long.min(room));
             return rounded(b, p, q, &pairs, room);
         }
-        if more <= LEAST_M || more > DROP_M {
+        let less = if decks == [false, true] {
+            pairs
+                .iter()
+                .map(|[w, other]| w - other)
+                .fold(f64::NEG_INFINITY, f64::max)
+        } else {
+            0.
+        };
+        let narrows = more <= LEAST_M && less > LEAST_M && less <= DROP_M;
+        if !narrows && (more <= LEAST_M || more > DROP_M) {
             return if raised { None } else { seam(b, p, q, &pairs) };
         }
-        let beside = self.beside(line, v, back);
+        let beside = if narrows {
+            NO_DECK
+        } else {
+            self.beside(line, v, back)
+        };
         if beside == [true; 2] {
             return None;
         }
@@ -824,13 +849,20 @@ impl<'a> Joints<'a> {
             .flatten()
             .fold(f64::NEG_INFINITY, |a, b| a.max(*b));
         let lean = self.leans(v, widest);
-        let clear = self.straight(line, v, back, taper(more).max(lean).min(room));
+        let over = ease(if narrows { less } else { more }, decks[0]);
+        let clear = self.straight(line, v, back, over.max(lean).min(room));
         // no room for a square cross-section beyond the seam: the two would cross
         if clear < lean - LEAST_M {
             return None;
         }
         let ends = pairs.iter().map(|[own, other]| {
             let m = miter(p, q);
+            if narrows {
+                return Corners {
+                    at: corners(b, m, own.min(*other)),
+                    ..Corners::default()
+                };
+            }
             let (wide, own) = (corners(b, m, own.max(*other)), corners(b, m, *own));
             Corners {
                 at: [0, 1].map(|k| if beside[k] { own[k] } else { wide[k] }),
@@ -966,7 +998,12 @@ impl<'a> Joints<'a> {
     /// the same, up to what leaves the line there.
     fn beside(&self, line: usize, v: usize, back: bool) -> [bool; 2] {
         let net = self.net;
-        let sides = beyond(&net.edges[if back { v - 1 } else { v }], back);
+        let (own, before) = if back { (v - 1, v) } else { (v, v - 1) };
+        // (on the ground before a deck what that has beside it is a walk or rails, over which the road would come)
+        if !net.edges[own].bridge && net.edges[before].bridge {
+            return beyond(&net.edges[before], back);
+        }
+        let sides = beyond(&net.edges[own], back);
         if sides == NO_DECK {
             return NO_DECK;
         }

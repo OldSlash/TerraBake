@@ -15,6 +15,8 @@
 //!   the `tile` header object and the line piece columns in every line layer.
 //! - `joined`: a set of tiles joined into one file, with the `tile_grid` header object.
 //! - `graph`: segments with the road graph.
+//! - `corrected`: a file whose data were corrected: houses over a street and with the mouth of a passage, a street beside
+//!   its place in the data, two decks side by side, a tree that was moved.
 //!
 //! Damaged variants go into `damaged/`: the writer takes most of them, both readers refuse
 //! them.
@@ -227,6 +229,75 @@ fn segments_city() -> (Value, Vec<Layer>) {
             ],
         );
     (base_header(), vec![s])
+}
+
+/// A file whose data were corrected: two houses with something to tell and one without, a street, two decks of one long edge
+/// each, two trees. `broken`: a mouth without its last place, a tree with one number, or a span that ends before it begins.
+fn corrected_city(broken: Option<&str>) -> (Value, Vec<Layer>) {
+    let mut h = base_header();
+    h["corrections"] = json!(true);
+    let mut houses = layer(
+        1,
+        vec![
+            (0, 8, one(square(0, 60, 300, 160))),
+            (0, 0, one(square(400, 300, 700, 500))),
+            (0, 0, one(square(800, 300, 900, 500))),
+        ],
+    );
+    let mut mouth = vec![0, 2, 0, 30, 11, 0, 1000, 13600, -100, 16400, -100];
+    if broken == Some("mouth") {
+        mouth.pop();
+    }
+    houses
+        .column("height_dm", &[80, 120, 48])
+        .column("min_height_dm", &[50, 0, 0])
+        .column("height_source", &[3, 1, 3])
+        .flags("has_parts", &[false; 3])
+        .list("spans", vec![vec![1], mouth, vec![]]);
+    // 90 m, which are three edges once they are divided
+    let deck = |y: i64| one(vec![(0, y), (900, y)]);
+    let mut roads = layer(
+        2,
+        vec![
+            (0, 1, one(vec![(0, 100), (1000, 100)])),
+            (0, 1, deck(1000)),
+            (0, 1, deck(1060)),
+        ],
+    );
+    let from = if broken == Some("span") { 3 } else { 0 };
+    let bridge = [1, 0, 0, 1, 4, 60, 0, 1];
+    let second = [
+        [8, 2, 0, 2],
+        [8, 10, 2, 3],
+        [9, 55, 2, 3],
+        [10, -30, from, 2],
+        [11, 25, 3, 3],
+        [12, -4, 3, 3],
+    ];
+    roads
+        .column("class", &[6, 3, 3])
+        .column("subclass", &[0; 3])
+        .flags("oneway", &[false, true, true])
+        .list("zs", vec![vec![], vec![65; 2], vec![65; 2]])
+        .list(
+            "spans",
+            vec![
+                vec![4, 120, 0, 1, 9, 80, 0, 0, 10, -150, 0, 0],
+                [&bridge[..], &[8, 1, 0, 0]].concat(),
+                [&bridge[..], &second.concat()].concat(),
+            ],
+        );
+    let mut trees = layer(
+        6,
+        vec![(0, 0, one(vec![(500, 20)])), (0, 0, one(vec![(600, 800)]))],
+    );
+    let moved = if broken == Some("tree") {
+        vec![-9]
+    } else {
+        vec![-9, 31]
+    };
+    trees.list("spans", vec![moved, vec![]]);
+    (h, vec![houses, roads, trees])
 }
 
 fn water_city() -> (Value, Vec<Layer>) {
@@ -1491,6 +1562,7 @@ pub fn fixtures(root: &Path) -> Result<Vec<(String, Vec<u8>)>> {
     );
     golden("joined.city.parquet", bytes(joined_city())?);
     golden("graph.city.parquet", bytes(graph_city(None))?);
+    golden("corrected.city.parquet", bytes(corrected_city(None))?);
     golden("tile_graph.city.parquet", bytes(tile_graph_city())?);
     golden("tile_anchors.city.parquet", bytes(tile_anchors_city())?);
     golden("handmade.terrain.parquet", terrain_handmade_bytes()?);
@@ -1520,6 +1592,9 @@ pub fn fixtures(root: &Path) -> Result<Vec<(String, Vec<u8>)>> {
         "node-gap",
     ] {
         damaged(&format!("graph-{v}"), bytes(graph_city(Some(v)))?);
+    }
+    for v in ["mouth", "span", "tree"] {
+        damaged(&format!("corrected-{v}"), bytes(corrected_city(Some(v)))?);
     }
     damaged("spans-outside", bytes(spans_outside())?);
     damaged("heights-wrong", bytes(heights_wrong())?);

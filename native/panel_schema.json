@@ -1030,6 +1030,21 @@
         "value": 0.5
       },
       {
+        "path": "bake.corrections.enabled",
+        "kind": "bool",
+        "help": "correct widths and places of roads, houses over streets and trees in the joined file",
+        "unit": "",
+        "minimum": null,
+        "minimum_open": false,
+        "maximum": null,
+        "choices": [],
+        "when_left_out": true,
+        "may_be_left_out": true,
+        "in_header": false,
+        "given": false,
+        "value": true
+      },
+      {
         "path": "bake.tool.source",
         "kind": "text",
         "help": "where the tool's source can be found, for the notices",

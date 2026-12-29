@@ -181,7 +181,7 @@ same heights within 5 cm.
 
 ### Requirement: Streets and buildings in one place as in the plain look
 
-Where the viewer lets a roof or a station stand above a street, a building end under a deck, a mouth show in the wall of a building or a covered stretch be drawn, the GLB SHALL do the same by the same rules.
+Where the viewer lets a roof or a station stand above a street, a building end under a deck, a mouth show in the wall of a building or a covered stretch be drawn, the GLB SHALL do the same, as the city file has them. The export SHALL correct no data by itself.
 
 #### Scenario: Arcade in the GLB
 
@@ -190,12 +190,12 @@ Where the viewer lets a roof or a station stand above a street, a building end u
 
 ### Requirement: Trees and rows as in the viewer
 
-Mapped trees in the GLB SHALL stand where the viewer stands them, template trees SHALL keep off the ways and junctions as the viewer's
-plain look keeps them off, and a stated width SHALL end at a row of trees by the same rule.
+Mapped trees in the GLB SHALL stand where the city file has them, as in the viewer, and template trees SHALL keep off the ways and junctions as the viewer's
+plain look keeps them off.
 
 #### Scenario: Tree mapped in a roadway
 
-- **WHEN** a tree is mapped at a place the drawn roadway covers
+- **WHEN** a tree is mapped at a place the drawn roadway covers and the bake has moved it
 - **THEN** it stands at the same place beside it in the GLB and in the viewer
 
 ### Requirement: Widths of streets as in the plain look
@@ -204,7 +204,7 @@ The GLB SHALL draw every road on the ground as wide and in the same place as the
 
 #### Scenario: Doubted width in the GLB
 
-- **WHEN** the viewer narrows a carriageway whose stated width is that of the whole street
+- **WHEN** the city file holds a narrower width for a carriageway whose stated width is that of the whole street
 - **THEN** the carriageway in the GLB has the same edges
 
 ### Requirement: Columns, heads and frames as in the viewer

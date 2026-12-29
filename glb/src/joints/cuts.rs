@@ -3,8 +3,8 @@
 use super::{
     APART_M, Arm, BEHIND, Climb, Corners, Cover, Cut, DROP_M, FAR_DECK_M, FAR_GROUND_M, GUARD_M,
     Joints, LEAST_M, Look, Looked, Mouth, NO_DECK, Only, PARTS, SLANT, SLANTS, STEP_M, Turn,
-    UNDER_M, across, beyond, corners, covered, cross, dot, even, goes_round, rounded, sunk, taper,
-    thick, unequal,
+    UNDER_M, across, beyond, corners, covered, cross, dot, ease, even, goes_round, rounded, sunk,
+    taper, thick, unequal,
     way::{Quad, Sides, Way, bend_in, miter, vertex},
 };
 use crate::{
@@ -297,12 +297,19 @@ impl Joints<'_> {
         let mut out = vec![];
         for n in 1..way.len().saturating_sub(1) {
             let (before, after) = (way[n - 1].edge, way[n].edge);
-            if net.edges[before] == net.edges[after]
-                || net.edges[before].bridge != net.edges[after].bridge
-            {
+            if net.edges[before] == net.edges[after] {
                 continue;
             }
             let more = half(&look, before) - half(&look, after);
+            // a deck is as wide as it is up to its end (`inner`)
+            let (wide, thin) = if more > 0. {
+                (before, after)
+            } else {
+                (after, before)
+            };
+            if net.edges[thin].bridge && !net.edges[wide].bridge {
+                continue;
+            }
             let v = way[n].vertex;
             if more.abs() <= LEAST_M || more.abs() > DROP_M || v == NONE || self.turns(v) {
                 continue;
@@ -335,8 +342,9 @@ impl Joints<'_> {
                 .fold(f64::NEG_INFINITY, f64::max);
             let lean = self.leans(v, widest);
             let room = 0.45 * (way[end].s - way[n].s).abs();
+            let over = ease(most, net.edges[thin].bridge);
             let back = arm.back == onward;
-            let long = self.straight(arm.line, v, back, taper(most).max(lean).min(room));
+            let long = self.straight(arm.line, v, back, over.max(lean).min(room));
             if long < lean - LEAST_M {
                 continue;
             }
