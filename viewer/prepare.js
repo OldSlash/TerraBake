@@ -618,7 +618,8 @@ function share ({ positions, index }, ground, k, n) {
  *     `table` (columns.js `tableOf`) and its `header`, without which every thread opens the file itself
  *   unit, origin, extent, header ({ unit_m, settings }), sizeM (a set's tile edge or 0),
  *   terrainStep, nodes (about how many points the drawn ground has),
- *   light (drawn with less memory and fewer triangles),
+ *   light (drawn with less memory and fewer triangles), packs (whether the ribbons and decks of a light map are packed: all but
+ *   those of a tile that is put together with others on the page, assembly.js),
  *   far (whether a simpler level of the ground and what lies on it can be made),
  *   ownSnow (the snow line of the terrain loaded first, or null), workers,
  *   fitted (whether the result of that name is given from the map before),
@@ -626,11 +627,10 @@ function share ({ positions, index }, ground, k, n) {
  * and per file the results `city:<k>` and `terrain:<k>` are given: the files' bytes.
  */
 export function planSteps (task) {
-  const { unit, origin, extent, header, params, light = false } = task
+  const { unit, origin, extent, header, params, light = false, packs = light } = task
   const cell = siteCell(light)
-  // the ribbons and the decks of a map drawn light take fewer bytes; those of a set of tiles are put together
-  // on the page, which reads them (assembly.js)
-  const ofRibbons = (get, data) => (light && !task.sizeM ? packSpots(data, spotGrid(extent, task.files[0].terrain ? get('surface').h : null)) : withBesides(data))
+  // the ribbons and the decks of a map drawn light take fewer bytes
+  const ofRibbons = (get, data) => (packs ? packSpots(data, spotGrid(extent, task.files[0].terrain ? get('surface').h : null)) : withBesides(data))
   const steps = new Map()
   const giver = new Map()
   const add = (name, after, run, { cost = 10, once = false, gives = null, follows = null, last = false } = {}) => {

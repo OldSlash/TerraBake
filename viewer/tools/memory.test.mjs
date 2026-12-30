@@ -1,7 +1,7 @@
 // Tests of the memory tool's options, of what it reads and of what it tells, without a browser.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { addressOf, greater, line, middle, parseArgs, peakOf, privateOf, ramOf, sampleOf, since } from './memory.mjs'
+import { addressOf, fileOf, greater, line, middle, parseArgs, peakOf, privateOf, ramOf, sampleOf, since } from './memory.mjs'
 
 const m = (graphics, page, browser = 0) => ({ graphics, page, browser })
 const round = (opening, looks, openingRam = opening, looksRam = looks) => ({ opening, looks, openingRam, looksRam, rest: m(300, 200), restRam: m(100, 200) })
@@ -27,6 +27,14 @@ test('the address of a map, full and light', () => {
   assert.equal(light.searchParams.get('light'), '1')
   assert.equal(light.searchParams.get('style'), null)
   assert.equal(light.searchParams.get('layers'), 'buildings')
+})
+
+test('the address of a set of tiles, with terrain and without', () => {
+  const args = parseArgs(['--area', 'bangkok', '--set', '/data/baked/enhanced/'])
+  assert.equal(fileOf('bangkok', args.set), '/data/baked/enhanced/bangkok/set.json')
+  const given = terrain => ['file', 'terrain'].map(name => new URL(addressOf('bangkok', args, terrain)).searchParams.get(name))
+  assert.deepEqual(given(true), ['/data/baked/enhanced/bangkok/set.json', '1'])
+  assert.deepEqual(given(false), ['/data/baked/enhanced/bangkok/set.json', '0'])
 })
 
 test('a line of the sampler is read, and one cut off is left out', () => {
@@ -60,6 +68,13 @@ test('the peak counts opening, the flight and the looks, and by the card what is
   assert.deepEqual(ramOf(one), m(200, 500))
   assert.equal(peakOf(one, 'low'), 1000)
   assert.equal(peakOf(one, 'high'), 700)
+})
+
+test('a move to another window is told beside the rest, and its peak counts', () => {
+  const move = (name, now, read) => ({ name, private: now, ram: now, ms: 2345, read, tiles: 100 })
+  const moved = { ...round(m(600, 400), m(500, 300)), moves: [move('half a window on', m(600, 500), 50), move('another window', m(500, 500), 100)] }
+  assert.equal(peakOf(moved, 'low'), 1100)
+  assert.match(line('bangkok', [moved], { light: true, gpu: 'low' }), / \| half a window on 1100 \(graphics 600, page 500, browser 0\) in 2\.3 s, 50 of 100 tiles read \| another window 1000 .* 100 of 100 tiles read \| at rest /)
 })
 
 test('the line gives the peak first, of the round in the middle', () => {

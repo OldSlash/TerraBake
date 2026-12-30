@@ -1118,7 +1118,7 @@ export function shadersAhead ({ code, renderer }, params, high = false) {
  * `surface` result of prepare.js, or null. Gives { map, done () }: `done` is called when the
  * real map has been drawn; until then the shaders are held. `packs`: the ribbons come packed (prepare.js).
  */
-export function rehearse (found, params, look, flow, light = false, packs = light) {
+export function rehearse (found, params, look, flow, light = false) {
   const extent = [0, 0, 40, 40]
   const flatPiece = more => ({ triangles: 1, positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 0, -1), colours: new Uint8Array(9), index: Uint32Array.of(0, 1, 2), ...more })
   // one building of three corners, its roof once as one of four corners is drawn and once as others
@@ -1137,7 +1137,7 @@ export function rehearse (found, params, look, flow, light = false, packs = ligh
   const pull = surface ? { pulls: new Float32Array(3) } : {}
   const lying = { paint: surface ? 'lying' : 'standing' }
   const classes = [{ id: 0, group: 'road', name: 'path', rank: 0 }]
-  const beside = data => (packs ? packSpots(data, spotGrid(extent)) : withBesides(data))
+  const beside = data => (light ? packSpots(data, spotGrid(extent)) : withBesides(data))
   const ribbons = { classes, counts: { tunnels: 0 }, piers: packPiers([{ cls: 0, x: 0, y: 0, bottom: 0, along: 1.5, height: 1, across: 1, angle: 0 }]), bodies: withBesides(flatPiece({ cls: new Uint8Array(1) })), openings: flatPiece({ cls: new Uint8Array(1) }) }
   const cells = look.natural ? new look.code.Raster(extent, siteCell(light)) : null
   const plane = n => new Uint8Array(n * cells.w * cells.h)

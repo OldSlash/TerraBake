@@ -652,7 +652,12 @@ One opened map keeps the page's process and the browser's graphics process small
   driver adds the whole chain, half as much again.
 - **The two files of the map** leave the page once all looks are worked out, and are read again when the
   terrain is switched (`letGo` of `source.js`, `lacks` of `pool.js`); a map baked anew meanwhile is
-  opened anew. Those of a set of tiles stay.
+  opened anew. So do those of a set of tiles, which a map that moves on keeps with the browser and not in the page
+  ([viewer.md](viewer.md)).
+- **Moving on over a set of tiles.** While the next map is worked out the one before is drawn and can be moved, so both lie in memory: the peak of a set.
+  Drawn light two threads do that and not three, whose heaps are most of it (`limit` of `pool.js`), and the map before leaves the card before the
+  next is put together, its last picture standing on the canvas meanwhile (`leave` in `main.js`). The window is 6 km there and not 10
+  (`LIGHT_WINDOW_M` of `tiles.js`), a third of the tiles.
 - **Shadow maps** are the largest textures. One set serves all looks (`takeMap`, `giveMap` of
   `lighting.js`), without the colours that three.js adds and nobody reads; from afar, where both maps of
   the natural look are the same, there is one.
@@ -661,7 +666,7 @@ One opened map keeps the page's process and the browser's graphics process small
   browser smooths by itself. Shadow maps have depths of two bytes. The kerbs lie in cells of 5 m and not of 2.5, the
   heights of the houses in one picture of 8 m, a mountain's colours in cells of 16 m, the tiled materials and the
   trees' sheet in half their size. A road's vertex takes 16 bytes, its place on a grid of 1.6 cm (`packSpots` of
-  `roads.js`), and there are no faces between its edge and the ground where they would be low.
+  `roads.js`; not in a single tile that is put together with others on the page, `packs` of the task), and there are no faces between its edge and the ground where they would be low.
 - **One after another.** The canvas is one pixel until the first frame, the look before goes before the
   next is made, and after what is deleted follows a `flush`, without which the driver gives nothing back.
 

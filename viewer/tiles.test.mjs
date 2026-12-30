@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   readSet, tileFolder, tileError, tilesOfListing, chooseTiles, windowMoved, sceneOrigin, fileOrigin, tileProblem, mergeLayers,
-  joinPieces, setCredit, borderLines, gridTiles, loadedWhole, SetError, DEFAULT_WINDOW_M, setArea, sceneCamera, setName, isSetLink
+  joinPieces, setCredit, borderLines, gridTiles, loadedWhole, SetError, DEFAULT_WINDOW_M, LIGHT_WINDOW_M, windowOf, setArea, sceneCamera, setName, isSetLink
 } from './tiles.js'
 import { readListing } from './folders.js'
 import { cameraPose } from './params.js'
@@ -496,4 +496,11 @@ test('Two levels over the loaded tiles: each credit once, in the order of the ti
   assert.equal(terrainCredit([dem1a, `${dem1a}; ${dem5a}`, dem1a]), `${dem1a}; ${dem5a}`)
   assert.equal(terrainCredit([dem5a, dem1a]), `${dem5a}; ${dem1a}`)
   assert.equal(terrainCredit([dem1a]), dem1a)
+})
+
+test('drawn light a set has a smaller window, unless the address says which', () => {
+  const file = '?file=/data/baked/tokyo/set.json'
+  assert.equal(windowOf(file, DEFAULT_WINDOW_M, false), DEFAULT_WINDOW_M)
+  assert.equal(windowOf(file, DEFAULT_WINDOW_M, true), LIGHT_WINDOW_M)
+  assert.equal(windowOf(file + '&window=10000', 10000, true), 10000)
 })
