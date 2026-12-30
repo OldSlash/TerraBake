@@ -40,9 +40,11 @@ const UNDER_M: f64 = 0.5;
 /// on it would lie over what stands beside it.
 const FLARE: f64 = 2.;
 const FLARE_M: f64 = 12.;
-/// The same of a road that is no bridge where its width changes on its way.
+/// The same where the width of a road changes on its way, and that of a deck, whose edge stands out in the open.
 const EASE: f64 = 4.;
 const EASE_M: f64 = 20.;
+const DECK_EASE: f64 = 12.;
+const DECK_EASE_M: f64 = 40.;
 /// A way that comes down by more on either side keeps its ledge, on the ground too.
 const DROP_M: f64 = 9.;
 /// Half widths an end is cut slanted at the most.
@@ -98,10 +100,21 @@ pub(crate) fn taper(more: f64) -> f64 {
     (FLARE * more).min(FLARE_M)
 }
 fn ease(more: f64, bridge: bool) -> f64 {
-    if bridge {
-        taper(more)
+    let [by, most] = if bridge {
+        [DECK_EASE, DECK_EASE_M]
     } else {
-        (EASE * more).min(EASE_M)
+        [EASE, EASE_M]
+    };
+    (by * more).min(most)
+}
+
+/// The same where one line goes on in another: a deck with nothing else at that point (`alone`) takes longer as far as its
+/// first edge goes, up to a bend.
+fn comes_down(arm: &Arm, more: f64, alone: bool) -> f64 {
+    if alone && arm.mode != Mode::Ground && arm.state.bridge {
+        taper(more).max(ease(more, true).min(arm.long))
+    } else {
+        taper(more)
     }
 }
 

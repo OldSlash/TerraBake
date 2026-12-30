@@ -45,6 +45,12 @@ The first source that holds:
 The width goes on for 30 m on the ground beyond the bridge, where the drawing leads one width into the other;
 else the deck would end in a step.
 
+The outline of a bridge says how wide a deck is with the strip between its two carriageways, but often ends in the middle of a viaduct, where nothing
+changes on the road. The joined file carries that width on to the next junction (`glb/src/deck_widths.rs`): on the Leverett Circle Connector in Boston
+12.5 m each way over the river and beyond it, where the lanes alone gave 7.5 m and an aerial image shows one bend without a step. A viaduct
+more than twice as long as the wide stretch keeps the width of its lanes. Where the lanes change, the drawing leads one width into the other over up to
+40 m: a shorter way reads as a notch in the parapet.
+
 | Share of road bridge length | Osaka | Boston | Bangkok | Tokyo | Kamikōchi |
 |---|---|---|---|---|---|
 | with a lane count | 91 % | 94 % | 50 % | 81 % | 62 % |

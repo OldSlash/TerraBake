@@ -47,10 +47,13 @@ const UNDER_M = 0.5 // so far a strip on the ground reaches in under the one it 
 const FLARE = 2 // metres in which a wider way comes down by one metre on either side, and the most it takes: farther on it
 // would lie over what stands beside it
 const FLARE_M = 12
-const [EASE, EASE_M] = [4, 20] // the same of a road that is no bridge where its width changes on its way
+const [EASE, EASE_M] = [4, 20] // the same where the width of a road changes on its way,
+const [DECK_EASE, DECK_EASE_M] = [12, 40] // and that of a deck, whose edge stands out in the open
 const DROP_M = 9 // a way that comes down by more on either side keeps its ledge, on the ground too
 export const taper = more => Math.min(FLARE_M, FLARE * more)
-const ease = (more, bridge) => (bridge ? taper(more) : Math.min(EASE_M, EASE * more))
+const ease = (more, bridge) => (bridge ? Math.min(DECK_EASE_M, DECK_EASE * more) : Math.min(EASE_M, EASE * more))
+// the same where one line goes on in another: a deck with nothing else at that point (`alone`) takes longer as far as its first edge goes, up to a bend
+const comesDown = (arm, more, alone) => (alone && arm.mode !== 'ground' && arm.state.bridge ? Math.max(taper(more), Math.min(ease(more, true), arm.long)) : taper(more))
 const SLANTS = 2.5 // half widths an end is cut slanted at the most
 const BEHIND = 1.2 // half widths an end reaches back behind its point to close the corner beside it; one is enough up to
 // a right angle
@@ -1202,6 +1205,8 @@ export class Joints {
         return { looks: new Array(this.looks.length).fill({ l, r }), from: 0, clear: 0, guard: false, slant: false, heights: z === null ? null : [z, z], cover: this.thick(k ? a : b), on: k ? [-from[0], -from[1]] : to }
       })
     }
+    const point = this.pointOf[a.m]
+    const alone = this.table.starts[point + 1] - this.table.starts[point] === 2
     return [a, b].map((arm, k) => {
       const more = Math.max(...looks.map(({ w }) => w[1 - k] - w[k]))
       // as `beside`
@@ -1212,7 +1217,7 @@ export class Joints {
       // where the end is cut slanted or wider than its way, a cross-section stands behind the cut
       const back = looks.map(({ w, scale, back }) => (back ? back[k][flared ? 1 : 0] : Math.max(...w) * Math.sqrt(scale ** 2 - 1)))
       const slant = looks[0].back ? Math.max(...back) > 0.4 : scale > SLANT
-      const behind = Math.max(...looks.map(({ w }, n) => (flared ? taper(w[1 - k] - w[k]) : 0) + (slant ? back[n] + GUARD_M : 0)))
+      const behind = Math.max(...looks.map(({ w }, n) => (flared ? comesDown(arm, w[1 - k] - w[k], alone) : 0) + (slant ? back[n] + GUARD_M : 0)))
       // each comes over to it by a metre in ten
       const over = 10 * Math.max(...looks.map(({ apart }) => apart))
       let clear = Math.max(behind, over) > LEAST_M ? Math.min(Math.max(behind, over), this.room(arm)) : 0

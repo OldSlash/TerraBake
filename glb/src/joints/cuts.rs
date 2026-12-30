@@ -3,8 +3,8 @@
 use super::{
     APART_M, Arm, BEHIND, Climb, Corners, Cover, Cut, DROP_M, FAR_DECK_M, FAR_GROUND_M, GUARD_M,
     Joints, LEAST_M, Look, Looked, Mouth, NO_DECK, Only, PARTS, SLANT, SLANTS, STEP_M, Turn,
-    UNDER_M, across, beyond, corners, covered, cross, dot, ease, even, goes_round, rounded, sunk,
-    taper, thick, unequal,
+    UNDER_M, across, beyond, comes_down, corners, covered, cross, dot, ease, even, goes_round,
+    rounded, sunk, thick, unequal,
     way::{Quad, Sides, Way, bend_in, miter, vertex},
 };
 use crate::{
@@ -240,10 +240,15 @@ impl Joints<'_> {
             } else {
                 first.scale > SLANT
             };
+            let point = self.point_of(arm.out / 2);
+            let alone = self.table.points.of(point).len() == 2;
             let behind = most(&|turn| {
                 let narrower = turn.half[1 - k] - turn.half[k];
-                (if flared { taper(narrower) } else { 0. })
-                    + if slant { back(turn) + GUARD_M } else { 0. }
+                (if flared {
+                    comes_down(arm, narrower, alone)
+                } else {
+                    0.
+                }) + if slant { back(turn) + GUARD_M } else { 0. }
             });
             // each comes over to it by a metre in ten
             let over = behind.max(10. * most(&|turn| turn.apart));

@@ -457,6 +457,9 @@ in [city-file.md](city-file.md). The work is shared by the threads of the bake a
   mean of its pieces, and outwards at least as far; where two roads have come together it keeps the room it has there.
 - **Decks** (`road_room.rs`). A long edge of a deck is divided into parts of some 30 m (`with_points`), so that it can follow what comes and goes beside it; the file does not
   hold these points, for whoever reads it divides the edges alike.
+  A deck is as wide on its way as the road on it stays the same (`deck_widths.rs`): the width it has by the outline of its bridge, or one the data state, goes on
+  from a stretch of at least 60 m up to the next junction, over one as wide as its lanes that is at most twice as long as the wide one and 600 m, where it makes that no more
+  than 1.75 times as wide, and over the 30 m of ground beyond the bridge. The width of a class, a guess, goes over nothing that is known; and a stretch under 30 m between two others, under 12 m at a junction, is as wide as the one nearer to its own width.
   A stated width that runs over what lies beside it is another's too. A carriageway reaches over the gap to its neighbour,
   up to 0.3 m to another carriageway, 6 m to a walk and 3.5 m to rails, and the edge they share is marked (span `beside`).
   A one-way line of an expressway whose lanes are known on its bridges alone keeps that width down to the junction where its class is wider (`ramps`).

@@ -7,7 +7,7 @@
 //! the data, by which lines meet, and it keeps the widths these state, by which one is chosen to go on there and the ground is made
 //! level: spans of their own hold what is corrected (`rules::span`), and `road_room::corrected` reads them.
 use crate::{
-    Cancel, City,
+    Cancel, City, deck_widths,
     decks::Thickness,
     drape::Ground,
     net::{Net, State, round},
@@ -74,8 +74,9 @@ pub fn correct(
     cancel.check()?;
     let (given, added) = road_room::with_points(&net);
     let planted = trees::places(&city);
-    let (mut room, moves) =
-        road_room::fitted(given.clone(), &sides, &planted, city.threads, cancel)?;
+    let mut even = given.clone();
+    road_room::even_decks(&mut even, deck_widths::Lanes::of(header));
+    let (mut room, moves) = road_room::fitted(even, &sides, &planted, city.threads, cancel)?;
     let mut standing = vec![];
     if !planted.is_empty() {
         let ground = Ground::new(&city);

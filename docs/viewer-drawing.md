@@ -209,7 +209,8 @@ that it looks joined; everywhere else they stay as they are.
   not equally wide the line they share is slanted against the wider one only as far as the narrower one would else stand
   out beside it, so that the wider one has no corner thrown out and none taken away, and up to a turn of 45 degrees the
   narrower begins as wide as the wider and comes down to its own width by 1 m on either side in 2 m, within 12 m at the
-  most, and so does a stretch of a line whose width changes (`inner`), one that is no bridge by 1 m in 4, within 20 m; before a bridge it comes to
+  most, and so does a stretch of a line whose width changes (`inner`), a road by 1 m in 4, within 20 m, a deck by 1 m in 12, within 40 m, and so does a deck that goes on in
+  another where nothing else meets them, as far as its first edge goes; before a bridge it comes to
   the width of that, wider or narrower, but not where a walk or rails go on beside the bridge, and the bridge ends square: on the ground its own strip runs on unchanged, on
   which the natural look paints its lines, with a wedge on either side. Such a beginning ends at the next bend of the
   line, or that would be drawn straight, and its first square cross-section stands beyond the seam. There is none where
