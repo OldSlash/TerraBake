@@ -542,6 +542,29 @@ needs no thread. No thread waits between two changes. Until the new look is draw
 stays, out of focus, under the name of the look and a line that fills (`lookVeil` of
 `viewer/maps.js`).
 
+### Mountains, woods and water of the natural look
+
+The ground's shader (`groundFragment` of `natural-materials.js`) and the trees (`squareTrees` of `natural-trees.js`) go by the height, the slope and the
+curvature of the ground, the outlines of the file and noise at the place in the file's coordinates, so a map looks the same on every opening and from its tiles.
+
+- **Rock** shows where the ground is steep: from some 43 degrees on under grass and 50 under a wood, for woods hold on to steeper slopes. It has two patterns
+  of blocks, the larger one leaning across the smaller and both bent a little by a wider noise, so that no row of cracks runs over a whole face; from afar a third one,
+  1 200 m wide, keeps its buttresses.
+- **Loose rock** (`loosePixels` of `natural.js`, a step of its own, one byte a point of the terrain grid) falls from what is steeper than some 45 degrees, goes down by
+  the steepest ways, gathers in gullies and comes to rest where the slope is under some 45 and over 20 degrees: so a face has its fans at its foot. Below the tree line most of it is
+  overgrown. It is paler than the rock it fell from. High above the trees every slope is stony, and what grows there is thin.
+- **Trees.** Stands of one kind, some 90 m wide, with a few of the other in them; in the mountains the share of conifers grows with the height above the sea and the slope. The
+  height of the trees changes over 60 m, the rim of a wood is thinner and lower by the same rule everywhere, and no tree stands in loose rock.
+- **Clearings** (`gladeAt`) are some 5 % of a wood and some tens of metres wide. The ground's shader works out the same rule from the same whole numbers (`GLADES`), so a clearing is
+  there also where the trees are too far away to be drawn.
+- **Haze.** In the mountains a fifth of the haze lies before the fog (`uAir`), from a little beyond what the camera looks at, which tells ridges behind one another apart. The fog
+  keeps its distances, and with the fog switched off there is none.
+- **Water** of a city is dark and hardly green, with a narrow paler margin; along the line of sight at most two thirds of it is sky, for its waves turn some of it to the eye, and of a moat a third, which walls and trees hide from the sky. A bridge
+  shades it more than a house shades the ground beside it, and the soft shade at the foot of walls and trees ends at the shore. A mountain river has gravel on both banks as wide as the
+  open strip its trees leave.
+- **What was tried and dropped:** what stands on the bank mirrored in the water, by eight steps through the picture of how high the city stands: at four waterfronts nobody
+  could tell it from the sky's tint, for from above the mirrored ray leaves the city at once. No reflection at all makes the water a dark, flat surface.
+
 ### Memory
 
 One opened map keeps the page's process and the browser's graphics process small together

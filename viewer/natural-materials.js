@@ -9,7 +9,7 @@ import * as THREE from './vendor/three/three.module.js'
 import { freeWhenSent } from './free.js'
 import { TRIAL, WHOLE, atMost, giveMap, takeMap, toTexels, volumeOf, wholeOf } from './lighting.js'
 import { LANE_M, NO_LANE } from './lanes.js'
-import { WAY } from './natural.js'
+import { GLADES, WAY, gladeUniforms } from './natural.js'
 import { FLOW_GLSL } from './water-flow.js'
 import { LOWEST_M, autoSnowLine } from './snow-line.js'
 import { PIXEL, ROOM, calmAt } from './thin.js'
@@ -39,6 +39,8 @@ function texture (pixels, n = Math.sqrt(pixels.length / 4)) {
 const vec = (r, g, b) => `vec3(${[r, g, b].map(v => Math.pow(v / 255, 2.2).toFixed(4)).join(',')})`
 // how much houses smaller than a pixel take of the mean of the city
 const CALM = 0.6
+// how much of the haze lies before the fog in the mountains
+const AIR = 0.2
 const display = (r, g, b) => `vec3(${[r, g, b].map(v => (v / 255).toFixed(4)).join(',')})`
 
 const common = `
@@ -46,6 +48,7 @@ const common = `
 varying vec3 vWorld;
 uniform vec4 uHaze;   // where it starts, where it is whole, the sky's low and high sine
 uniform vec4 uExtent; // west, north, east, south in scene metres
+uniform float uAir;   // how much of the haze lies in the air before the fog, in the mountains
 const vec3 SUN = vec3(${SUN.toArray().map(v => v.toFixed(6)).join(',')});
 vec3 daylight(vec3 n, float sun) {
   // a cool sky, the light the ground throws back on walls, a warm sun
@@ -72,6 +75,8 @@ float hazeAt(vec3 ray, float far) {
   // the map's own end lies in the haze when seen from low, but nothing before the haze sets in
   vec2 gap = min(vWorld.xz - uExtent.xy, uExtent.zw - vWorld.xz);
   float rim = (1. - smoothstep(0., 1500., min(gap.x, gap.y))) * (1. - smoothstep(.06, .3, -ray.y));
+  // ridges behind one another: a little of it from somewhat beyond what the camera looks at
+  f = max(f, uAir * smoothstep(.60 * uHaze.x, 1.35 * uHaze.x, far));
   return max(f, rim * smoothstep(uHaze.x, mix(uHaze.x, uHaze.y, .5), far));
 }
 // air takes the red out of what is far before it covers it (at the rim of a triangle the haze of its
@@ -254,6 +259,11 @@ varying vec3 vTint;
 // The mountains keep the plain look's rules for rock, snow and forest by slope and height,
 // with grain added close by.
 const mountain = `
+#ifdef CANOPY
+const float ROCKY = .36;
+#else
+const float ROCKY = .275;
+#endif
 uniform float uSnow;  // metres where snow begins to lie
 uniform float uClimb; // how much higher rock and meadows reach here than where the rules were made
 float randomCell(vec2 p) {
@@ -344,6 +354,12 @@ uniform sampler2D uCanopy;
 #ifdef HIGH
 ${mountain}
 #endif
+#ifdef LOOSE
+uniform sampler2D uLoose; // where loose rock lies
+#endif
+#ifdef CANOPY
+${GLADES}
+#endif
 void main() {
   vec2 p = vWorld.xz + uOrigin;
   vec4 broad = texture2D(uNoise, p / 1024.);
@@ -383,6 +399,8 @@ void main() {
   vec3 leaf = mix(${vec(42, 68, 38)}, ${vec(86, 104, 58)}, clamp(crown.g * .55 + (middle.r - .5) * .7 + (broad.r - .5) * .9 + .22, 0., 1.));
   vec3 forest = leaf * (.42 + 1.02 * crown.r) * (.78 + .5 * farther);
   forest = mix(forest, ${vec(52, 62, 38)} * (.7 + .6 * close.g), floorSeen * .8);
+  float glade = smoothstep(-.035, .045, gladeAt(vec2(vWorld.x, -vWorld.z)));
+  forest = mix(forest, grass * .74, glade * .9);
   #endif
   #ifdef HIGH
     float slope = 1.0 - n.y;
@@ -390,14 +408,24 @@ void main() {
     float grain = field(p / 32.0);
     float fine = field(p / 8.0);
     float variation = (coarse - .5) * .65 + (grain - .5) * .28 + (fine - .5) * .15;
-    float steep = smoothstep(.105, .38, slope + variation * .13);
+    // a wood holds on to slopes that grass has slid off
+    #ifdef CANOPY
+    float steep = smoothstep(.25, .45, slope + variation * .15);
+    #else
+    float steep = smoothstep(.15, .40, slope + variation * .15);
+    #endif
     float h = vWorld.y + variation * 390.0;
+    #ifdef LOOSE
+    float loose_ = texture2D(uLoose, (vWorld.xz + aside * .45) * uReliefUv.xy + uReliefUv.zw).r;
+    #else
+    const float loose_ = 0.;
+    #endif
     float high = smoothstep(1850., 2490., h - uClimb);
     float rock = max(steep, smoothstep(2280., 2650., h - uClimb));
     float snow = smoothstep(uSnow, uSnow + 400., h - slope * 1500.0 - n.z * 180.);
-    vec3 meadow = mix(vec3(.205,.335,.135), vec3(.50,.48,.24), .4 + variation);
-    vec3 pine = mix(vec3(.030,.112,.066), vec3(.150,.300,.118), .46 + variation);
-    vec3 stone = mix(vec3(.106,.125,.162), vec3(.47,.384,.286), .49 + variation);
+    vec3 meadow = mix(vec3(.200,.290,.118), vec3(.42,.41,.205), .4 + variation);
+    vec3 pine = mix(vec3(.030,.090,.042), vec3(.138,.232,.084), .46 + variation);
+    vec3 stone = mix(vec3(.112,.122,.145), vec3(.372,.348,.312), .47 + variation);
     float detail = 1. - smoothstep(1.2, 9., footprint);
     // Up close the ground is one of four materials with an edge between them: bedrock on the
     // steepest faces and on ribs, scree below and in the hollows, scrub, then what grows.
@@ -405,29 +433,40 @@ void main() {
     // between them, and in two sizes, so that a face has buttresses as well as blocks.
     float facing = smoothstep(.36, .64, abs(n.x) / (abs(n.x) + abs(n.z) + 1e-4));
     // leaning into the slope a little, so that a flatter top shows no streaks
-    vec2 alongX = vec2(p.x, vWorld.y * 1.25 + p.y * .55);
-    vec2 alongZ = vec2(p.y + 211., vWorld.y * 1.25 + p.x * .55);
+    // and bent by a noise wider than the pattern, that no row of cracks runs on over a whole face
+    vec2 bent = (broad.rg - .5) * 36. + (middle.gr - .5) * 6.;
+    vec2 alongX = vec2(p.x, vWorld.y * 1.25 + p.y * .55) + bent;
+    vec2 alongZ = vec2(p.y + 211., vWorld.y * 1.25 + p.x * .55) + bent;
     vec4 small_ = mix(texture(uMaterial, vec3(alongX / 64., 0.)), texture(uMaterial, vec3(alongZ / 64., 0.)), facing);
-    vec4 large_ = mix(texture(uMaterial, vec3(alongX / 256. + .4, 0.)), texture(uMaterial, vec3(alongZ / 256. + .4, 0.)), facing);
+    // the larger one leans across the smaller
+    const mat2 across = mat2(.94, .34, -.34, .94);
+    vec4 large_ = mix(texture(uMaterial, vec3(across * alongX / 283. + .4, 0.)), texture(uMaterial, vec3(across * alongZ / 283. + .4, 0.)), facing);
+    float crags = mix(texture(uMaterial, vec3(across * alongX / 1210., 0.)).b, texture(uMaterial, vec3(across * alongZ / 1210., 0.)).b, facing);
     vec4 scree = texture(uMaterial, vec3(p / 32., 1.));
     vec4 brushes = texture(uMaterial, vec3(p / 52., 2.));
     float edge = 1. - abs(2. * rock - 1.);
     float grown = rock + ((middle.r - .5) * .75 + (broad.g - .5) * .5) * edge;
     float isScrub = detail * smoothstep(-.17, .17, grown - .24 + (brushes.a - .5) * .12 + (middle.g - .5) * .30);
-    float isScree = detail * smoothstep(-.03, .03, grown - .50 + (scree.a - .5) * .20);
-    float isRock = detail * smoothstep(-.035, .035, slope - .245 + (grid.w - .5) * .22 + (small_.a - .5) * .14 + (large_.a - .5) * .18 + (middle.g - .5) * .16) * smoothstep(.24, .36, grown);
+    // loose rock has a ragged edge: tongues of it between what grows, and single stones
+    float ragged = loose_ + (middle.r - .5) * .42 + (grain - .5) * .16 + (scree.a - .5) * .22 * detail;
+    // near the tops little holds on between the stones, but where it is nearly level
+    float barren = smoothstep(2230., 2620., h - uClimb);
+    ragged += .60 * barren * smoothstep(.035, .13, slope);
+    float isScree = smoothstep(.44 - .10 * (1. - detail), .50 + .16 * (1. - detail), ragged);
+    float isRock = detail * smoothstep(-.035, .035, slope - ROCKY + (grid.w - .5) * .22 + (small_.a - .5) * .14 + (large_.a - .5) * .18 + (middle.g - .5) * .16) * smoothstep(.24, .36, grown);
     vec3 bedrock = mix(stone, vec3(.262,.250,.228), .5) * (.10 + 1.70 * small_.b) * (.30 + 1.32 * large_.b);
-    vec3 loose = mix(stone, vec3(.30,.285,.26), .45) * (.42 + 1.05 * scree.b) * (.86 + .28 * middle.g);
+    // paler than the face it fell from, for its sides are fresh
+    vec3 loose = mix(stone, vec3(.43,.418,.395), .72) * mix(.92, .42 + 1.05 * scree.b, detail) * (.80 + .40 * middle.g);
     meadow *= mix(1., (.40 + .95 * brushes.b) * (.80 + .34 * middle.g) * .94, detail);
     #ifdef CANOPY
     // from far above a wood is a dark, calm green with the grain of its stands
-    vec3 stands = mix(vec3(dot(pine, vec3(.30, .55, .15))), pine, .74) * (.38 + .50 * farther + .52 * middle.g);
+    vec3 stands = mix(vec3(dot(pine, vec3(.30, .55, .15))), pine, .74) * (.25 + .40 * farther + .44 * middle.g);
     pine = mix(stands, pine * (.54 + 1.16 * crown.r), detail);
     // with the trees switched off the forest is a dull, rough green, not single crowns
     vec3 brush = vec3(.062,.098,.040) * (.40 + .62 * close.g + .56 * middle.g + .24 * crown.r);
     pine = mix(pine, brush, .85 * step(uReach, 1.) * detail);
     pine = mix(pine, mix(vec3(.066,.060,.036), vec3(.034,.056,.022), smoothstep(.20, .90, brushes.a + (middle.r - .5) * .7)) * (.45 + .82 * brushes.b), floorSeen * .9);
-    vec3 base = pine;
+    vec3 base = mix(pine, meadow * vec3(.42, .52, .40), glade * .85);
     #else
     vec3 base = meadow;
     #endif
@@ -436,16 +475,17 @@ void main() {
     #endif
     base = mix(base, vec3(.33,.33,.20), high * .66);
     vec3 scrub = mix(vec3(.140,.138,.080), vec3(.066,.098,.040), smoothstep(.25, .95, brushes.a)) * (.55 + .90 * brushes.b);
-    base = mix(base, stone, rock * (1. - detail));
-    base = mix(base, scrub, isScrub);
+    base = mix(base, stone * (.44 + 1.06 * crags), rock * (1. - detail));
+    // and what does is thin, with the stones between it
+    base = mix(base, mix(scrub, loose * vec3(.62, .64, .52), .68 * barren), isScrub);
     base = mix(base, loose, isScree);
     base = mix(base, bedrock, isRock);
     // stones washed up beside a river
-    float washed = smoothstep(.20, .40, site.r) * detail * (1. - rock);
+    float washed = smoothstep(.10, .26, site.r + (middle.g - .5) * .16) * detail * (1. - rock);
     base = mix(base, ${vec(158, 154, 144)} * (.45 + .95 * scree.b), washed);
     base = mix(base, vec3(.78,.85,.91), snow);
     // the materials' own slopes: from above for what lies loose, on the face for bedrock
-    vec2 lying = ((brushes.rg - .502) * isScrub * (1. - isScree) + (scree.rg - .502) * max(isScree, washed)) * (1. - isRock);
+    vec2 lying = ((brushes.rg - .502) * isScrub * (1. - isScree) + (scree.rg - .502) * max(isScree * detail, washed)) * (1. - isRock);
     vec2 facet = ((small_.rg - .502) * 4.6 + (large_.rg - .502) * 3.6) * isRock;
     n = normalize(n - vec3(lying.x, 0., lying.y) * 2.4 - vec3(facet.x * (1. - facing), facet.y, facet.x * facing));
     float sun = dot(n, SUN);
@@ -672,6 +712,9 @@ void main() {
     + (texture2D(uNoise, p / 420. + .5).ba - .502) * mix(.02, .13, open);
   #ifdef HIGH
   slope += (texture2D(uNoise, p / 10.).ba - .502) * .20;
+  #else
+  // the finest ones, seen from close by alone
+  slope += (texture2D(uNoise, p * vec2(1., .8) / 9.).ba - .502) * .055;
   #endif
   #endif
   #ifdef HIGH
@@ -688,11 +731,18 @@ void main() {
   #endif
   vec3 n = normalize(vec3(slope.x, 1., slope.y));
   float facing = clamp(dot(n, view), 0., 1.);
-  float fresnel = .06 + .94 * pow(1. - facing, 3.6);
-  float shore = 1. - smoothstep(.52, .97, inner);
-  vec3 deep = mix(${vec(20, 62, 78)}, ${vec(30, 82, 92)}, broad);
-  deep = mix(${vec(40, 80, 78)}, deep, smoothstep(.2, .7, site.a));
-  vec3 body = mix(deep, ${vec(84, 122, 108)}, shore * .7);
+  // waves turn some of the surface to the eye even where one looks along it: it never is all sky
+  #ifdef HIGH
+  float fresnel = .06 + .80 * pow(1. - facing, 3.6);
+  #else
+  // and a moat between walls and trees shows those, not the sky
+  float fresnel = .06 + mix(.32, .58, open) * pow(1. - facing, 3.6);
+  #endif
+  // a city's river is dark and hardly green, its margin a narrow, paler line along the wall or the bank
+  float shore = 1. - smoothstep(.50, .80, inner);
+  vec3 deep = mix(${vec(22, 52, 68)}, ${vec(32, 70, 82)}, broad);
+  deep = mix(${vec(38, 68, 68)}, deep, smoothstep(.2, .7, site.a));
+  vec3 body = mix(deep, ${vec(80, 106, 98)}, shore * .62);
   #ifdef HIGH
   // clear water over stones: pools and shallows, and a rim of gravel
   float close = 1. - smoothstep(5., 13., length(dFdx(vWorld.xz)));
@@ -756,8 +806,11 @@ void main() {
     site.g = mix(site.g, .62 * built, .9 * calm);
   }
   vec3 lit = mix(daylight(up, 0.) / daylight(up, 1.), vec3(1.), sun);
-  // water shows the sky in the shade as well
-  lit = mix(lit, vec3(1.), .42 * smoothstep(.60, .92, site.r));
+  // water shows the sky in the shade as well, but under a bridge there is little of it
+  float wet = smoothstep(.60, .92, site.r);
+  lit = mix(lit, vec3(1.), .24 * wet);
+  // and it takes no shade of a wall that stands beside it
+  site.g *= 1. - wet;
   lit *= 1. - vec3(.46, .42, .36) * smoothstep(.06, .92, site.g);
   // steeper than the encoding alone, by the slope of the tone curve in its middle
   gl_FragColor = vec4(mix(pow(lit, vec3(.53)), vec3(1.), hazeAt(ray / far, far)), 1.);
@@ -1170,6 +1223,16 @@ export class NaturalLook {
     site.woods = { uWood: { value: map } }
   }
 
+  /** Where loose rock lies on mountain ground (natural.js `loosePixels`), on the grid of the relief. */
+  looseRock (site, { pixels, w, h }) {
+    const map = new THREE.DataTexture(pixels, w, h, THREE.RedFormat)
+    map.magFilter = map.minFilter = THREE.LinearFilter
+    map.unpackAlignment = 1
+    map.needsUpdate = true
+    site.maps.push(map)
+    site.loose = { uLoose: { value: map } }
+  }
+
   /** What belongs to one loaded map: its extent, origin, site raster and relief. */
   site (extent, offset, site, grid, high) {
     const { raster, data, crowd, broad } = site
@@ -1203,6 +1266,9 @@ export class NaturalLook {
         uWide: { value: new THREE.Vector4(raster.w * raster.cell / broad.grid.cell, raster.h * raster.cell / broad.grid.cell, (raster.x0 - broad.grid.x0) / broad.grid.cell - .5, (raster.y0 - broad.grid.y0) / broad.grid.cell - .5) },
         uSiteUv: { value: new THREE.Vector4(1 / w, -1 / h, -raster.x0 / w, -raster.y0 / h) },
         uOrigin: { value: new THREE.Vector2(wrap(offset[0]), wrap(-offset[1])) },
+        uGlade: { value: gladeUniforms(offset).cells },
+        uGladeRest: { value: new THREE.Vector4(...gladeUniforms(offset).rest) },
+        uAir: { value: high ? AIR : 0 },
         uExtent: { value: new THREE.Vector4(west, -north, east, -south) },
         uMaterial: { value: this.materials(high) },
         ...(grid ? { uRelief: grid.texture, uReliefUv: grid.uv } : {})
@@ -1229,8 +1295,10 @@ export class NaturalLook {
     // blended without being sorted among what is transparent: roads and water lie over it
     const soft = kind === 'forest' && site.woods
     if (soft) defines.SOFT = 1
+    if (site.loose) defines.LOOSE = 1
     return this.make(site, kind, {
-      ...(soft ? { uniforms: site.woods, blending: THREE.CustomBlending } : {}),
+      uniforms: { ...site.loose, ...(soft && site.woods) },
+      ...(soft && { blending: THREE.CustomBlending }),
       vertexShader: flatVertex, fragmentShader: groundFragment, defines, vertexColors: kind === 'land', depthWrite: false, side: THREE.DoubleSide, ...options
     })
   }
@@ -1296,7 +1364,7 @@ export class NaturalLook {
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3))
     const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
-      uniforms: { uHaze: this.haze, uExtent: { value: new THREE.Vector4() } }, vertexShader: skyVertex, fragmentShader: skyFragment, depthTest: false, depthWrite: false
+      uniforms: { uHaze: this.haze, uAir: { value: 0 }, uExtent: { value: new THREE.Vector4() } }, vertexShader: skyVertex, fragmentShader: skyFragment, depthTest: false, depthWrite: false
     }))
     mesh.frustumCulled = false
     mesh.renderOrder = -1000

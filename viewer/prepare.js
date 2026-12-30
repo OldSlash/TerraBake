@@ -1441,6 +1441,7 @@ export function planSteps (task) {
     free(wood)
     return { forest, squares, inside }
   }, { cost: 400 })
+  if (terrain) add('natural/loose', ['surface'], async get => (get('surface').high ? (await lookCode.natural()).loosePixels(get('surface'), get('surface').climb) : null), { cost: 40 })
   if (terrain) add('natural/edge', ['surface'], async get => dressed((await lookCode.natural()).naturalEdge(surfaceOf(get))), { cost: 5 })
   // what is the same for every map
   add('natural/noise', [], async () => (await lookCode.natural()).noisePixels(), { cost: 30 })
@@ -1535,7 +1536,7 @@ export function lookNeeds (plan, { style = null, flow = 0, markings = false, tun
     ...drawn('walls', 'city/cliffs', 'city/walls'),
     ...drawn('infrastructure', 'city/works', 'city/structures')
   ]
-  if (style === 'natural' && !part) list.push('trees', 'natural/lines', 'natural/site', 'natural/edge', 'natural/noise', 'natural/canopy', 'natural/leaves', 'natural/material')
+  if (style === 'natural' && !part) list.push('trees', 'natural/lines', 'natural/site', 'natural/edge', 'natural/loose', 'natural/noise', 'natural/canopy', 'natural/leaves', 'natural/material')
   if (style === 'model' && !part) list.push('model/terrain', 'model/rock', 'model/kerb', 'model/covers', 'model/shore', trees && 'model/crowns')
   if (style && flow && !part) list.push(`flow:${flow}`, 'flow/pattern')
   if (!part) list.push('city/skyline')
