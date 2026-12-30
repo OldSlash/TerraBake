@@ -165,6 +165,11 @@ class FileSource {
   }
 }
 
+// By what a tile is known to be of the same bake as another: the same data, settings and tool give the same bytes. A strip of the
+// grid may hold tiles of more than one bake, which is no fault of it.
+const bakeOf = ({ release, settings, tool, format_version: version, data_enhancement: enhanced }) => JSON.stringify([release, settings, tool, version, Boolean(enhanced)])
+const sameBake = (a, b, { mode }) => mode === 'grid' || bakeOf(a) === bakeOf(b)
+
 /** A tile set, drawn whole or as the window of tiles around the camera's target. */
 class SetSource {
   constructor (set, params) {
@@ -176,6 +181,48 @@ class SetSource {
   get system () { return this.set.system }
 
   async hasTerrain () { return this.set.hasTerrain }
+
+  // the files of tiles, city and terrain, with their names
+  #filesOf (tiles) { return tiles.flatMap(({ label, city, terrain }) => [[label, city], ...(terrain ? [[terrain.label, terrain]] : [])]) }
+
+  // of the tiles that are held
+  get files () { return this.#filesOf([...this.cities].map(([key, city]) => ({ ...city, terrain: this.terrains.get(key) }))) }
+
+  /** Lets go of the bytes of its tiles, once all that is drawn is worked out: whether there were any. They must be read by nobody any
+   * more. A set that is wider than its window leaves them with the browser, outside of the page: when it moves on
+   * the tiles that stay in the window are not asked for again. `tiles`: those of the map that is drawn, which are others where a move
+   * was given up. */
+  letGo (tiles = []) {
+    const files = [...new Set([...this.files, ...this.#filesOf(tiles)].map(([, file]) => file))].filter(file => file.buffer)
+    if (this.filling || !files.length) return false
+    for (const file of files) {
+      file.mark ??= markOf(file.buffer)
+      if (!this.whole) file.blob ??= new Blob([file.buffer])
+      free(file.buffer)
+      file.buffer = null
+    }
+    this.bytes = null
+    return true
+  }
+
+  /** Has the bytes of `tiles` there again, or of all that are held, read from where they came from and refused when one is not the same. */
+  async refill (tiles = null) { await this.#fill(tiles ? this.#filesOf(tiles) : this.files) }
+
+  // `near`: what the browser kept is as good
+  async #fill (files, near = false) {
+    while (this.filling) await this.filling.catch(() => {})
+    const gone = files.filter(([, file]) => !file.buffer)
+    if (!gone.length) return
+    const read = async ([link, file]) => {
+      if (near && file.blob) return file.blob.arrayBuffer()
+      const buffer = await fetchBuffer(link)
+      if (markOf(buffer) !== file.mark) throw new ChangedError(link, false)
+      return buffer
+    }
+    // all or none: no map is drawn from old and new tiles
+    this.filling = Promise.all(gone.map(read)).then(buffers => gone.forEach(([, file], k) => { file.buffer = buffers[k] })).finally(() => { this.filling = null })
+    await this.filling
+  }
 
   // the chosen tiles, each fetched, opened and checked by its own header against its file
   // name, its folder and the set (`tile`, `unit_m`, and `system`: a point set's from its
@@ -189,6 +236,9 @@ class SetSource {
         const city = opened(link, await fetchBuffer(link), openCityInParts)
         const field = tileProblem(city.header, entry, set)
         if (field) throw tileError(link, set.link, field)
+        // baked anew since the map was drawn
+        const [other] = this.drawn ? this.cities.values() : []
+        if (other && !sameBake(city.header, other.city.header, set)) throw new ChangedError(link, false)
         this.cities.set(key, { label: link, city, i: entry.i, j: entry.j })
       }
       return this.cities.get(key)
@@ -220,7 +270,8 @@ class SetSource {
     return [a0 * sizeM, b0 * sizeM, (a1 + 1) * sizeM, (b1 + 1) * sizeM]
   }
 
-  async choose (target, params) {
+  /** `near`: the map only moves on, with the ground it has. */
+  async choose (target, params, near = false) {
     const { set } = this
     const [i0, i1, j0, j1] = tileRange(set.tiles)
     const chosen = chooseTiles(set.tiles, set.sizeM, params.window, target || [(i0 + i1 + 1) / 2 * set.sizeM, (j0 + j1 + 1) / 2 * set.sizeM])
@@ -231,6 +282,8 @@ class SetSource {
     // only the tiles drawn are held
     const drawn = new Set(chosen.map(t => `${t.i},${t.j}`))
     for (const held of [this.cities, this.terrains]) for (const key of [...held.keys()]) if (!drawn.has(key)) held.delete(key)
+    await this.#fill(terrains ? this.files : cities.map(({ label, city }) => [label, city]), near)
+    this.drawn = true
     const origin = sceneOrigin(chosen, set.edge)
     return {
       terrainStep: steps && steps[0],

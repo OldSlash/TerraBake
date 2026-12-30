@@ -426,3 +426,42 @@ fn a_cancelled_correction_ends() {
     let error = correct(&mut header(), rows, 1, &cancel).expect_err("it was cancelled");
     assert_eq!(error.to_string(), "cancelled");
 }
+
+#[test]
+fn a_deck_keeps_its_width_beyond_an_outline_up_to_a_junction() {
+    // 200 m in an outline and 200 m beyond it, in one line, and 100 m of the next, whose lanes are the same
+    let wide = [
+        span::BRIDGE,
+        0,
+        0,
+        2,
+        span::WIDTH,
+        125,
+        0,
+        1,
+        span::WIDTH,
+        75,
+        1,
+        2,
+    ];
+    let mut first = road(
+        PRIMARY,
+        &[[0, 0], [2000, 0], [4000, 0]],
+        &[60, 60, 60],
+        &wide,
+    );
+    let next = [span::BRIDGE, 0, 0, 1, span::WIDTH, 75, 0, 1];
+    let mut second = road(PRIMARY, &[[4000, 0], [5000, 0]], &[60, 60], &next);
+    for row in [&mut first, &mut second] {
+        row.road.as_mut().expect("a road").oneway = true;
+    }
+    let (rows, _) = corrected(vec![first.clone(), second.clone()]);
+    // the edges are counted with the points of the deck, some 30 m apart
+    assert_eq!(spans(&rows[0], SPAN_WIDTH), [[125, 7, 14]]);
+    assert_eq!(spans(&rows[1], SPAN_WIDTH), [[125, 0, 0]]);
+    // a third road ends where the two meet: beyond it nothing goes on
+    let third = road(PRIMARY, &[[4000, 0], [4000, 3000]], &[60, 60], &next);
+    let (rows, _) = corrected(vec![first, second, third]);
+    assert_eq!(spans(&rows[0], SPAN_WIDTH), [[125, 7, 14]]);
+    assert!(spans(&rows[1], SPAN_WIDTH).is_empty());
+}

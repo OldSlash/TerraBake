@@ -7,7 +7,7 @@
 import * as THREE from './vendor/three/three.module.js'
 import { freeWhenSent } from './free.js'
 import { mix32 } from './green.js'
-import { CELL_M, patch } from './natural.js'
+import { CELL_M, gladeAt, patch } from './natural.js'
 import { COMMON_GLSL, SHADOWS_GLSL } from './natural-materials.js'
 import { boughPixels, hash01, sprayPixels } from './natural-textures.js'
 import { farthest } from './detail.js'
@@ -24,6 +24,7 @@ const BULGE = 0.35
 // how many trees of a shape are drawn at most: as models, and as pictures
 const CAPACITY = [24000, 220000]
 const LEAST = 64
+const EDGE_M = 11 // so near its rim a wood is thinner
 
 /** Which shapes the trees of a square are drawn in whose nearest and farthest places are so many metres
  * from the eye: models (0), pictures (1), or both while some change from one to the other. */
@@ -45,10 +46,11 @@ const byte = (h, shift) => (h >>> shift) & 255
  * kinds: Uint8Array of tone, turn, rank, mapped }. `stands(x, y)` says where a forest tree may
  * stand and how large one grows there (0 to 1); trees of a kind and an age stand together.
  * `high`: a map of mountains, whose tree line lies `climb` metres higher than the rule's.
+ * `looseAt(x, y)`: how much loose rock lies there, 0 to 1 (natural.js `loosePixels`), or null.
  * `offset` is the scene origin in metres, so that the grid stays with the ground when the
  * origin moves. `mapped`: x, y and the seed of each mapped tree there (trunks.js).
  */
-export function squareTrees (i, j, { stands, heightAt, step = 20, high = false, climb = 0, spacing = SPACING_M, offset = [0, 0], mapped = [] }) {
+export function squareTrees (i, j, { stands, heightAt, step = 20, high = false, climb = 0, spacing = SPACING_M, offset = [0, 0], mapped = [], looseAt = null }) {
   const out = [{ places: [], kinds: [] }, { places: [], kinds: [] }]
   const add = (x, y, h, share, base, isMapped) => {
     const kind = byte(h, 0) / 255 < share ? 0 : 1
@@ -74,21 +76,28 @@ export function squareTrees (i, j, { stands, heightAt, step = 20, high = false, 
         const y = (b + 0.12 + 0.76 * (h >>> 16) / 65536) * spacing - offset[1]
         if (x < x0 || y < y0 || x >= x0 + CELL_M || y >= y0 + CELL_M) continue
         const grown = Number(stands(x, y))
-        if (!grown) continue
+        if (!grown || gladeAt(x + offset[0], y + offset[1]) > 0) continue
         const group = patch(x + offset[0], y + offset[1], 90)
         const pick = mix32(h ^ 0x51ed270b)
-        let share = 0.10 + 0.25 * group * group
-        let base = 8.2 + 3 * group
+        // at its rim a wood is thinner and lower, unevenly
+        const open = Number(!stands(x + EDGE_M, y)) + Number(!stands(x - EDGE_M, y)) + Number(!stands(x, y + EDGE_M)) + Number(!stands(x, y - EDGE_M))
+        if (open && byte(pick, 20) / 255 < 0.16 * open) continue
+        // stands of one kind, with a few of the other in them
+        let share = 0.04 + 0.62 * smooth(0.60, 0.74, group)
+        let base = (7.6 + 4.2 * patch(x + offset[0] - 300, y + offset[1] + 500, 60)) * (open ? 0.82 : 1)
         if (high) {
           // rock faces and heights above the tree line stay almost bare
           const at = heightAt(x, y) - climb
           const dx = (heightAt(x + step, y) - heightAt(x - step, y)) / (2 * step)
           const dy = (heightAt(x, y + step) - heightAt(x, y - step)) / (2 * step)
           const slope = 1 - 1 / Math.hypot(dx, dy, 1)
-          const bare = Math.max(0.96 * smooth(0.13, 0.33, slope), smooth(2100, 2480, at))
+          const bare = Math.max(0.97 * smooth(0.24, 0.42, slope), smooth(2100, 2480, at))
           if (byte(pick, 12) / 255 < bare) continue
-          share = Math.min(1, 0.30 + 0.62 * smooth(0.25, 0.75, group) + 0.5 * smooth(1500, 1950, at))
-          base = (11.5 + 4 * group) * (1 - 0.42 * smooth(1700, 2450, at)) * (1 - 0.35 * bare)
+          if (looseAt && looseAt(x, y) > 0.38 + 0.2 * byte(pick, 4) / 255) continue
+          // the higher and the steeper, the more of the stands are of conifers
+          const cold = 0.62 * smooth(1450, 2050, at) + 0.20 * smooth(0.06, 0.22, slope)
+          share = 0.05 + 0.90 * smooth(0.52, 0.66, group + cold)
+          base = (11 + 5 * patch(x + offset[0] - 300, y + offset[1] + 500, 60)) * (1 - 0.42 * smooth(1700, 2450, at)) * (1 - 0.35 * bare) * (open ? 0.82 : 1)
         }
         add(x, y, pick, share, base * grown, false)
       }

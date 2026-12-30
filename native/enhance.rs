@@ -352,6 +352,11 @@ fn window(
     let [lo, hi] = bounds(near.iter().copied());
     let extent = [lo[0], lo[1], hi[0] + 1, hi[1] + 1].map(|v| f64::from(v) * size);
     let mut header = json!({"unit_m": unit, "extent_m": extent});
+    // the widths of lanes, where they are not as shipped
+    let bridges = &tiles[0].header["settings"]["bridges"];
+    if !bridges.is_null() {
+        header["settings"] = json!({"bridges": bridges});
+    }
     // the rows as a join would have them: the lines in one piece, and all in its order, each with the tile and the number
     // there of every row it is made of
     let mut at: Vec<(usize, usize)> = vec![];

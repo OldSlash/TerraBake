@@ -292,6 +292,7 @@ repository, on Windows:
 node viewer/tools/memory.mjs --area tokyo
 node viewer/tools/memory.mjs --area bangkok,kamikochi,tokyo,osaka,boston
 node viewer/tools/memory.mjs --area tokyo --light --gpu high --rounds 3
+node viewer/tools/memory.mjs --area bangkok --set data/baked/enhanced --light --rounds 3
 ```
 
 - The first number of a line is the peak: the page's process, the browser's graphics process and what the
@@ -306,6 +307,9 @@ node viewer/tools/memory.mjs --area tokyo --light --gpu high --rounds 3
   stands beside it.
 - `--light` opens the map as on a telephone: `&light=1` in a window of 390 by 844 units, two pixels to a
   unit, touch.
+- `--set <folder>` opens the area's set of tiles in that folder in place of its joined file, on its terrain where it has any. Of a set wider than its
+  window the line also gives the peak of a move by half a window and of one to a window that shares no tile, how long each took and how
+  many tiles were read.
 - The page's process is every one that draws pages and has ever held more than 48 MB; the empty ones the
   browser keeps for itself and its extensions are left out. The counters are read every 2 ms.
 

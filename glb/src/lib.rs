@@ -20,6 +20,7 @@ pub mod corrections;
 mod deck_floor;
 pub mod deck_ground;
 mod deck_plate;
+mod deck_widths;
 pub mod decks;
 pub mod drape;
 pub mod goes_on;

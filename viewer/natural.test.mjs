@@ -6,7 +6,7 @@ import { segmentGeometry, segmentStyle } from './segments.js'
 import { Squares } from './raster.js'
 import { ROAD_CLASSES } from './reader.js'
 import { deckKind, roadKind } from './paints.js'
-import { MARKS, NATURAL_LAND, Raster, TYPES, YOUNG, landTurn, naturalEdge, naturalHouses, naturalPaints, patch, ribbonLook, siteWoods } from './natural.js'
+import { MARKS, NATURAL_LAND, Raster, TYPES, YOUNG, gladeAt, gladeUniforms, landTurn, loosePixels, naturalEdge, naturalHouses, naturalPaints, patch, ribbonLook, siteWoods } from './natural.js'
 import { NaturalLighting, NaturalLook, cascades, noisePixels, offFaces, skyOf } from './natural-materials.js'
 import { CELL_M, NaturalTrees, broadleaf, bulgeAt, conifer, pictured, shapesAt, sharesAt, squareTrees } from './natural-trees.js'
 import { withLevels } from './levels.js'
@@ -482,4 +482,65 @@ test('the forest has room for the trees there are, and makes more when more are 
   const { version } = small.meshes[3].geometry.attributes.place
   small.select(camera, all, null, 600)
   assert.equal(small.meshes[3].geometry.attributes.place.version, version)
+})
+
+const flat = trees => trees.map(({ places }) => Array.from({ length: places.length / 4 }, (_, i) => [places[4 * i], -places[4 * i + 2], places[4 * i + 3]]))
+// the trees of squares over a slope, by the height above the sea there
+const wood = (heightAt, more = {}) => {
+  const all = [[], []]
+  for (let i = 0; i < 24; i++) for (let j = 0; j < 4; j++) flat(squareTrees(i, j, { stands: () => 1, heightAt, high: true, ...more })).forEach((trees, kind) => all[kind].push(...trees))
+  return all
+}
+
+test('a wood has stands of one kind and clearings, which are where the ground has them', () => {
+  const [conifers, broad] = [[], []]
+  for (let i = 0; i < 24; i++) for (let j = 0; j < 24; j++) flat(squareTrees(i, j, { stands: () => 1, heightAt: () => 0 })).forEach((trees, kind) => [conifers, broad][kind].push(...trees))
+  const all = [...conifers, ...broad]
+  assert.ok(all.every(([x, y]) => gladeAt(x, y) <= 0.01))
+  let open = 0
+  const side = 24 * CELL_M
+  for (let x = 5; x < side; x += 10) for (let y = 5; y < side; y += 10) if (gladeAt(x, y) > 0) open++
+  const share = open / (side / 10) ** 2
+  assert.ok(share > 0.005 && share < 0.06, `${share} of a wood is open`)
+  // in squares of 40 m one kind is most of the trees nearly everywhere, though both are there
+  const squares = new Map()
+  ;[conifers, broad].forEach((trees, kind) => trees.forEach(([x, y]) => { const key = `${Math.floor(x / 40)},${Math.floor(y / 40)}`; if (!squares.has(key)) squares.set(key, [0, 0]); squares.get(key)[kind]++ }))
+  const pure = [...squares.values()].filter(([a, b]) => Math.max(a, b) > 0.8 * (a + b)).length / squares.size
+  assert.ok(pure > 0.6, `${pure}`)
+  assert.ok(conifers.length > 0.03 * all.length && broad.length > 0.5 * all.length)
+})
+
+test('the origin of the scene moves no clearing', () => {
+  for (const origin of [[0, 0], [-12345, 6789], [400000, -3000000]]) {
+    const { cells, rest } = gladeUniforms(origin)
+    const sizes = [105, 105, 23, 23]
+    ;[origin[0], origin[1], origin[0] + 40, origin[1] - 70].forEach((v, k) => assert.ok(Math.abs(cells[k] * sizes[k] + rest[k] - v) < 1e-6 && rest[k] >= 0 && rest[k] < sizes[k]))
+  }
+})
+
+test('up a slope conifers take over evenly, and no tree stands on a face or in loose rock', () => {
+  // 24 squares up from 1000 m to 2100 m
+  const rise = 1100 / (24 * CELL_M)
+  const [conifers, broad] = wood(x => 1000 + rise * x)
+  const shares = [0, 1, 2, 3].map(k => { const own = trees => trees.filter(([x]) => Math.floor(x / (6 * CELL_M)) === k).length; return own(conifers) / (own(conifers) + own(broad)) })
+  assert.ok(shares[3] > shares[0] + 0.3, shares.join(' '))
+  for (let k = 1; k < 4; k++) assert.ok(shares[k] > shares[k - 1] - 0.12, shares.join(' '))
+  const count = kinds => kinds.reduce((n, trees) => n + trees.length, 0)
+  const gentle = count(wood(x => 0.8 * x))
+  assert.ok(count(wood(x => 1.7 * x)) < 0.1 * gentle, 'steeper than 55 degrees it is bare')
+  assert.equal(count(wood(x => 0.8 * x, { looseAt: () => 1 })), 0)
+})
+
+test('loose rock lies below a steep face, on ground that is less steep, and nowhere without one', () => {
+  // from the west: a plateau, a face of 60 degrees, a slope of 32, a flat valley
+  const [nx, ny, step] = [100, 40, 20]
+  const profile = x => (x < 400 ? 2900 : x < 700 ? 2900 - 1.73 * (x - 400) : x < 1300 ? 2381 - 0.62 * (x - 700) : 2009)
+  const h = new Float32Array(nx * ny)
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = profile(i * step)
+  const { pixels, w } = loosePixels({ nx, ny, step, h })
+  const at = x => pixels[20 * w + x / step]
+  assert.ok(at(200) === 0 && at(560) < 40 && at(1800) < 10, [at(200), at(560), at(1800)].join(' '))
+  assert.ok(at(800) > 120 && at(1000) > 100, [at(800), at(1000)].join(' '))
+  const even = loosePixels({ nx, ny, step, h: h.map((_, k) => 2900 - 0.62 * step * (k % nx)) })
+  assert.ok(even.pixels.every(v => v === 0))
 })

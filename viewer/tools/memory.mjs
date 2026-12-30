@@ -1,14 +1,17 @@
 // How much memory one opened map takes at its peak: the page's process, the browser's graphics process
 // and what the browser's other processes have grown by since the tab was empty, all at the moment they
 // together hold the most, while the map opens, while it is flown over for ten seconds and while its three
-// looks are chosen one after another and flown over for five seconds each.
+// looks are chosen one after another and flown over for five seconds each. Of a set of tiles that is wider than its
+// window also while the view moves on to another one: half a window farther, and to one that shares no tile.
 //
 //   node viewer/tools/memory.mjs --area tokyo
 //   node viewer/tools/memory.mjs --area tokyo,boston --light --gpu high --rounds 3 --limit 800
+//   node viewer/tools/memory.mjs --area bangkok --set data/baked/enhanced --light
 //   options: --area <name>[,<name>]  --look natural|model|plain  --light (as on a telephone: &light=1,
 //            390 x 844 at two pixels to a unit, touch)  --gpu low|high  --rounds 1
 //            --rest 3 (seconds from the opening until it is moved)  --still (it is not moved)
 //            --limit <MB> (exit 1 when an area is over it)  --base http://localhost:8000
+//            --set <folder> (the area's set of tiles in that folder instead of its joined file; with its terrain, if it has any)
 //            --page /viewer/index.html  --query <more of the address>  --browser <path>  --json
 //
 // Serve the repository first: terrabake serve --port 8000 (from the repository root).
@@ -33,7 +36,7 @@ export const SCREEN = { width: 1600, height: 900, deviceScaleFactor: 1, mobile: 
 export const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }
 
 export function parseArgs (argv) {
-  const args = { area: null, look: 'natural', light: false, still: false, gpu: 'low', rounds: 1, rest: 3, limit: null, base: 'http://localhost:8000', page: '/viewer/index.html', query: '', browser: null, json: false }
+  const args = { area: null, look: 'natural', light: false, still: false, gpu: 'low', rounds: 1, rest: 3, limit: null, base: 'http://localhost:8000', set: null, page: '/viewer/index.html', query: '', browser: null, json: false }
   for (let i = 0; i < argv.length; i++) {
     const name = argv[i].replace(/^--/, '')
     if (name === argv[i] || !Object.hasOwn(args, name)) throw new Error(`unknown option ${argv[i]}`)
@@ -49,8 +52,12 @@ export function parseArgs (argv) {
   return args
 }
 
-export const addressOf = (area, { base, page, look, light, query }) =>
-  `${base}${page}?file=/data/baked/${area}.city.parquet&terrain=1${look === 'plain' ? '' : `&style=${look}`}${light ? '&light=1' : ''}${query ? '&' + query.replace(/^&/, '') : ''}`
+/** The file of an area: its joined map, or its set of tiles in the folder `set`. */
+export const fileOf = (area, set) => (set ? `/${set.replace(/^\/|\/$/g, '')}/${area}/set.json` : `/data/baked/${area}.city.parquet`)
+
+/** `terrain`: whether the map has any. */
+export const addressOf = (area, { base, page, look, light, query, set }, terrain = true) =>
+  `${base}${page}?file=${fileOf(area, set)}&terrain=${terrain ? 1 : 0}${look === 'plain' ? '' : `&style=${look}`}${light ? '&light=1' : ''}${query ? '&' + query.replace(/^&/, '') : ''}`
 
 /** One line of the sampler: the greatest sum since the line before and the state now, in MB. */
 export function sampleOf (line) {
@@ -68,8 +75,8 @@ export const greater = (a, b) => (!a || sum(b) > sum(a) ? b : a)
 
 /** The peak of a round, over opening, the flight and the looks: of the private memory, and of what of it
  * lies in the machine's own memory. */
-export const privateOf = round => [round.opening, round.flight, round.looks].filter(Boolean).reduce(greater, null)
-export const ramOf = round => [round.openingRam, round.flightRam, round.looksRam].filter(Boolean).reduce(greater, null)
+export const privateOf = round => [round.opening, round.flight, round.looks, ...(round.moves ?? []).map(move => move.private)].filter(Boolean).reduce(greater, null)
+export const ramOf = round => [round.openingRam, round.flightRam, round.looksRam, ...(round.moves ?? []).map(move => move.ram)].filter(Boolean).reduce(greater, null)
 /** The number that is told and held against the limit: which of the two depends on the card. */
 export const peakOf = (round, gpu) => Math.round(sum(gpu === 'low' ? privateOf(round) : ramOf(round)))
 
@@ -82,7 +89,8 @@ export function line (area, rounds, { light, gpu }) {
   const round = middle(rounds, gpu)
   const low = gpu === 'low'
   const [opening, flight, looks, rest] = low ? [round.opening, round.flight, round.looks, round.rest] : [round.openingRam, round.flightRam, round.looksRam, round.restRam]
-  return `peak ${peakOf(round, gpu)} MB | ${area}${light ? ', light' : ''}, ${low ? 'built-in graphics' : 'graphics card'} | opening ${told(opening)}${flight ? ` | flight ${told(flight)}` : ''} | three looks ${told(looks)} | at rest ${told(rest)} | ${low ? `of it in use ${told(ramOf(round))}` : `with the card's own ${told(privateOf(round))}`}${rounds.length > 1 ? ` | rounds ${rounds.map(r => peakOf(r, gpu)).join(', ')}` : ''}`
+  const moves = (round.moves ?? []).map(move => ` | ${move.name} ${told(low ? move.private : move.ram)} in ${(move.ms / 1000).toFixed(1)} s, ${move.read} of ${move.tiles} tiles read`).join('')
+  return `peak ${peakOf(round, gpu)} MB | ${area}${light ? ', light' : ''}, ${low ? 'built-in graphics' : 'graphics card'} | opening ${told(opening)}${flight ? ` | flight ${told(flight)}` : ''} | three looks ${told(looks)}${moves} | at rest ${told(rest)} | ${low ? `of it in use ${told(ramOf(round))}` : `with the card's own ${told(privateOf(round))}`}${rounds.length > 1 ? ` | rounds ${rounds.map(r => peakOf(r, gpu)).join(', ')}` : ''}`
 }
 
 // Every process the browser starts, by its kind; the counters are read through a handle kept open,
@@ -173,6 +181,8 @@ const FLIGHT = `window.flyOver = async seconds => {
   const far = eye.distanceTo(target)
   const from = Math.atan2(eye.x - target.x, eye.z - target.z)
   const began = performance.now()
+  const frames = []
+  let last = began
   for (let t = 0; t < 1; t = (performance.now() - began) / 1000 / seconds) {
     const [down, round, low] = [Math.min(t / .3, 1), Math.min(Math.max(t - .3, 0) / .4, 1), Math.max(t - .7, 0) / .3]
     const distance = far * (900 / far) ** down
@@ -181,7 +191,28 @@ const FLIGHT = `window.flyOver = async seconds => {
     camera.position.set(controls.target.x + distance * Math.cos(height) * Math.sin(turn), target.y + distance * Math.sin(height), controls.target.z + distance * Math.cos(height) * Math.cos(turn))
     controls.update()
     await new Promise(resolve => requestAnimationFrame(resolve))
+    frames.push(performance.now() - last)
+    last = performance.now()
   }
+  frames.sort((a, b) => a - b)
+  return { frames: frames.length, middle: frames[frames.length >> 1], slow: frames[Math.floor(0.95 * frames.length)] }
+}
+// Sets the camera so many metres farther east, as it stands, and waits for the tiles there: how long that took, or null where the
+// set has none and nothing comes for so many seconds.
+window.moveOn = async (metres, seconds = 20) => {
+  const { camera, controls } = viewerRig
+  const { tiles } = viewerState
+  performance.setResourceTimingBufferSize(1e5)
+  performance.clearResourceTimings()
+  const began = performance.now()
+  for (const point of [camera.position, controls.target]) point.x += metres
+  controls.update()
+  while (viewerState.tiles === tiles && !viewerState.error) {
+    if (performance.now() - began > 1000 * seconds) return null
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  const read = performance.getEntriesByType('resource').filter(({ name }) => /\\.city\\.parquet$/.test(name)).length
+  return { ms: performance.now() - began, read, tiles: viewerState.tiles.loaded.length }
 }`
 
 /** One opening of an area in a browser of its own, a flight, and its three looks one after another. */
@@ -214,14 +245,15 @@ export async function measure (area, args) {
     const round = { empty }
     from()
     const started = performance.now()
-    await page.send('Page.navigate', { url: addressOf(area, args) })
+    const terrain = !args.set || Boolean((await (await fetch(args.base + fileOf(area, args.set))).json()).terrain)
+    await page.send('Page.navigate', { url: addressOf(area, args, terrain) })
     await until('Boolean(window.viewerState?.ready)', 'opening')
     round.ms = performance.now() - started
     await sleep(1000 * args.rest)
     Object.assign(round, { opening: since(seen.peak, empty), openingRam: since(seen.ramPeak, emptyRam), own: seen.own, rest: since(seen.now, empty), restRam: since(seen.ram, emptyRam) })
     from()
     if (!args.still) {
-      await evaluate(`${FLIGHT}; flyOver(10)`)
+      round.frames = await evaluate(`${FLIGHT}; flyOver(10)`)
       Object.assign(round, { flight: since(seen.peak, empty), flightRam: since(seen.ramPeak, emptyRam) })
       from()
     }
@@ -242,6 +274,17 @@ export async function measure (area, args) {
       round.looks = greater(round.looks, round.each[look].private)
       round.looksRam = greater(round.looksRam, round.each[look].ram)
       from()
+    }
+    if (!args.still && await evaluate('viewerState.tiles?.whole === false')) {
+      round.moves = []
+      for (const [name, share] of [['half a window on', 0.5], ['another window', 1.5]]) {
+        const window = await evaluate('viewerState.tiles.window')
+        const move = await evaluate(`moveOn(${share * window})`)
+        if (!move) break
+        await sleep(1000 * args.rest)
+        round.moves.push({ name, ...move, private: since(seen.peak, empty), ram: since(seen.ramPeak, emptyRam), rest: since(seen.now, empty), restRam: since(seen.ram, emptyRam) })
+        from()
+      }
     }
     Object.assign(round, { ownAll: seen.own, after: since(seen.now, empty), afterRam: since(seen.ram, emptyRam) })
     return round

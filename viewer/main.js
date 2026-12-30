@@ -36,7 +36,7 @@ import { layFor, mapOf, readMap, takeDrops, waiting } from './files.js'
 import { sizeText } from './folders.js'
 import { lookVeil, mapBackdrop, nameBack, rememberLook, showBack, showMaps } from './maps.js'
 import { rememberedLook, topBar } from './shell.js'
-import { SetError, sceneCamera, windowMoved } from './tiles.js'
+import { SetError, sceneCamera, windowMoved, windowOf } from './tiles.js'
 import { ChangedError, openSource } from './source.js'
 import { tableOf } from './columns.js'
 import { screenOf } from './screen.js'
@@ -92,14 +92,18 @@ const STILL_MS = 1000
 
 // The camera's place kept over a loading of the page that was not asked for.
 const PLACE = 'terrabake.place'
-function takePlace () {
+function keptPlace () {
   try {
     const { address, place } = JSON.parse(sessionStorage.getItem(PLACE)) || {}
-    sessionStorage.removeItem(PLACE)
     return address === window.location.href ? place : null
   } catch {
     return null
   }
+}
+function takePlace () {
+  const place = keptPlace()
+  sessionStorage.removeItem(PLACE)
+  return place
 }
 
 function fail (error) {
@@ -127,6 +131,7 @@ async function loadViews () {
 const byTouch = () => window.matchMedia('(hover: none) and (pointer: coarse)').matches
 // Every thread takes memory of its own while a map is worked out: three where the device says it
 // has plenty, two where it has less or does not say.
+const MOVING_THREADS = 2
 const lightThreads = () => (navigator.deviceMemory > 4 ? 3 : 2)
 // The most pixels of a picture drawn light, on a screen that has more than one to a unit: on most telephones
 // some 1.75 to a unit. They and their samples are the most memory a light map takes beside the city.
@@ -442,6 +447,7 @@ function openPart (source, part, { params, search, light, pool, ownSnow = null, 
     terrainStep: part.terrainStep,
     nodes: part.terrainStep ? (east - west) * (north - south) / part.terrainStep ** 2 : 0,
     light,
+    packs: light && !part.apart,
     fitted: Boolean(given.fitted),
     // a second, simpler level where squares twice as wide fit the ground and the tiles
     far: !light && Boolean(part.terrainStep) && [east - west, north - south, ...(set ? [set.sizeM] : [])].every(m => Math.abs(m / (2 * part.terrainStep) % 1) < 1e-9),
@@ -459,9 +465,10 @@ function openPart (source, part, { params, search, light, pool, ownSnow = null, 
   }
   // the bytes of the files under their names; let go of by `letFilesGo`, there again after `refill`
   const give = () => {
-    const [{ city, terrain }] = part.files
-    if (terrain) terrain.buffer = source.held.terrain.buffer
-    held.give({ 'city:0': city.buffer, ...(terrain && { 'terrain:0': terrain.buffer }) })
+    part.files.forEach(({ city, terrain }, k) => {
+      if (terrain && !set) terrain.buffer = source.held.terrain.buffer
+      held.give({ [`city:${k}`]: city.buffer, ...(terrain && { [`terrain:${k}`]: terrain.buffer }) })
+    })
   }
   part.files.forEach((file, k) => {
     // the footer as the reader gives it, thousands of small objects, is not asked for again
@@ -472,10 +479,10 @@ function openPart (source, part, { params, search, light, pool, ownSnow = null, 
   const asked = JSON.stringify([task.params, part.terrainStep])
   if (ground?.asked === asked) Object.assign(given, ground.results)
   const held = pool.open(task, given)
-  const refill = source.refill && (async () => {
-    await source.refill()
+  const refill = async () => {
+    await source.refill(part.files)
     give()
-  })
+  }
   return { ...part, refill, held, asked, far: task.far, at: { unit, origin, extent, borders: part.borders, surface: null, light, kept: new Map() }, offset: [ox, oy] }
 }
 
@@ -486,7 +493,7 @@ async function workOut (part, wanted, urgent, { tell = null, skip = () => false 
   const { held } = part
   const code = await codeOf(wanted.style)
   const needs = mountain => lookNeeds(held.plan, { ...wanted, mountain }).filter(name => !skip(name))
-  if (part.refill && held.lacks(needs(false))) await part.refill()
+  if (held.lacks(needs(false))) await part.refill()
   if (part.terrain && !part.at.surface) {
     const first = held.want(needs(true), urgent)
     first.catch(() => {}) // told by the next
@@ -513,10 +520,13 @@ async function begin (search, { params, light, pool, viewsRead, dropped = null }
   // overview, or else the centre of the loaded tiles (of the file's extent)
   let cam = params.cam
   if (params.view) cam = findView(views, areaKey, params.view).cam
-  if (!cam && areaKey && views[areaKey] && views[areaKey].views.overview) cam = views[areaKey].views.overview.cam
+  // (of which a set wider than its window has a part alone)
+  if (!cam && source.whole && areaKey && views[areaKey] && views[areaKey].views.overview) cam = views[areaKey].views.overview.cam
   const targetOf = c => (c.x !== undefined ? [c.x, c.y] : forward(c.lon, c.lat))
 
-  const part = await source.choose(cam && targetOf(cam), params)
+  // opened anew where it stood, a set needs the tiles there
+  const place = keptPlace()
+  const part = await source.choose(place ? [place[3], -place[5]] : cam && targetOf(cam), params)
   if (!part) throw new SetError(say('set.nothing_near', { file: params.file }))
   const now = openPart(source, part, { params, search, light, pool })
   workOut(now, params, 1).catch(() => {}) // told where it is waited for
@@ -623,7 +633,8 @@ async function main () {
   const light = params.light ?? byTouch()
   let level = false // the map came without a terrain file of its own
   const read = search => {
-    const asked = { ...parseParams(search), light }
+    const given = parseParams(search)
+    const asked = { ...given, light, window: windowOf(search, given.window, light) }
     return level && asked.terrain === OWN_TERRAIN ? { ...asked, terrain: null } : asked
   }
   params = read(window.location.search)
@@ -765,7 +776,7 @@ async function main () {
     const look = lookOf(next.style, code, held)
     if (look.natural) look.natural.ready.material = held.get('natural/material')
     if (!shown) pool.feed(STILL_MS)
-    const { map } = rehearse(part.terrain ? held.get('surface') : null, next, { code, natural: look.natural, renderer }, flow, light, light && !source.set)
+    const { map } = rehearse(part.terrain ? held.get('surface') : null, next, { code, natural: look.natural, renderer }, flow, light)
     look.scene.add(map.group)
     look.lighting.tryOut(true)
     look.lighting.attach(map, next.shadows)
@@ -832,7 +843,8 @@ async function main () {
     }
   }
 
-  const makeLook = async (part, next, urgent, { valid = () => true, tell = null } = {}) => {
+  // `leave`: lets the map before go, called when this one is ready to be put together
+  const makeLook = async (part, next, urgent, { valid = () => true, tell = null, leave = null } = {}) => {
     const { held, at } = part
     const code = await codeOf(next.style)
     await prepared(part, next, urgent, tell)
@@ -849,6 +861,11 @@ async function main () {
       // nothing is drawn before this one is there.
       if (shown && shown !== look && shown.held === held) {
         shown.clear()
+        gl.finish()
+        gl.flush()
+      }
+      if (leave) {
+        leave()
         gl.finish()
         gl.flush()
       }
@@ -1017,7 +1034,8 @@ async function main () {
   }
   // All that is drawn is worked out: the files' bytes go, until something more is asked of them.
   const letFilesGo = part => {
-    if (!source.letGo || !part.held.idle || !source.letGo()) return
+    // (the tiles of an assembly that was stopped may still be worked out)
+    if (![...pool.maps.values()].every(map => map.idle) || !source.letGo(part.files)) return
     for (const { terrain } of part.files) if (terrain) terrain.buffer = null
     part.held.release(name => !/^(city|terrain):\d+$/.test(name))
   }
@@ -1027,14 +1045,26 @@ async function main () {
     const turn = ++turns
     giveUp()
     const waiting = setTimeout(() => $('controls').setAttribute('aria-busy', 'true'), 150)
+    // Moving on, drawn light: the map before stands beside all that is worked out for the next one, and can be looked at meanwhile, so
+    // that takes one thread less and a little longer.
+    const on = light && set && Boolean(next.terrain) === Boolean(now.terrain)
+    pool.limit = on ? MOVING_THREADS : Infinity
     try {
       // the threads read their code while the files are read
       pool.start()
-      await source.refill?.()
-      const chosen = await source.choose(target, next)
-      if (!chosen || turn !== turns) return
+      // (of a set that moves on the tiles in both windows alone are wanted again: `choose`)
+      if (!set) await source.refill()
+      const chosen = await source.choose(target, next, Boolean(next.terrain) === Boolean(now.terrain))
+      if (turn !== turns) return
+      if (!chosen) {
+        // beyond the last tiles the map stays as it is, and is asked for again farther on, not in every frame
+        windowAt &&= targetNow()
+        pool.rest()
+        return
+      }
       const before = now
-      params = next
+      // the snow and the fog follow the hand, whatever is under way
+      params = next = { ...next, snow: params.snow, fog: params.fog }
       const ownSnow = before.held.has('surface') ? before.held.get('surface').ownSnow : null
       // Of the same files what does not lie on a ground is worked out already: the layers, and the roads as wide as
       // there is room. Not where this terrain was never drawn: the roads are what it is checked by.
@@ -1052,7 +1082,12 @@ async function main () {
       // the camera moves by the change of origin, so that the picture stays where it was, and
       // with the ground under its target
       const heightOf = (p, x, y) => (p.at.surface ? p.at.surface.heightAt(x, y) : 0)
-      const look = await makeLook(after, next, 2, { valid: () => turn === turns })
+      // its last picture stays on the canvas while the next map is put together
+      const leave = on && (() => {
+        for (const other of looks.values()) other.clear()
+        disposeKept(before.at.kept)
+      })
+      const look = await makeLook(after, next, 2, { valid: () => turn === turns, leave })
       if (!look) return
       coming = null
       const [dx, dy] = [before.offset[0] - after.offset[0], before.offset[1] - after.offset[1]]
@@ -1062,17 +1097,20 @@ async function main () {
       controls.update()
       now = after
       if (after.terrain) source.matched = next.terrain
-      windowAt = set && !source.whole ? targetNow() : null
+      // by where the tiles were chosen: the camera may have gone on meanwhile
+      windowAt = set && !source.whole ? target : null
       for (const other of looks.values()) if (other !== look) other.clear()
       before.held.close()
       disposeKept(before.at.kept)
       if (old !== shown || look !== shown) shown = look
+      if (params.snow !== next.snow) shown.settle(params, flows.get(shown.params.flow) || null)
       present()
     } catch (error) {
       if (turn === turns) failed(error)
     } finally {
       clearTimeout(waiting)
       if (turn === turns) {
+        pool.limit = Infinity
         busy = false
         $('controls').removeAttribute('aria-busy')
       }
@@ -1111,6 +1149,7 @@ async function main () {
     }
     const turn = ++turns
     busy = false
+    pool.limit = Infinity
     choosing = turn
     giveUp()
     params = next
@@ -1378,17 +1417,23 @@ async function main () {
     let wait = null
     if (!motion.mode) {
       const { chosen, files, header, origin } = now
-      parts = chosen.map((tile, k) => open({ files: [files[k]], header, origin, extent: source.extentOf([tile]), borders: [], chosen: null, terrain: null }))
-      wait = Promise.all(parts.map(tile => tile.held.want(lookNeeds(tile.held.plan, wanted), 2)))
-      wait.catch(error => { if (motion.assembling) fail(error) })
+      // the bytes of the tiles may have gone
+      wait = source.refill(files).then(() => {
+        parts = chosen.map((tile, k) => open({ files: [files[k]], header, origin, extent: source.extentOf([tile]), borders: [], chosen: null, terrain: null, apart: true }))
+        return Promise.all(parts.map(tile => tile.held.want(lookNeeds(tile.held.plan, wanted), 2)))
+      })
+      wait.catch(error => { if (motion.assembling || error instanceof ChangedError) failed(error) })
     }
-    motion.assemble(map.group, now.chosen, now.at.extent, set.sizeM, k => {
+    const make = k => {
       const { held, at } = parts[k]
       const { group } = buildMap(held, { ...at, kept: null, part: true }, wanted, { code, natural, renderer }, map.site || map.model ? map : null)
       held.close()
       return group
-    }, wait)
-    wait?.finally(() => { if (!motion.assembling) close() }).catch(() => {})
+    }
+    motion.assemble(map.group, now.chosen, now.at.extent, set.sizeM, make, wait)
+    // stopped, or begun once more, before they were there
+    wait?.finally(() => { if (!motion.assembling || motion.makePart !== make) close() }).catch(() => {})
+    wait?.finally(() => { if (!making && !busy && pool.rest()) letFilesGo(now) }).catch(() => {})
   }
 
   if (!params.still) {
@@ -1469,14 +1514,14 @@ async function main () {
   nameCounters()
   function frame (time) {
     pending = false
-    if (gone) return
+    if (gone || !shown.map) return
     // from frame to frame, the drawing included: else the wheel moves the slower the longer a frame takes
     const since = goesOn ? time - lastFrame : 1000 / 60
     lastFrame = time
     fly(time)
     slide(since)
     motion.step(time, now.at.surface)
-    if (windowAt && !busy && !motion.assembling && windowMoved(windowAt, targetNow(), params.window)) redraw(targetNow(), params)
+    if (windowAt && !busy && !choosing && !motion.assembling && windowMoved(windowAt, targetNow(), params.window)) redraw(targetNow(), params)
     draw(shown)
     tellFog()
     if (dropMaps(renderer)) giveBack()

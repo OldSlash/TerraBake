@@ -10,7 +10,7 @@
 //! The bake works this out (`corrections`) and the file holds it; what a map is drawn from are the file's
 //! numbers. Which way a walk rides on a bridge (`rides`) is asked when it is drawn.
 use crate::{
-    Cancel, City,
+    Cancel, City, deck_widths,
     drape::Ground,
     in_order, math,
     net::{Line, Net, P, Part, State, half_width, hypot, room_in_turns, round, states},
@@ -945,6 +945,29 @@ fn ramps(net: &mut Net) {
             let own = states(&line.spans, line.vertices.len(), |v| zs[v]);
             net.edges[edges].copy_from_slice(&own);
         }
+    }
+}
+
+/// Every deck as wide on its way as its road stays the same (`deck_widths`).
+pub(crate) fn even_decks(net: &mut Net, lanes: deck_widths::Lanes) {
+    let line_of = |net: &Net, v: usize| net.lines.partition_point(|line| line.vertices.end <= v);
+    let evened = deck_widths::evened(net, lanes);
+    let numbered: Vec<_> = evened
+        .into_iter()
+        .map(|own| (line_of(net, own.0), own))
+        .collect();
+    for own in numbered.chunk_by(|a, b| a.0 == b.0) {
+        let line = &net.lines[own[0].0];
+        let vertices = line.vertices.clone();
+        let mut widths = vec![0.; vertices.len() - 1];
+        for (_, (edge, width)) in own {
+            widths[edge - vertices.start] = *width;
+        }
+        let spans = with_widths(&line.spans, &widths);
+        let zs = &net.zs[vertices.clone()];
+        let states = states(&spans, vertices.len(), |v| zs[v]);
+        net.lines[own[0].0].spans = spans;
+        net.edges[vertices.start..vertices.end - 1].copy_from_slice(&states);
     }
 }
 

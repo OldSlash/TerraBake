@@ -41,12 +41,18 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     page naming the tile and the field (`tileError`). A damaged tile fails at its row
     groups' CRC-32. There is no per-tile hash.
   - The window (`loadedWhole`, `chooseTiles`, `windowMoved`): a set whose tiles span no
-    more than `?window=` metres (10 000 by default, `DEFAULT_WINDOW_M`) east to west and
+    more than `?window=` metres (10 000 by default, `DEFAULT_WINDOW_M`; drawn light 6 000, `LIGHT_WINDOW_M`) east to west and
     south to north is loaded whole; a larger one is loaded around the camera's target (the
     tiles whose centres lie within half the window of it, at most 121 tiles of 1 km), and
     loaded again when the target has moved more than a quarter of the window: tiles held
     are kept, the new ones fetched, the layers merged and the meshes built anew, the camera
-    moved by the change of origin, and the old picture removed only then.
+    moved by the change of origin, and the old picture removed only then. A set of which a part is loaded opens over the
+    middle of what is loaded, not at its area's overview.
+  - The bytes of the tiles (`letGo`, `refill` of `SetSource`): they leave the page once all looks are worked out, as a joined map's do. A
+    switch that needs them reads them again and compares them (`markOf`); one baked anew meanwhile opens the set anew. A set wider than
+    its window leaves them with the browser instead, as Blobs, so that a move reads only the tiles it has not; a tile it reads must be
+    of the same bake as the others (`bakeOf`: release, settings, tool, version, enhancement), else the set is opened anew. A strip of the grid
+    may hold tiles of several bakes, so there none is refused; and a tool that was changed without another version is not noticed by a move.
   - The scene origin (`sceneOrigin`, `fileOrigin`): a tile corner, (N·⌊(i₀ + i₁ + 1) / 2⌋,
     N·⌊(j₀ + j₁ + 1) / 2⌋) in units over the loaded tiles (over a joined file's tiles of
     its `extent_m`; a tile file's own tile; else the system's origin), taken off every

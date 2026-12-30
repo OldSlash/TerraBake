@@ -209,7 +209,8 @@ that it looks joined; everywhere else they stay as they are.
   not equally wide the line they share is slanted against the wider one only as far as the narrower one would else stand
   out beside it, so that the wider one has no corner thrown out and none taken away, and up to a turn of 45 degrees the
   narrower begins as wide as the wider and comes down to its own width by 1 m on either side in 2 m, within 12 m at the
-  most, and so does a stretch of a line whose width changes (`inner`), one that is no bridge by 1 m in 4, within 20 m; before a bridge it comes to
+  most, and so does a stretch of a line whose width changes (`inner`), a road by 1 m in 4, within 20 m, a deck by 1 m in 12, within 40 m, and so does a deck that goes on in
+  another where nothing else meets them, as far as its first edge goes; before a bridge it comes to
   the width of that, wider or narrower, but not where a walk or rails go on beside the bridge, and the bridge ends square: on the ground its own strip runs on unchanged, on
   which the natural look paints its lines, with a wedge on either side. Such a beginning ends at the next bend of the
   line, or that would be drawn straight, and its first square cross-section stands beyond the seam. There is none where
@@ -541,6 +542,29 @@ needs no thread. No thread waits between two changes. Until the new look is draw
 stays, out of focus, under the name of the look and a line that fills (`lookVeil` of
 `viewer/maps.js`).
 
+### Mountains, woods and water of the natural look
+
+The ground's shader (`groundFragment` of `natural-materials.js`) and the trees (`squareTrees` of `natural-trees.js`) go by the height, the slope and the
+curvature of the ground, the outlines of the file and noise at the place in the file's coordinates, so a map looks the same on every opening and from its tiles.
+
+- **Rock** shows where the ground is steep: from some 43 degrees on under grass and 50 under a wood, for woods hold on to steeper slopes. It has two patterns
+  of blocks, the larger one leaning across the smaller and both bent a little by a wider noise, so that no row of cracks runs over a whole face; from afar a third one,
+  1 200 m wide, keeps its buttresses.
+- **Loose rock** (`loosePixels` of `natural.js`, a step of its own, one byte a point of the terrain grid) falls from what is steeper than some 45 degrees, goes down by
+  the steepest ways, gathers in gullies and comes to rest where the slope is under some 45 and over 20 degrees: so a face has its fans at its foot. Below the tree line most of it is
+  overgrown. It is paler than the rock it fell from. High above the trees every slope is stony, and what grows there is thin.
+- **Trees.** Stands of one kind, some 90 m wide, with a few of the other in them; in the mountains the share of conifers grows with the height above the sea and the slope. The
+  height of the trees changes over 60 m, the rim of a wood is thinner and lower by the same rule everywhere, and no tree stands in loose rock.
+- **Clearings** (`gladeAt`) are some 5 % of a wood and some tens of metres wide. The ground's shader works out the same rule from the same whole numbers (`GLADES`), so a clearing is
+  there also where the trees are too far away to be drawn.
+- **Haze.** In the mountains a fifth of the haze lies before the fog (`uAir`), from a little beyond what the camera looks at, which tells ridges behind one another apart. The fog
+  keeps its distances, and with the fog switched off there is none.
+- **Water** of a city is dark and hardly green, with a narrow paler margin; along the line of sight at most two thirds of it is sky, for its waves turn some of it to the eye, and of a moat a third, which walls and trees hide from the sky. A bridge
+  shades it more than a house shades the ground beside it, and the soft shade at the foot of walls and trees ends at the shore. A mountain river has gravel on both banks as wide as the
+  open strip its trees leave.
+- **What was tried and dropped:** what stands on the bank mirrored in the water, by eight steps through the picture of how high the city stands: at four waterfronts nobody
+  could tell it from the sky's tint, for from above the mirrored ray leaves the city at once. No reflection at all makes the water a dark, flat surface.
+
 ### Memory
 
 One opened map keeps the page's process and the browser's graphics process small together
@@ -651,7 +675,12 @@ One opened map keeps the page's process and the browser's graphics process small
   driver adds the whole chain, half as much again.
 - **The two files of the map** leave the page once all looks are worked out, and are read again when the
   terrain is switched (`letGo` of `source.js`, `lacks` of `pool.js`); a map baked anew meanwhile is
-  opened anew. Those of a set of tiles stay.
+  opened anew. So do those of a set of tiles, which a map that moves on keeps with the browser and not in the page
+  ([viewer.md](viewer.md)).
+- **Moving on over a set of tiles.** While the next map is worked out the one before is drawn and can be moved, so both lie in memory: the peak of a set.
+  Drawn light two threads do that and not three, whose heaps are most of it (`limit` of `pool.js`), and the map before leaves the card before the
+  next is put together, its last picture standing on the canvas meanwhile (`leave` in `main.js`). The window is 6 km there and not 10
+  (`LIGHT_WINDOW_M` of `tiles.js`), a third of the tiles.
 - **Shadow maps** are the largest textures. One set serves all looks (`takeMap`, `giveMap` of
   `lighting.js`), without the colours that three.js adds and nobody reads; from afar, where both maps of
   the natural look are the same, there is one.
@@ -660,7 +689,7 @@ One opened map keeps the page's process and the browser's graphics process small
   browser smooths by itself. Shadow maps have depths of two bytes. The kerbs lie in cells of 5 m and not of 2.5, the
   heights of the houses in one picture of 8 m, a mountain's colours in cells of 16 m, the tiled materials and the
   trees' sheet in half their size. A road's vertex takes 16 bytes, its place on a grid of 1.6 cm (`packSpots` of
-  `roads.js`), and there are no faces between its edge and the ground where they would be low.
+  `roads.js`; not in a single tile that is put together with others on the page, `packs` of the task), and there are no faces between its edge and the ground where they would be low.
 - **One after another.** The canvas is one pixel until the first frame, the look before goes before the
   next is made, and after what is deleted follows a `flush`, without which the driver gives nothing back.
 

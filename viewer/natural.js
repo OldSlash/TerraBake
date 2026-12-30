@@ -172,6 +172,76 @@ export function patch (x, y, size) {
   return (at(0, 0) * (1 - fx) + at(1, 0) * fx) * (1 - fy) + (at(0, 1) * (1 - fx) + at(1, 1) * fx) * fy
 }
 
+/** Clearings of a wood: so far from one to the next, and how a place must lie to be in one. A tree asks here, and the ground
+ * by the same rule in its shader (`GLADES`). */
+const GLADE_M = 105
+const [GLADE_OPEN, GLADE_RAGGED] = [0.86, 0.20]
+export const gladeAt = (x, y) => patch(x, y, GLADE_M) + GLADE_RAGGED * (patch(x + 40, y - 70, 23) - 0.5) - GLADE_OPEN
+export const GLADES = `
+uniform ivec4 uGlade; // the cells of the scene's origin, of both sizes
+uniform vec4 uGladeRest; // and how far into them it lies
+uint mixed(uint h) { h ^= h >> 16; h *= 0x85ebca6bu; h ^= h >> 13; h *= 0xc2b2ae35u; return h ^ h >> 16; }
+float cellAt(ivec2 c) { return float(mixed(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u) >> 8) / 16777216.; }
+float patchAt(vec2 q, ivec2 from) {
+  ivec2 c = ivec2(floor(q)) + from + ivec2(7919, -104729);
+  vec2 f = fract(q);
+  f = f * f * (3. - 2. * f);
+  return mix(mix(cellAt(c), cellAt(c + ivec2(1, 0)), f.x), mix(cellAt(c + ivec2(0, 1)), cellAt(c + 1), f.x), f.y);
+}
+float gladeAt(vec2 at) {
+  return patchAt((at + uGladeRest.xy) / ${GLADE_M.toFixed(1)}, uGlade.xy) + ${GLADE_RAGGED.toFixed(3)} * (patchAt((at + uGladeRest.zw) / 23., uGlade.zw) - .5) - ${GLADE_OPEN.toFixed(3)};
+}
+`
+/** The uniforms of `GLADES` for an origin (metres). */
+export function gladeUniforms ([x, y]) {
+  const parts = [[x, GLADE_M], [y, GLADE_M], [x + 40, 23], [y - 70, 23]].map(([v, size]) => [Math.floor(v / size), v - Math.floor(v / size) * size])
+  return { cells: parts.map(part => part[0]), rest: parts.map(part => part[1]) }
+}
+
+const rise = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
+/**
+ * Where loose rock lies: { pixels, w, h }, a number a node of the ground, 0 none to 255. It falls from what is too steep to hold it,
+ * goes down by the steepest ways, gathers in gullies, and comes to rest where the slope is no steeper than it lies: so a
+ * face has its fans at its foot. `climb`: how much higher than the rule's the trees reach here; below them most of it is overgrown.
+ */
+export function loosePixels ({ nx, ny, step, h }, climb = 0) {
+  const count = nx * ny
+  let [low, high] = [Infinity, -Infinity]
+  for (let k = 0; k < count; k++) { if (h[k] < low) low = h[k]; if (h[k] > high) high = h[k] }
+  // from the highest to the lowest: sorted by half metres
+  const bins = Math.floor((high - low) * 2) + 2
+  const starts = new Uint32Array(bins + 1)
+  const bin = k => bins - 1 - Math.floor((h[k] - low) * 2)
+  for (let k = 0; k < count; k++) starts[bin(k) + 1]++
+  for (let b = 0; b < bins; b++) starts[b + 1] += starts[b]
+  const order = new Uint32Array(count)
+  for (let k = 0; k < count; k++) order[starts[bin(k)]++] = k
+  const load = new Float32Array(count)
+  const pixels = new Uint8Array(count)
+  const near = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]]
+  const share = new Float64Array(8)
+  for (const k of order) {
+    const [i, j] = [k % nx, Math.floor(k / nx)]
+    const at = (a, b) => h[Math.max(0, Math.min(ny - 1, b)) * nx + Math.max(0, Math.min(nx - 1, a))]
+    const steep = Math.hypot(at(i + 1, j) - at(i - 1, j), at(i, j + 1) - at(i, j - 1)) / (2 * step)
+    const all = load[k] + rise(0.95, 1.5, steep)
+    if (all < 1e-3) continue
+    const lies = rise(0.34, 0.56, steep) * (1 - rise(0.98, 1.3, steep))
+    const bare = 0.05 + 0.50 * rise(1750, 2350, h[k] - climb)
+    pixels[k] = Math.round(255 * (1 - Math.exp(-all * lies * bare)))
+    const goes = all * 0.965 * rise(0.18, 0.60, steep)
+    if (goes < 1e-3) continue
+    let sum = 0
+    near.forEach(([di, dj], n) => {
+      const inside = i + di >= 0 && j + dj >= 0 && i + di < nx && j + dj < ny
+      const drop = inside ? (h[k] - h[k + dj * nx + di]) / Math.hypot(di, dj) : 0
+      sum += share[n] = drop > 0 ? drop ** 1.8 : 0
+    })
+    if (sum) near.forEach(([di, dj], n) => { if (share[n]) load[k + dj * nx + di] += goes * share[n] / sum })
+  }
+  return { pixels, w: nx, h: ny }
+}
+
 /**
  * How the houses of the natural look are painted (blocks.js `paintHouses`), by the hash of a house,
  * its height and footprint and by a value that changes slowly over the city, so that neighbours

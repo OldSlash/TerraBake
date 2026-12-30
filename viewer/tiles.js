@@ -19,6 +19,12 @@ export class SetError extends Told {}
 const refuse = (what, values) => { throw new SetError(say(`set.${what}`, values)) }
 
 export const DEFAULT_WINDOW_M = 10000
+/** The same drawn light: a telephone holds a third of the tiles. From up to 1 km above the ground nothing of what is left out would be
+ * seen, for the haze lies before it; from 3 km the far corner of the window is. */
+export const LIGHT_WINDOW_M = 6000
+
+/** The window (metres) of an address: what it asks for, or that of a map drawn in full or light. */
+export const windowOf = (search, asked, light) => (light && !new URLSearchParams(search).has('window') ? LIGHT_WINDOW_M : asked)
 const SPAN_FIELDS = 4
 const PART_DISTANCE_DM = 1 // how far a next part's distance may fall short of the end before
 

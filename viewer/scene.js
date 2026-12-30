@@ -558,6 +558,8 @@ export function buildMap (held, { unit, origin, extent, surface, borders = [], l
       natural.line = ground.ownSnow
       natural.snowLine(surface.h, params.snow)
       if (natural.climb.value) natural.softWoods(site, { raster, inside: inside.slice() })
+      const loose = has('natural/loose') && get('natural/loose')
+      if (loose) natural.looseRock(site, loose)
     }
     // but for the pictures of the card, nobody reads them again on the page
     site.maps.filter(map => map.isDataTexture).forEach(onceTexture)
@@ -990,6 +992,7 @@ function naturalTrees (result, held, { code, extent, offset, surface, params, si
   if (!mapped && !forest) return
   result.hasTrees = Boolean(single || (forest && squares.size))
   const cells = new code.Raster(extent, siteCell(light))
+  const loose = site.high && surface && held.has('natural/loose') ? (held.read ?? held.get)('natural/loose') : null
   const stands = (x, y) => {
     const v = cells.at(forest, x, y)
     if (!v) return 0
@@ -1016,6 +1019,7 @@ function naturalTrees (result, held, { code, extent, offset, surface, params, si
         step: surface ? surface.step : 20,
         high: site.high,
         climb: site.look.climb.value,
+        looseAt: loose && ((x, y) => loose.pixels[Math.max(0, Math.min(loose.h - 1, Math.round((y - surface.y0) / surface.step))) * loose.w + Math.max(0, Math.min(loose.w - 1, Math.round((x - surface.x0) / surface.step)))] / 255),
         // the plain look's default grid is too wide for a wood; one asked for is kept
         spacing: params.treeStep === DEFAULT_TREE_STEP_M ? code.SPACING_M : params.treeStep,
         offset,
@@ -1118,7 +1122,7 @@ export function shadersAhead ({ code, renderer }, params, high = false) {
  * `surface` result of prepare.js, or null. Gives { map, done () }: `done` is called when the
  * real map has been drawn; until then the shaders are held. `packs`: the ribbons come packed (prepare.js).
  */
-export function rehearse (found, params, look, flow, light = false, packs = light) {
+export function rehearse (found, params, look, flow, light = false) {
   const extent = [0, 0, 40, 40]
   const flatPiece = more => ({ triangles: 1, positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 0, -1), colours: new Uint8Array(9), index: Uint32Array.of(0, 1, 2), ...more })
   // one building of three corners, its roof once as one of four corners is drawn and once as others
@@ -1137,7 +1141,7 @@ export function rehearse (found, params, look, flow, light = false, packs = ligh
   const pull = surface ? { pulls: new Float32Array(3) } : {}
   const lying = { paint: surface ? 'lying' : 'standing' }
   const classes = [{ id: 0, group: 'road', name: 'path', rank: 0 }]
-  const beside = data => (packs ? packSpots(data, spotGrid(extent)) : withBesides(data))
+  const beside = data => (light ? packSpots(data, spotGrid(extent)) : withBesides(data))
   const ribbons = { classes, counts: { tunnels: 0 }, piers: packPiers([{ cls: 0, x: 0, y: 0, bottom: 0, along: 1.5, height: 1, across: 1, angle: 0 }]), bodies: withBesides(flatPiece({ cls: new Uint8Array(1) })), openings: flatPiece({ cls: new Uint8Array(1) }) }
   const cells = look.natural ? new look.code.Raster(extent, siteCell(light)) : null
   const plane = n => new Uint8Array(n * cells.w * cells.h)
@@ -1146,6 +1150,7 @@ export function rehearse (found, params, look, flow, light = false, packs = ligh
     'city/skyline': () => ({ ...new Skyline(extent) }),
     relief: () => null,
     'natural/lines': () => ({ triangles: Float32Array.of(0, 0, 9, 0, 0, 9), rivers: Float32Array.of(0, 0, 9, 0, 2), ways: Float32Array.of(0, 0, 9, 0, 2) }),
+    'natural/loose': () => ({ pixels: new Uint8Array(4), w: 2, h: 2 }),
     'natural/site': () => ({ forest: plane(1), inside: found?.climb ? plane(1) : null, squares: new Set() }),
     trees: () => ({ places: Float64Array.of(1, 1), seeds: Uint32Array.of(1) }),
     'model/terrain': () => new Uint8Array(36),

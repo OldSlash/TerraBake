@@ -71,13 +71,14 @@ export class Pool {
     this.maps = new Map()
     this.next = 1
     this.ahead = null // ms, for as long as `feed` runs
+    this.limit = Infinity // fewer workers than that for a while: each has a heap of its own
     this.start()
   }
 
   /** The workers are started before there is work, so that they have read their code by then; `count`: no
    * more than so many. */
   start (count = this.count) {
-    while (this.workers.length < Math.min(count, this.count)) this.workers.push(this.#worker())
+    while (this.workers.length < Math.min(count, this.count, this.limit)) this.workers.push(this.#worker())
   }
 
   #worker () {
