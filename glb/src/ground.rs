@@ -10,13 +10,16 @@ use crate::{
     Cancel, City, Layer,
     drape::Ground,
     in_order, lines,
-    mesh::{Paint, Patch, SQUARE_M, Square},
+    mesh::{Object, Paint, Patch, SQUARE_M, Square},
     rules,
 };
 use anyhow::Result;
 use cut::{APART, Cut, Lines, NONE, P, Shape};
 use stand::{Named, Rim, Stand, Standing};
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Mutex,
+};
 use terrabake_reader::Row;
 
 mod cut;
@@ -24,6 +27,7 @@ mod stand;
 
 /// What lies flat on the ground, in the viewer's drawing order, later over earlier.
 pub struct Area {
+    pub object: Object,
     pub layer: &'static str,
     pub order: u32,
     pub paint: Paint,
@@ -37,6 +41,7 @@ pub struct Area {
 
 /// An outline in which the ground is open over a trench.
 pub struct Opening {
+    pub object: Object,
     pub ring: Vec<[f64; 2]>,
     /// On terrain the heights to which the walls of the trench reach at its three or four points;
     /// what lies higher beside it is led down to them. Empty on a flat map.
@@ -55,6 +60,7 @@ const SIZE: i64 = (SQUARE_M * PER_M) as i64;
 /// How what lies on the ground is painted.
 #[derive(Clone, Copy, PartialEq)]
 struct Look {
+    object: Object,
     layer: &'static str,
     /// Before the layer's palette.
     colour: rules::Colour,
@@ -70,8 +76,6 @@ impl Look {
     const BARE: u32 = 0;
     const FACE: u32 = 1;
     const TRENCH: u32 = 2;
-    /// Of an opening, which is not painted.
-    const NOTHING: u32 = u32::MAX;
 }
 
 /// An outline in whole millimetres from the origin.
@@ -101,6 +105,9 @@ fn corners(ring: &[[f64; 2]], heights: &[f64]) -> Vec<Corner> {
 #[derive(Default)]
 struct Lying {
     looks: Vec<Look>,
+    /// Palette entries stay few even when many objects use one paint.
+    palette: Vec<u32>,
+    separate: HashMap<(u32, Object), u32>,
     outlines: Vec<Outline>,
 }
 
@@ -110,11 +117,33 @@ fn millimetres(p: [f64; 2]) -> [i64; 2] {
 
 impl Lying {
     fn look(&mut self, look: Look) -> u32 {
-        let at = self.looks.iter().position(|l| *l == look);
-        at.unwrap_or_else(|| {
-            self.looks.push(look);
-            self.looks.len() - 1
-        }) as u32
+        if let Some(&n) = self
+            .palette
+            .iter()
+            .find(|&&n| self.looks[n as usize] == look)
+        {
+            return n;
+        }
+        let n = self.looks.len() as u32;
+        self.looks.push(look);
+        self.palette.push(n);
+        n
+    }
+
+    /// The cutter discards edges with the same kind on both sides. Keep the boundary
+    /// between neighbours of the same paint when their shapes must remain separate.
+    fn owned(&mut self, look: u32, object: Object) -> u32 {
+        if object == Object::Square {
+            return look;
+        }
+        *self.separate.entry((look, object)).or_insert_with(|| {
+            let n = self.looks.len() as u32;
+            self.looks.push(Look {
+                object,
+                ..self.looks[look as usize]
+            });
+            n
+        })
     }
 
     /// Add an outline that lies on the ground; `false` when it holds no area.
@@ -177,6 +206,7 @@ impl Lying {
             None => (extent, [255; 3], rules::PALETTE_GROUND),
         };
         let bare = Look {
+            object: Object::Square,
             layer: "ground",
             colour,
             unlit: true,
@@ -184,6 +214,7 @@ impl Lying {
             shaded: true,
         };
         let upright = |colour| Look {
+            object: Object::Square,
             layer: "segments",
             colour,
             unlit: true,
@@ -192,6 +223,7 @@ impl Lying {
         };
         // in the order of `Look`'s numbers
         self.looks = vec![bare, upright(rules::FACE_COLOUR), upright(rules::TRENCH)];
+        self.palette = vec![Look::BARE, Look::FACE, Look::TRENCH];
         let ring = vec![[w, s], [e, s], [e, n], [w, n]];
         self.add(rules::order::GROUND, Look::BARE, &[ring]);
     }
@@ -202,9 +234,10 @@ impl Lying {
             name,
             ..Layer::default()
         };
-        for row in city.layer(name) {
+        for (index, row) in city.layer(name).enumerate() {
             let (order, colour, palette) = of(row);
             let look = self.flat(name, colour, palette);
+            let look = self.owned(look, city.object(Object::Row(index)));
             let mut polygons: Vec<Vec<Vec<[f64; 2]>>> = vec![];
             for part in &row.parts {
                 let ring = part.pts.iter().map(|q| city.at(*q)).collect();
@@ -229,7 +262,8 @@ impl Lying {
             ..Layer::default()
         };
         let look = self.flat("water_lines", rules::WATER_COLOUR, rules::PALETTE_WATER);
-        for row in city.layer("water_lines") {
+        for (index, row) in city.layer("water_lines").enumerate() {
+            let look = self.owned(look, city.object(Object::Row(index)));
             let half = rules::water_line_width(row.kind) / 2.;
             let mut any = false;
             for part in row.parts.iter().filter(|part| part.pts.len() > 1) {
@@ -245,6 +279,7 @@ impl Lying {
 
     fn flat(&mut self, layer: &'static str, colour: rules::Colour, palette: [f64; 3]) -> u32 {
         self.look(Look {
+            object: Object::Square,
             layer,
             colour,
             unlit: true,
@@ -397,6 +432,7 @@ pub fn ground(
     layers.push(lying.water_lines(city));
     for area in &areas {
         let look = lying.look(Look {
+            object: Object::Square,
             layer: area.layer,
             colour: area.paint.colour,
             unlit: area.paint.unlit,
@@ -408,13 +444,27 @@ pub fn ground(
         } else {
             Stand::Level
         };
+        let owner = city.object(area.object);
+        let look = lying.owned(look, owner);
+        if stand == Stand::Level {
+            lying.owned(Look::FACE, owner);
+        }
         lying.stand(area.order, look, stand, &area.rings, &area.heights);
     }
     drop(areas);
     // the walls and floor of a trench are drawn over all that lies flat
-    for Opening { ring, rims, floors } in &openings {
+    for Opening {
+        object,
+        ring,
+        rims,
+        floors,
+    } in &openings
+    {
+        let owner = city.object(*object);
+        let trench = lying.owned(Look::TRENCH, owner);
+        lying.owned(Look::FACE, owner);
         let rings = std::slice::from_ref(ring);
-        if lying.stand(u32::MAX, Look::NOTHING, Stand::Open, rings, rims)
+        if lying.stand(u32::MAX, trench, Stand::Open, rings, rims)
             && let Some(opening) = lying.outlines.last_mut()
         {
             opening.floor = corners(ring, floors);
@@ -453,6 +503,7 @@ fn lay(
         .collect();
     let named = Named {
         looks: &lying.looks,
+        separate: &lying.separate,
         outlines: &lying.outlines,
         ground,
     };
@@ -608,7 +659,7 @@ mod tests {
         lying.floor(extent, ground);
         for (name, order, rings) in areas {
             if name.is_empty() {
-                assert!(lying.stand(u32::MAX, Look::NOTHING, Stand::Open, rings, &[]));
+                assert!(lying.stand(u32::MAX, Look::TRENCH, Stand::Open, rings, &[]));
             } else {
                 let look = lying.flat(name, [100, 100, 100], rules::PALETTE_NONE);
                 lying.add(*order, look, rings);
@@ -787,7 +838,7 @@ mod tests {
         }
         for [w, s, e, n, rim, floor] in open {
             let ring = [rectangle(*w, *s, *e, *n)];
-            assert!(lying.stand(u32::MAX, Look::NOTHING, Stand::Open, &ring, &[*rim; 4]));
+            assert!(lying.stand(u32::MAX, Look::TRENCH, Stand::Open, &ring, &[*rim; 4]));
             lying.outlines.last_mut().unwrap().floor = corners(&ring[0], &[*floor; 4]);
         }
         lay(lying, ground, 4, &Cancel::new(), vec![]).unwrap()

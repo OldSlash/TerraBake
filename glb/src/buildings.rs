@@ -7,7 +7,7 @@ use crate::{
     drape::Ground,
     in_order,
     lines::Clearance,
-    mesh::{Mesh, Paint, Patch, Square, square_of},
+    mesh::{Mesh, Object, Paint, Patch, Square, square_of},
     net::{P, round},
     outline::{self, Failed},
     rules::{self, house as rule},
@@ -33,7 +33,7 @@ pub fn layer(city: &City, decks: &Clearance, ground: &Ground, cancel: &Cancel) -
         name: "buildings",
         ..Layer::default()
     };
-    for row in city.layer("buildings") {
+    for (index, row) in city.layer("buildings").enumerate() {
         let over = (row.over > 0 && row.min > 0).then_some(match row.over {
             OVER_HALL => Over::Hall,
             _ => Over::Roof,
@@ -43,7 +43,7 @@ pub fn layer(city: &City, decks: &Clearance, ground: &Ground, cancel: &Cancel) -
             continue;
         };
         let [i, j] = square_of([east, north]);
-        squares.entry([j, i]).or_default().push((row, over));
+        squares.entry([j, i]).or_default().push((index, row, over));
     }
     let squares: Vec<(Square, Vec<House>)> = squares
         .into_iter()
@@ -52,24 +52,32 @@ pub fn layer(city: &City, decks: &Clearance, ground: &Ground, cancel: &Cancel) -
     let parts = in_order(&squares, city.threads, cancel, |(square, rows)| {
         let mut houses = Houses::default();
         let mut left_out: Vec<Failed> = vec![];
+        let mut patches = vec![];
+        let mut put = |object, houses: Houses| {
+            if !houses.triangles.is_empty() {
+                patches.push(Patch {
+                    object,
+                    square: *square,
+                    paint: PAINT,
+                    mesh: houses.mesh(),
+                });
+            }
+        };
         for house in rows {
             left_out.extend(houses.add(city, (ground, decks), *house).err());
+            if city.editable {
+                put(Object::Row(house.0), std::mem::take(&mut houses));
+            }
         }
-        let patch = Patch {
-            square: *square,
-            paint: PAINT,
-            mesh: houses.mesh(),
-        };
-        Ok((patch, rows.len() - left_out.len(), left_out))
+        put(Object::Square, houses);
+        Ok((patches, rows.len() - left_out.len(), left_out))
     })?;
-    for (patch, drawn, left_out) in parts {
+    for (patches, drawn, left_out) in parts {
         out.drawn += drawn;
         for reason in left_out {
             *out.left_out.entry(reason.0).or_default() += 1;
         }
-        if !patch.mesh.triangles.is_empty() {
-            out.patches.push(patch);
-        }
+        out.patches.extend(patches);
     }
     Ok(out)
 }
@@ -103,7 +111,7 @@ struct Polygon {
 }
 
 /// A house, and what it is where it stands over a street.
-type House<'a> = (&'a Row, Option<Over>);
+type House<'a> = (usize, &'a Row, Option<Over>);
 
 /// The ground under houses and where bridges lie over it.
 type Under<'a> = (&'a Ground, &'a Clearance);
@@ -341,7 +349,7 @@ impl Houses {
     }
 
     /// The walls and the roof of a house, or nothing when one of its outlines cannot be filled.
-    fn add(&mut self, city: &City, under: Under, (row, over): House) -> Result<(), Failed> {
+    fn add(&mut self, city: &City, under: Under, (_, row, over): House) -> Result<(), Failed> {
         let mut polygons = vec![];
         for parts in outline::polygons(&row.parts) {
             let rings: Vec<Vec<P>> = row.parts[parts]

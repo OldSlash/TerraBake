@@ -787,6 +787,7 @@ impl Junctions<'_> {
                 heights[1..].reverse();
             }
             Area {
+                object: crate::mesh::Object::Generated("junction", point),
                 layer: "segments",
                 order: rules::order::ribbon(order, RANK) - 1,
                 paint: Paint {

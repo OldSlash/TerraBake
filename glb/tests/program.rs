@@ -89,6 +89,7 @@ fn options() {
             "area.city.parquet",
             "--flat",
             "--small",
+            "--editable",
             "--threads",
             "2",
             "-o",
@@ -100,6 +101,7 @@ fn options() {
     let glb = Glb::parse(&fs::read(folder.0.join("out.glb")).unwrap());
     let map = &glb.root["asset"]["extras"]["terrabake"];
     assert_eq!(map["terrain"], false);
+    assert_eq!(map["editable"], true);
     assert_eq!(glb.root["extensionsRequired"][0], "KHR_mesh_quantization");
 }
 

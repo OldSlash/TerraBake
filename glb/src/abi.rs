@@ -9,6 +9,7 @@ use std::panic::catch_unwind;
 const SMALL: u32 = 1;
 const TEMPLATE_TREES: u32 = 2;
 const SHAPES_ONLY: u32 = 4;
+const EDITABLE: u32 = 8;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tbg_abi_version() -> u32 {
@@ -69,12 +70,13 @@ unsafe fn copied(data: *const u8, length: usize) -> Option<Vec<u8>> {
 /// A flag this library does not know ends the job with a message, so that a caller made for a
 /// later one is told why.
 fn options(flags: u32, threads: u32) -> Result<Options> {
-    let unknown = flags & !(SMALL | TEMPLATE_TREES | SHAPES_ONLY);
+    let unknown = flags & !(SMALL | TEMPLATE_TREES | SHAPES_ONLY | EDITABLE);
     ensure!(unknown == 0, "unknown option flags {unknown:#x}");
     Ok(Options {
         small: flags & SMALL != 0,
         trees: flags & TEMPLATE_TREES != 0,
         source: flags & SHAPES_ONLY == 0,
+        editable: flags & EDITABLE != 0,
         threads: usize::try_from(threads)?,
         ..Options::default()
     })
@@ -244,6 +246,21 @@ mod tests {
     }
 
     #[test]
+    fn editable_scene_through_the_c_interface() {
+        let _turn = turn();
+        let id = started(CITY, TERRAIN, EDITABLE | SHAPES_ONLY);
+        assert_eq!(end(id), 1);
+        let options = Options {
+            editable: true,
+            source: false,
+            ..Options::default()
+        };
+        let direct = export(CITY, Some(TERRAIN), &options, &crate::Cancel::new()).unwrap();
+        assert_eq!(part(id, GLB, 1000), direct.bytes);
+        assert_eq!(tbg_release(id), 1);
+    }
+
+    #[test]
     fn cancelled_in_the_middle() {
         let _turn = turn();
         let (reached, waits) = mpsc::channel();
@@ -293,7 +310,7 @@ mod tests {
             message.contains("the city file cannot be read"),
             "{message}"
         );
-        assert_eq!(failure(started(CITY, &[], 9)), "unknown option flags 0x8");
+        assert_eq!(failure(started(CITY, &[], 17)), "unknown option flags 0x10");
         let panics = jobs::start(None, |_| panic!("on purpose"));
         assert_eq!(failure(panics), "the export panicked");
     }

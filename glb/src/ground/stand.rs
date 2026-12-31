@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     drape::Ground,
-    mesh::{Mesh, Paint, Patch, Square},
+    mesh::{Mesh, Object, Paint, Patch, Square},
     rules,
 };
 use std::collections::{BTreeMap, HashMap};
@@ -29,6 +29,7 @@ pub(super) enum Stand {
 /// The outlines and looks that the kinds of a cut name.
 pub(super) struct Named<'a> {
     pub looks: &'a [Look],
+    pub separate: &'a HashMap<(u32, Object), u32>,
     pub outlines: &'a [Outline],
     pub ground: &'a Ground,
 }
@@ -74,6 +75,14 @@ fn between(corners: &[Corner], p: [i64; 2]) -> f64 {
 }
 
 impl Named<'_> {
+    fn face(&self, look: u32) -> u32 {
+        let owner = self.looks[look as usize].object;
+        self.separate
+            .get(&(Look::FACE, owner))
+            .copied()
+            .unwrap_or(Look::FACE)
+    }
+
     fn outline(&self, kind: Kind) -> &Outline {
         &self.outlines[(kind & !APART) as usize]
     }
@@ -190,7 +199,8 @@ impl<'a> Standing<'a> {
             [Stand::Lying, Stand::Level] | [Stand::Level, Stand::Lying]
                 if gap >= rules::LEVEL_FACE_M =>
             {
-                Look::FACE
+                let level = if r == Stand::Level { right } else { left };
+                self.named.face(self.named.look(level.1))
             }
             [Stand::Lying, Stand::Level] => self.named.look(left.1),
             [Stand::Level, Stand::Lying] => self.named.look(right.1),
@@ -219,7 +229,7 @@ impl<'a> Standing<'a> {
         let opening = named.outline(opening);
         let rims = ends.map(|p| between(&opening.corners, p));
         let look = match named.look(beside.1) {
-            Look::BARE => Look::TRENCH,
+            Look::BARE => opening.look,
             look => look,
         };
         self.strip(look, ends, rims, [0, 1].map(|k| height[k].max(rims[k])));
@@ -228,7 +238,7 @@ impl<'a> Standing<'a> {
             let [a, b] = ends;
             // seen from what lies beside it
             self.strip(
-                Look::FACE,
+                named.face(opening.look),
                 [b, a],
                 [height[1], height[0]],
                 [floor[1].max(height[1]), floor[0].max(height[0])],
@@ -276,6 +286,7 @@ impl<'a> Standing<'a> {
                 unlit: look.unlit,
             };
             let patch = Patch {
+                object: look.object,
                 square,
                 paint,
                 mesh,

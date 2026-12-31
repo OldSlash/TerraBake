@@ -31,6 +31,7 @@ fn tile(x: f64, y: f64, h: f64) -> Mesh {
 
 fn patch(square: [i32; 2], paint: Paint, mesh: Mesh) -> Patch {
     Patch {
+        object: Default::default(),
         square,
         paint,
         mesh,
@@ -40,6 +41,7 @@ fn patch(square: [i32; 2], paint: Paint, mesh: Mesh) -> Patch {
 fn written(layers: Vec<Layer>, small: Option<f64>, threads: usize) -> Vec<u8> {
     let cancel = Cancel::new();
     let form = Form {
+        editable: false,
         small,
         threads,
         limit: LIMIT,
@@ -327,6 +329,103 @@ fn threads_do_not_change_a_byte() {
                 .bytes
         });
         assert!(one == eight, "{name}, small: {small}");
+    }
+}
+
+#[test]
+fn editable_objects_have_their_own_geometry() {
+    use std::collections::BTreeSet;
+    let mut covered = BTreeSet::new();
+    for name in [
+        "buildings",
+        "full",
+        "green",
+        "walls",
+        "segments",
+        "infrastructure",
+        "tile_anchors",
+    ] {
+        let city = golden(&format!("{name}.city.parquet"));
+        let heights = (name == "tile_anchors").then(|| golden("tile_anchors.terrain.parquet"));
+        for small in [false, true] {
+            let make = |threads, source| {
+                let options = Options {
+                    editable: true,
+                    small,
+                    trees: true,
+                    source,
+                    threads,
+                    ..Options::default()
+                };
+                export(&city, heights.as_deref(), &options, &Cancel::new()).unwrap()
+            };
+            let made = make(1, false);
+            assert!(made.bytes == make(8, false).bytes, "{name}");
+            let glb = Glb::parse(&made.bytes);
+            let map = &glb.root["asset"]["extras"]["terrabake"];
+            assert_eq!(map["editable"], true);
+            assert!(map.get("source").is_none());
+            assert_eq!(
+                glb.root["nodes"],
+                Glb::parse(&make(2, true).bytes).root["nodes"]
+            );
+            let mut meshes = BTreeSet::new();
+            let mut positions = BTreeSet::new();
+            let mut names = BTreeSet::new();
+            for root in nodes(&glb) {
+                let layer = root["name"].as_str().unwrap();
+                let children = root["children"].as_array().map_or(&[][..], Vec::as_slice);
+                let counts = &made.report["objects"][layer];
+                assert_eq!(counts["total"], children.len());
+                let mut rows = 0;
+                for child in children {
+                    let node = &glb.root["nodes"][child.as_u64().unwrap() as usize];
+                    let title = node["name"].as_str().unwrap();
+                    assert!(names.insert(title), "{name} {title}");
+                    let mesh = node["mesh"].as_u64().unwrap() as usize;
+                    assert!(meshes.insert(mesh), "{name} {title}");
+                    let data = &glb.root["meshes"][mesh];
+                    assert_eq!(data["name"], title);
+                    for part in data["primitives"].as_array().unwrap() {
+                        assert!(positions.insert(part["attributes"]["POSITION"].as_u64().unwrap()));
+                    }
+                    if layer == "ground" {
+                        continue;
+                    }
+                    let extras = &node["extras"];
+                    assert_eq!(extras["layer"], layer);
+                    if let Some(index) = extras["feature_index"].as_u64() {
+                        assert!(
+                            index
+                                < made.report["layers"][layer]["in_city_file"]
+                                    .as_u64()
+                                    .unwrap()
+                        );
+                        assert_eq!(title, format!("{layer}_{index}"));
+                        rows += 1;
+                        covered.insert(layer.to_owned());
+                    } else {
+                        assert!(extras["generated"].is_string(), "{name} {title}");
+                    }
+                }
+                assert_eq!(counts["from_features"], rows);
+                if layer == "buildings" || layer == "trees" {
+                    assert_eq!(made.report["layers"][layer]["features"], rows);
+                }
+            }
+            // Decode every accessor, including quantized positions and indices.
+            assert!(!glb.parts().is_empty());
+        }
+    }
+    for layer in [
+        "buildings",
+        "segments",
+        "trees",
+        "walls",
+        "green_areas",
+        "infrastructure",
+    ] {
+        assert!(covered.contains(layer), "{layer}");
     }
 }
 

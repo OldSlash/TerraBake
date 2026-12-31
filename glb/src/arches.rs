@@ -37,6 +37,7 @@ fn hypot_of([a, b]: [P; 2]) -> f64 {
 
 /// A triangle of a body: its corners (east, north, height) and the way out of the body.
 pub(crate) struct Face {
+    pub bridge: usize,
     pub at: P,
     pub corners: [[f64; 3]; 3],
     pub out: [f64; 3],
@@ -124,7 +125,7 @@ pub(crate) fn bridges(
     water: Option<&Areas>,
 ) -> (Held, Vec<Face>) {
     let mut held = Held::default();
-    let mut pen = Pen(vec![]);
+    let mut pen = Pen::default();
     let near: HashSet<[i64; 2]> = supports
         .iter()
         .flat_map(|p| {
@@ -144,7 +145,8 @@ pub(crate) fn bridges(
         })
         .collect();
     let wet = |p: P| water.is_some_and(|water| water.holds(p));
-    for chain in chains(placer, runs, &told) {
+    for (number, chain) in chains(placer, runs, &told).into_iter().enumerate() {
+        pen.bridge = number;
         let structure = placer.decks[chain[0].0].structure;
         let mut places = places(placer, runs, &chain);
         for place in &mut places {
@@ -254,7 +256,7 @@ pub(crate) fn bridges(
             }
         }
     }
-    (held, pen.0)
+    (held, pen.faces)
 }
 
 /// The ways between places one after another, the shortest first.
@@ -449,7 +451,11 @@ fn runs_of(places: &[Place], such: impl Fn(&Place) -> bool) -> Vec<&[Place]> {
 }
 
 /// Puts the faces of bodies.
-struct Pen(Vec<Face>);
+#[derive(Default)]
+struct Pen {
+    faces: Vec<Face>,
+    bridge: usize,
+}
 
 /// A cross-section of a body: where, its lower and its upper height.
 type Section = (Spot, [f64; 2]);
@@ -457,7 +463,12 @@ type Section = (Spot, [f64; 2]);
 impl Pen {
     fn quad(&mut self, at: P, [a, b, c, d]: [[f64; 3]; 4], out: [f64; 3]) {
         for corners in [[a, b, c], [b, d, c]] {
-            self.0.push(Face { at, corners, out });
+            self.faces.push(Face {
+                bridge: self.bridge,
+                at,
+                corners,
+                out,
+            });
         }
     }
 
@@ -538,7 +549,8 @@ impl Pen {
                     out,
                 );
             }
-            self.0.push(Face {
+            self.faces.push(Face {
+                bridge: self.bridge,
                 at: spot.at,
                 corners: rows.map(|row| row[1]),
                 out: [0., 0., 1.],

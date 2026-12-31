@@ -213,6 +213,10 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
 - `tests/file.rs`: the GLB read back by its byte layout, in both forms; the counts of every layer
   with the features left out equal to the city file's; the place, the credits and the notices; the
   same bytes with one and with eight threads; a result that would be too large.
+  Editable scenes are checked for unique names, source indices, independent meshes and vertex
+  accessors, including trees. The house and road tests check neighbours, steps and square boundaries.
+- `tests/editable.rs`: every object of an editable scene lies where the row it names does; the layers have
+  the same surface as in the grouped scene; the small form has heights at least as fine.
 - `tests/program.rs`: the program, what it takes, what it writes beside the GLB, how it ends.
 - `tests/buildings.rs`: every corner of a building within 1 mm of the city file, walls that face
   outward, the foot, the roof and the steps of a house on a slope, whose yard no wall crosses.
@@ -230,7 +234,7 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
 The comparisons with the viewer need Node 24 on the `PATH`; without it they print `SKIPPED` and
 pass. `TERRABAKE_VIEWER` names another folder than `viewer/` for them. The ignored tests compare real
 maps with the viewer's: the ground, the houses, the joints of the roads, decks, walls, lines, towers, trees and
-flat structures, on the city files that `TERRABAKE_MAPS` lists as a `PATH` does, with the terrain file beside each:
+flat structures; and the objects of editable scenes with their rows, on the city files that `TERRABAKE_MAPS` lists as a `PATH` does, with the terrain file beside each:
 
 ```powershell
 $env:TERRABAKE_MAPS = "$PWD/data/baked/boston.city.parquet;$PWD/data/baked/kamikochi.city.parquet"

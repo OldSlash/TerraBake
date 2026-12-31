@@ -252,11 +252,11 @@ draws; the parts `street_widths`, `openings::Corrected` and `road_room::fitted` 
   colours and drawing order), `outline` (an outline cut into triangles), `ground` (the one ground
   surface, cut in the drawing order), `lines` (roads and rail as ribbons), `decks` (bridges,
   ramps, piers, trenches, portals), `buildings`, `walls`, `structures`, `trees` (what stands),
-  `mesh` (the triangles a layer gives, by squares of 2 000 m), `meta` (counts, place, credits,
+  `mesh` (triangles by 2 000 m square or by visible feature), `meta` (counts, place, credits,
   notices), `write` (the GLB), `jobs` and `abi` (the C interface of `terrabake_glb.dll`,
   [terrabake_glb.h](../glb/terrabake_glb.h)).
 - Public functions: `export(city, terrain, options, cancel)` gives an `Export` (the bytes, the
-  report, the notices); `Options` (`small`, `trees`, `threads`) and `Cancel`.
+  report, the notices); `Options` (`small`, `trees`, `editable`, `source`, `threads`) and `Cancel`.
 
 ## Extension points
 

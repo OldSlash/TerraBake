@@ -726,6 +726,8 @@ impl Leaning<'_> {
 /// of both there; and where an end begins as wide as the way before, the corners of that width.
 #[derive(Clone, Debug)]
 pub struct Ribbon {
+    /// Row in the segments layer before the network sort.
+    pub feature: usize,
     /// In the viewer's drawing order (`rules::order`).
     pub order: u32,
     pub colour: rules::Colour,
@@ -765,6 +767,7 @@ impl Ribbon {
     fn areas(&self, flat: bool) -> Vec<Area> {
         let area = |(ring, heights): (Vec<P>, Vec<f64>)| Area {
             layer: "segments",
+            object: crate::mesh::Object::Row(self.feature),
             order: self.order,
             paint: Paint {
                 colour: self.colour,
@@ -951,6 +954,7 @@ fn ribbon(
     }
     let [left, right] = edges;
     Ribbon {
+        feature: own.number,
         order: rules::order::ribbon(stretch.state.order, own.way.rank),
         colour: own.way.colour,
         left,

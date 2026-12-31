@@ -84,6 +84,38 @@ fn decks(city: &City) -> (Layer, Openings) {
     (found.remove(0), openings)
 }
 
+#[test]
+fn editable_ribbons_keep_the_input_number_across_the_cut() -> Result<()> {
+    use terrabake_glb::{ground::ground, mesh::Object};
+    // Input order is the reverse of network order. The second segment crosses x = 0.
+    let mut city = city(
+        vec![
+            row(1, RESIDENTIAL, &along(&[20, 40]), &[], &[]),
+            row(1, RESIDENTIAL, &along(&[-20, 20]), &[], &[]),
+        ],
+        None,
+    );
+    city.editable = true;
+    let layers = ground(
+        &city,
+        &Ground::new(&city),
+        ribbons(&city)?,
+        vec![],
+        &Cancel::new(),
+    )?;
+    let roads = layers.iter().find(|l| l.name == "segments").unwrap();
+    for (n, [west, east]) in [[20., 40.], [-20., 20.]].into_iter().enumerate() {
+        let xs = roads
+            .patches
+            .iter()
+            .filter(|p| p.object == Object::Row(n))
+            .flat_map(|p| p.mesh.places.iter().map(|point| point[0]));
+        assert_eq!(xs.clone().reduce(f64::min), Some(west));
+        assert_eq!(xs.reduce(f64::max), Some(east));
+    }
+    Ok(())
+}
+
 /// The faces of a colour: their corners, their way outwards (as long as the area) and whether they are
 /// unlit.
 fn faces(layer: &Layer, colour: [u8; 3]) -> Vec<([[f64; 3]; 3], [f64; 3], bool)> {
