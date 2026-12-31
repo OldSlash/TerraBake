@@ -129,7 +129,8 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
     then for what is still missing, and leaves the rest where a server gives no parts.
   - The shapes of a GLB, as other programs see them (`glb.js`): `&shapes=1`, and by itself for a GLB without the
     files it was made from. Only then are `glb.js` and the loader of three.js in `vendor/three/` fetched. A GLB of
-    the export is known by its `asset.extras.terrabake`. It is drawn in the plain look and offers no other: with the
+    the export is known by its `asset.extras.terrabake`. It is drawn in the plain look, or, where the file names a look (`style`), in the
+    materials and textures of the file under a light of that look, without shadows, and offers no other: with the
     named views of its area and `?cam=`, with a switch for each layer it holds, and with `?layers=`, `?hide=` and
     `?trees=`. Its ground is one surface, so a layer of the ground that is switched off is painted as bare ground
     and not taken away. **All looks →** opens the map itself with the camera where it stands. A GLB of another

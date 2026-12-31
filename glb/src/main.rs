@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
-use terrabake_glb::{Cancel, Options, export};
+use terrabake_glb::{Cancel, Options, Style, export};
 
 const USAGE: &str = "\
 Usage: terrabake-glb <city file> [options]
@@ -19,6 +19,8 @@ terrain file beside it (<area>.terrain.parquet), and writes the notices beside i
       --flat            without terrain, also when there is one
       --small           places as 16-bit whole numbers; a program needs KHR_mesh_quantization
       --editable        separate named objects for editing houses, road segments and other features
+      --style <look>    natural or model: with the colours, windows, road markings and trees of
+                        that look of the TerraBake viewer (default: plain, one colour a surface)
       --trees           with the template trees of forests
       --shapes-only     without the city file and the terrain file inside, from which the
                         TerraBake viewer draws all its looks
@@ -64,6 +66,7 @@ fn main() -> ExitCode {
 fn parse(args: Vec<OsString>) -> Result<Asked> {
     let (mut city, mut output, mut terrain, mut flat) = (None, None, None, false);
     let mut options = Options::default();
+    let mut style = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let name = arg.to_string_lossy().into_owned();
@@ -78,6 +81,16 @@ fn parse(args: Vec<OsString>) -> Result<Asked> {
                     .and_then(|n| n.parse().ok())
                     .filter(|n| (1..=1024).contains(n))
                     .context("--threads needs a number from 1 to 1024")?;
+            }
+            "--style" => {
+                let name = value()?;
+                let own = Style::named(&name.to_string_lossy())?;
+                ensure!(
+                    style.is_none_or(|other| other == own),
+                    "a file has one look, not two"
+                );
+                style = Some(own);
+                options.style = own;
             }
             "--flat" => flat = true,
             "--small" => options.small = true,

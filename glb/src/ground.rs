@@ -10,6 +10,8 @@ use crate::{
     Cancel, City, Layer,
     drape::Ground,
     in_order, lines,
+    looks::{Skin, land::Cover},
+    math,
     mesh::{Object, Paint, Patch, SQUARE_M, Square},
     rules,
 };
@@ -37,6 +39,29 @@ pub struct Area {
     /// Empty: it lies on the drawn ground. Else it has one ring of three or four points and stands
     /// at these heights in metres at them, level between: `0 1 2` and `0 2 3` are its triangles.
     pub heights: Vec<f64>,
+    /// How the texture of its paint lies on it, where that runs along a way.
+    pub chart: Option<Chart>,
+}
+
+/// A piece of a way that a texture runs along.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Chart {
+    /// The middle of its start, in metres from the origin, and the way it goes.
+    pub from: [f64; 2],
+    pub way: [f64; 2],
+    /// How far along the whole way it begins, and half the width of that, in metres.
+    pub s: f64,
+    pub half: f64,
+}
+
+impl Chart {
+    /// How far across from the right edge a place lies, 0 to 1, and how far along in metres.
+    fn at(&self, p: [f64; 2]) -> [f64; 2] {
+        let [x, y] = [0, 1].map(|k| p[k] - self.from[k]);
+        let [dx, dy] = self.way;
+        let across = (dx * y - dy * x) / (2. * self.half);
+        [0.5 + across, self.s + x * dx + y * dy]
+    }
 }
 
 /// An outline in which the ground is open over a trench.
@@ -68,6 +93,9 @@ struct Look {
     palette: [f64; 3],
     /// Whether the slope it lies on darkens it.
     shaded: bool,
+    /// Of a look: what lies there, by which it is painted, and else what it is like beside its colour.
+    cover: Cover,
+    skin: Skin,
 }
 
 impl Look {
@@ -83,6 +111,7 @@ struct Outline {
     order: u32,
     look: u32,
     stand: Stand,
+    chart: Option<Chart>,
     rings: Vec<Vec<[i64; 2]>>,
     /// Of one with heights: its points and the height at each.
     corners: Vec<Corner>,
@@ -104,6 +133,8 @@ fn corners(ring: &[[f64; 2]], heights: &[f64]) -> Vec<Corner> {
 /// All that lies on the ground.
 #[derive(Default)]
 struct Lying {
+    /// Whether a look paints things by what they are; the plain one goes by their colours alone.
+    dressed: bool,
     looks: Vec<Look>,
     /// Palette entries stay few even when many objects use one paint.
     palette: Vec<u32>,
@@ -187,6 +218,7 @@ impl Lying {
             order,
             look,
             stand,
+            chart: None,
             rings: whole,
             corners: corners(&rings[0], heights),
             floor: vec![],
@@ -212,14 +244,21 @@ impl Lying {
             unlit: true,
             palette,
             shaded: true,
+            cover: Cover::Bare,
+            skin: Skin::Plain,
         };
-        let upright = |colour| Look {
-            object: Object::Square,
-            layer: "segments",
-            colour,
-            unlit: true,
-            palette: rules::PALETTE_NONE,
-            shaded: false,
+        let upright = |colour| {
+            let paint = ground.dress().paint(colour, true);
+            Look {
+                object: Object::Square,
+                layer: "segments",
+                colour: paint.colour,
+                unlit: paint.unlit,
+                palette: rules::PALETTE_NONE,
+                shaded: false,
+                cover: Cover::Flat,
+                skin: paint.skin,
+            }
         };
         // in the order of `Look`'s numbers
         self.looks = vec![bare, upright(rules::FACE_COLOUR), upright(rules::TRENCH)];
@@ -235,8 +274,8 @@ impl Lying {
             ..Layer::default()
         };
         for (index, row) in city.layer(name).enumerate() {
-            let (order, colour, palette) = of(row);
-            let look = self.flat(name, colour, palette);
+            let (order, colour, palette, cover) = of(row);
+            let look = self.flat(name, colour, palette, cover);
             let look = self.owned(look, city.object(Object::Row(index)));
             let mut polygons: Vec<Vec<Vec<[f64; 2]>>> = vec![];
             for part in &row.parts {
@@ -261,7 +300,12 @@ impl Lying {
             name: "water_lines",
             ..Layer::default()
         };
-        let look = self.flat("water_lines", rules::WATER_COLOUR, rules::PALETTE_WATER);
+        let look = self.flat(
+            "water_lines",
+            rules::WATER_COLOUR,
+            rules::PALETTE_WATER,
+            Cover::Stream,
+        );
         for (index, row) in city.layer("water_lines").enumerate() {
             let look = self.owned(look, city.object(Object::Row(index)));
             let half = rules::water_line_width(row.kind) / 2.;
@@ -277,7 +321,43 @@ impl Lying {
         layer
     }
 
-    fn flat(&mut self, layer: &'static str, colour: rules::Colour, palette: [f64; 3]) -> u32 {
+    /// The gravel beside the waters of a mountain, a band along every shore.
+    fn banks(&mut self, city: &City) {
+        const WIDE_M: f64 = 7.;
+        let look = self.flat(
+            "ground",
+            rules::GROUND_COLOUR,
+            rules::PALETTE_NONE,
+            Cover::Bank,
+        );
+        let areas = city.layer("water_areas").map(|row| (row, true));
+        let lines = city.layer("water_lines").map(|row| (row, false));
+        for (row, closed) in areas.chain(lines) {
+            let half = if closed {
+                0.
+            } else {
+                rules::water_line_width(row.kind) / 2.
+            };
+            for part in &row.parts {
+                let mut points: Vec<[f64; 2]> = part.pts.iter().map(|q| city.at(*q)).collect();
+                points.extend(points.first().copied().filter(|_| closed));
+                points.dedup();
+                if points.len() > 1 {
+                    for ring in lines::outline(&points, half + WIDE_M) {
+                        self.add(rules::order::WATER - 1, look, &[ring]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn flat(
+        &mut self,
+        layer: &'static str,
+        colour: rules::Colour,
+        palette: [f64; 3],
+        cover: Cover,
+    ) -> u32 {
         self.look(Look {
             object: Object::Square,
             layer,
@@ -285,6 +365,8 @@ impl Lying {
             unlit: true,
             palette,
             shaded: true,
+            cover: if self.dressed { cover } else { Cover::Flat },
+            skin: Skin::Plain,
         })
     }
 
@@ -300,7 +382,7 @@ impl Lying {
             .filter(|(_, o)| reaches(o))
             .map(|(n, o)| Shape {
                 kind: match o.stand {
-                    Stand::Lying => o.look,
+                    Stand::Lying if o.chart.is_none() => o.look,
                     Stand::Open if o.corners.is_empty() => NONE,
                     _ => APART | n as u32,
                 },
@@ -325,8 +407,28 @@ impl Lying {
     }
 }
 
-/// The drawing order, the colour and the palette of a feature.
-type Drawn = (u32, rules::Colour, [f64; 3]);
+/// The drawing order, the colour and the palette of a feature, and what it is in a look.
+type Drawn = (u32, rules::Colour, [f64; 3], Cover);
+
+/// The way the longest edge of an outline runs, a quarter turn in 16 steps (`landTurn` of `natural.js`).
+fn turn_of(row: &Row) -> u8 {
+    let Some(ring) = row.parts.first().map(|part| &part.pts) else {
+        return 0;
+    };
+    let edges = (0..ring.len()).map(|k| {
+        let (p, q) = (ring[k], ring[(k + 1) % ring.len()]);
+        [0, 1].map(|k| f64::from(q[k]) - f64::from(p[k]))
+    });
+    let long = |d: &[f64; 2]| d[0] * d[0] + d[1] * d[1];
+    let mut best = [0., 0.];
+    for edge in edges {
+        if long(&edge) > long(&best) {
+            best = edge;
+        }
+    }
+    let steps = math::atan2(-best[1], best[0]) / (std::f64::consts::PI / 32.);
+    (steps.round() as i64).rem_euclid(16) as u8
+}
 
 /// The role of a part that is a hole in the polygon before it.
 const HOLE: i8 = 1;
@@ -400,7 +502,10 @@ pub fn ground(
     cancel: &Cancel,
 ) -> Result<Vec<Layer>> {
     use rules::order;
-    let mut lying = Lying::default();
+    let mut lying = Lying {
+        dressed: ground.land().is_some(),
+        ..Lying::default()
+    };
     lying.floor(city.extent, ground);
     let mut layers = vec![Layer {
         name: "ground",
@@ -416,20 +521,29 @@ pub fn ground(
             order::land_use(row.kind),
             rules::land_use(row.kind).1,
             palette,
+            Cover::Land(row.kind, turn_of(row)),
         )
     }));
     layers.push(lying.polygons(city, "green_areas", |row| {
-        let (order, colour) = if row.kind == rules::FOREST_KIND {
-            (order::FOREST, rules::FOREST_COLOUR)
+        let (order, colour, cover) = if row.kind == rules::FOREST_KIND {
+            (order::FOREST, rules::FOREST_COLOUR, Cover::Forest)
         } else {
-            (order::GREEN, rules::PARK_COLOUR)
+            (order::GREEN, rules::PARK_COLOUR, Cover::Meadow)
         };
-        (order, colour, rules::PALETTE_GREEN)
+        (order, colour, rules::PALETTE_GREEN, cover)
     }));
     layers.push(lying.polygons(city, "water_areas", |_| {
-        (order::WATER, rules::WATER_COLOUR, rules::PALETTE_WATER)
+        (
+            order::WATER,
+            rules::WATER_COLOUR,
+            rules::PALETTE_WATER,
+            Cover::Water,
+        )
     }));
     layers.push(lying.water_lines(city));
+    if ground.land().is_some() && ground.dress().high {
+        lying.banks(city);
+    }
     for area in &areas {
         let look = lying.look(Look {
             object: Object::Square,
@@ -438,6 +552,8 @@ pub fn ground(
             unlit: area.paint.unlit,
             palette: rules::PALETTE_NONE,
             shaded: area.order < order::ribbon(-500, 0),
+            cover: Cover::Flat,
+            skin: area.paint.skin,
         });
         let stand = if area.heights.is_empty() {
             Stand::Lying
@@ -449,7 +565,11 @@ pub fn ground(
         if stand == Stand::Level {
             lying.owned(Look::FACE, owner);
         }
-        lying.stand(area.order, look, stand, &area.rings, &area.heights);
+        if lying.stand(area.order, look, stand, &area.rings, &area.heights)
+            && let Some(outline) = lying.outlines.last_mut()
+        {
+            outline.chart = area.chart;
+        }
     }
     drop(areas);
     // the walls and floor of a trench are drawn over all that lies flat
@@ -661,7 +781,7 @@ mod tests {
             if name.is_empty() {
                 assert!(lying.stand(u32::MAX, Look::TRENCH, Stand::Open, rings, &[]));
             } else {
-                let look = lying.flat(name, [100, 100, 100], rules::PALETTE_NONE);
+                let look = lying.flat(name, [100, 100, 100], rules::PALETTE_NONE, Cover::Flat);
                 lying.add(*order, look, rings);
             }
         }
@@ -818,7 +938,7 @@ mod tests {
         lying.floor(MAP, ground);
         let mut order = 0;
         for (name, [w, s, e, n]) in names {
-            let look = lying.flat(name, [100, 100, 100], rules::PALETTE_NONE);
+            let look = lying.flat(name, [100, 100, 100], rules::PALETTE_NONE, Cover::Flat);
             let height = |y: f64| ground.surface_at([*w, y]);
             order += 1;
             // to the east if longer that way, else to the north

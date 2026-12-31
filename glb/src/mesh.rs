@@ -1,4 +1,5 @@
 //! What the layers hand to the writer: triangles, their colour and the square they lie in.
+use crate::looks::Skin;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// The edge of a square in metres.
@@ -12,11 +13,15 @@ pub struct Mesh {
     pub triangles: Vec<[u32; 3]>,
     /// A colour per vertex, as `Paint` has it; it takes the place of the paint's.
     pub shades: Option<Vec<[u8; 3]>>,
+    /// Where every vertex lies in the texture of the paint: to the right and down, 1 the whole of it.
+    pub coords: Option<Vec<[f32; 2]>>,
+    /// The way every vertex faces; without them the faces are flat.
+    pub normals: Option<Vec<[f32; 3]>>,
 }
 
 impl Mesh {
-    /// Add the triangles of another mesh. Both hold shades or neither does; an empty mesh
-    /// takes what the other one has.
+    /// Add the triangles of another mesh. Both hold shades, coordinates and normals or neither does; an empty
+    /// mesh takes what the other one has.
     pub fn append(&mut self, other: Mesh) {
         if self.places.is_empty() && self.triangles.is_empty() {
             *self = other;
@@ -27,6 +32,12 @@ impl Mesh {
         self.triangles
             .extend(other.triangles.iter().map(|t| t.map(|i| i + from)));
         if let (Some(all), Some(more)) = (&mut self.shades, other.shades) {
+            all.extend(more);
+        }
+        if let (Some(all), Some(more)) = (&mut self.coords, other.coords) {
+            all.extend(more);
+        }
+        if let (Some(all), Some(more)) = (&mut self.normals, other.normals) {
             all.extend(more);
         }
     }
@@ -46,10 +57,12 @@ pub fn square_of([east, north]: [f64; 2]) -> Square {
 /// A colour in bytes that stand for `byte / 255` of linear light, as the viewer's vertices and
 /// a GLB have it, and whether a program is to show it as it is: `unlit` holds for what lies on
 /// the ground.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Paint {
     pub colour: [u8; 3],
     pub unlit: bool,
+    /// What a look has beside the colour.
+    pub skin: Skin,
 }
 
 /// What a colour per vertex is multiplied with.

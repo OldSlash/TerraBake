@@ -215,6 +215,11 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   same bytes with one and with eight threads; a result that would be too large.
   Editable scenes are checked for unique names, source indices, independent meshes and vertex
   accessors, including trees. The house and road tests check neighbours, steps and square boundaries.
+- `tests/looks.rs`: 1,024 houses as the viewer's shaders draw them (`tests/houses.json`), what is known of a house, and the colours of roads,
+  land use and structures against the viewer's modules; the shapes of a look are those of the plain one; a file holds the textures it uses; one
+  and eight threads give the same bytes; no two objects of an editable file share an accessor. Tiles of Boston and Kamikōchi are read where they
+  are baked. After a change of a rule of the houses run `node viewer/tools/house-looks.mjs` with the repository served, after one of a pattern
+  `node viewer/tools/glb-textures.mjs`: `viewer/tools/house-looks.test.mjs` fails until both are done.
 - `tests/editable.rs`: every object of an editable scene lies where the row it names does; the layers have
   the same surface as in the grouped scene; the small form has heights at least as fine.
 - `tests/program.rs`: the program, what it takes, what it writes beside the GLB, how it ends.

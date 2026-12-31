@@ -166,7 +166,8 @@ fn ribbon_on_the_ground() -> Result<()> {
     assert!(areas.iter().all(|a| a.paint
         == Paint {
             colour: [246, 200, 110],
-            unlit: true
+            unlit: true,
+            ..Paint::default()
         }));
     let (layer, openings) = decks(&city);
     assert!(layer.patches.is_empty() && openings.is_empty());

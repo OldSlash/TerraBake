@@ -790,10 +790,15 @@ impl Junctions<'_> {
                 object: crate::mesh::Object::Generated("junction", point),
                 layer: "segments",
                 order: rules::order::ribbon(order, RANK) - 1,
-                paint: Paint {
-                    colour: net.lines[main].way.colour,
-                    unlit: true,
-                },
+                paint: ground.dress().crossing(
+                    &net.lines[main].way,
+                    Paint {
+                        colour: net.lines[main].way.colour,
+                        unlit: true,
+                        ..Paint::default()
+                    },
+                ),
+                chart: None,
                 rings: vec![ring],
                 heights: if ground.flat() { vec![] } else { heights },
             }
@@ -1006,6 +1011,47 @@ pub(crate) fn paved(roads: &Roads) -> HashSet<usize> {
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// Where between two junctions so little of a road is left that no lane lines are painted there (`runsOf` of the viewer's
+/// `lanes.js`), by the part of the line: from where to where along it in metres.
+pub(crate) fn unlined(roads: &Roads) -> HashMap<usize, Vec<[f64; 2]>> {
+    const LEAST_M: f64 = 20.;
+    let net = &roads.net;
+    let (streets, _) = streets(roads);
+    let junctions = Junctions::new(roads);
+    // how far the surfaces reach along their arms
+    let mut open: HashMap<usize, Vec<[f64; 2]>> = HashMap::new();
+    for star in streets.iter().filter_map(|&point| junctions.star(point)) {
+        for (arm, end) in star.arms.iter().zip(&star.ends) {
+            let member = &roads.table.points.members[arm.member];
+            let v = member.vertex;
+            let mut at = net.length(net.parts[arm.part].vertices.start, v);
+            if member.along != 0. {
+                at += f64::from(member.along) * net.length(v, v + 1);
+            }
+            let reach = if arm.back {
+                [at - end, at]
+            } else {
+                [at, at + end]
+            };
+            open.entry(arm.part).or_default().push(reach);
+        }
+    }
+    for own in open.values_mut() {
+        own.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut short = vec![];
+        let mut to = own[0][1];
+        for [a, b] in own.iter().copied() {
+            if a > to && a - to < LEAST_M {
+                short.push([to, a]);
+            }
+            to = to.max(b);
+        }
+        *own = short;
+    }
+    open.retain(|_, own| !own.is_empty());
+    open
 }
 
 /// The surfaces of the junctions of a map as the plain look has them.

@@ -2,7 +2,7 @@
 
 ## Results
 
-Windows x64 on this machine, release build. Exported the five joined maps with terrain, embedded input files and mapped trees. No template trees in the measurements. The [size comparison](../../../docs/glb.md#editing-individual-objects) gives the cost per file and area. The five GLBs together grew from 678,117,236 to 1,455,828,036 bytes.
+Windows x64 on this machine, release build. Exported the five joined maps with terrain, embedded input files and mapped trees. No template trees in the measurements. The [size comparison](../../../../docs/glb.md#editing-individual-objects) gives the cost per file and area. The five GLBs together grew from 678,117,236 to 1,455,828,036 bytes.
 
 | Map | Objects | Buildings | Road and rail segments | Junctions | Piers |
 |---|---:|---:|---:|---:|---:|

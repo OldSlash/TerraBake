@@ -8,6 +8,9 @@ using System.Threading.Tasks;
 
 namespace TerraBake
 {
+    // The look of a GLB: one flat colour a surface, or one of the viewer's looks in its own materials.
+    public enum GlbStyle { Plain, Natural, Model }
+
     public struct GlbOptions
     {
         // Places in 16 bits: a smaller file, which only programs with KHR_mesh_quantization open.
@@ -18,6 +21,7 @@ namespace TerraBake
         public bool ShapesOnly;
         // Give each visible feature its own named object and mesh.
         public bool Editable;
+        public GlbStyle Style;
         // 0 for one per processor. The GLB does not depend on it.
         public int Threads;
     }
@@ -77,7 +81,8 @@ namespace TerraBake
             if (tbg_abi_version() != 1)
                 throw new NotSupportedException("Install terrabake_glb.dll from the same package as MapGlb.cs.");
             uint flags = (options.Small ? 1u : 0u) | (options.TemplateTrees ? 2u : 0u) |
-                (options.ShapesOnly ? 4u : 0u) | (options.Editable ? 8u : 0u);
+                (options.ShapesOnly ? 4u : 0u) | (options.Editable ? 8u : 0u) |
+                (options.Style == GlbStyle.Natural ? 16u : options.Style == GlbStyle.Model ? 32u : 0u);
             var export = new Pending();
             long submitted = 0;
             using (token.Register(() =>

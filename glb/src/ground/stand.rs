@@ -10,7 +10,13 @@ use super::{
 };
 use crate::{
     drape::Ground,
-    mesh::{Mesh, Object, Paint, Patch, Square},
+    looks::{
+        self, Skin,
+        land::{Cover, Spot},
+        pictures::Picture,
+    },
+    math,
+    mesh::{Mesh, Object, Paint, Patch, Square, WHITE},
     rules,
 };
 use std::collections::{BTreeMap, HashMap};
@@ -74,7 +80,68 @@ fn between(corners: &[Corner], p: [i64; 2]) -> f64 {
     rounded(height.clamp(low, high))
 }
 
+/// What a vertex is made for: the look, the kind whose texture runs along it, else `NONE`, and the skin.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Use {
+    look: u32,
+    chart: Kind,
+    skin: Skin,
+}
+
 impl Named<'_> {
+    /// How a triangle or a strip of a kind is drawn, painted with a look, its middle at `spot`.
+    fn used(&self, look: u32, kind: Kind, spot: impl FnOnce() -> Spot) -> Use {
+        let own = self.looks[look as usize];
+        let skin = match self.ground.land() {
+            Some(land) if own.cover != Cover::Flat => land.skin(own.cover, &spot()),
+            _ => own.skin,
+        };
+        let along = skin.picture().is_some_and(looks::runs_along);
+        let charted = along && kind != NONE && kind >= APART && self.outline(kind).chart.is_some();
+        Use {
+            look,
+            chart: if charted { kind } else { NONE },
+            skin,
+        }
+    }
+
+    /// A place on the ground, of which three are the corners of a triangle.
+    fn spot(&self, places: [([i64; 2], f64); 3], shore: usize) -> Spot {
+        let mean = |v: [f64; 3]| (v[0] + v[1] + v[2]) / 3.;
+        let at = [0, 1].map(|k| mean(places.map(|(p, _)| p[k] as f64 / PER_M)));
+        Spot {
+            at,
+            height: mean(places.map(|(_, h)| h)),
+            normal: self.ground.normal_at(at),
+            shore: shore > 1,
+        }
+    }
+
+    /// Where in its texture a place lies.
+    fn coord(&self, own: Use, at: [f64; 2]) -> Option<[f32; 2]> {
+        let picture = own.skin.picture()?;
+        if own.chart != NONE
+            && let Some(chart) = &self.outline(own.chart).chart
+        {
+            let [across, along] = chart.at(at);
+            return Some(looks::along(picture, across, 2. * chart.half, along));
+        }
+        if let Cover::Land(_, turn) = self.looks[own.look as usize].cover
+            && matches!(picture, Picture::Bays | Picture::Paving)
+        {
+            let (sin, cos) = math::sincos(f64::from(turn) * std::f64::consts::PI / 32.);
+            let [x, z] = [at[0], -at[1]];
+            let [u, v] = [x * cos + z * sin, z * cos - x * sin];
+            let size = if picture == Picture::Bays {
+                [5., 16.5]
+            } else {
+                [16., 16.]
+            };
+            return Some([(u / size[0]) as f32, (v / size[1]) as f32]);
+        }
+        Some(looks::on_plane(picture, at))
+    }
+
     fn face(&self, look: u32) -> u32 {
         let owner = self.looks[look as usize].object;
         self.separate
@@ -114,10 +181,10 @@ pub(super) struct Standing<'a> {
     named: &'a Named<'a>,
     from: [i64; 2],
     square: Square,
-    /// By look.
-    meshes: BTreeMap<u32, Mesh>,
-    /// The corners of the strips by look, place and height.
-    corners: HashMap<(u32, [i64; 2], u64), u32>,
+    /// By look and skin.
+    meshes: BTreeMap<(u32, Skin), Mesh>,
+    /// The corners of the strips by what they are made for, place and height.
+    corners: HashMap<(Use, [i64; 2], u64), u32>,
 }
 
 impl<'a> Standing<'a> {
@@ -142,19 +209,33 @@ impl<'a> Standing<'a> {
             .map(|(kind, corners)| (self.named.look(kind), kind, corners))
             .collect();
         triangles.sort_by_key(|t| t.0);
-        // of every point the vertex made last: its look, its height and its number
-        let mut last = vec![(u32::MAX, 0., 0); cut.points().len()];
+        // of every point the vertex made last: what for, its height and its number
+        let nothing = Use {
+            look: u32::MAX,
+            chart: NONE,
+            skin: Skin::Plain,
+        };
+        let mut last = vec![(nothing, 0., 0); cut.points().len()];
         for (look, kind, corners) in triangles {
+            let own = self.named.used(look, kind, || {
+                let shore = corners.iter().filter(|n| heights.shore(**n)).count();
+                let place = |n: u32| (self.place(cut.points()[n as usize]), heights.of(kind, n));
+                self.named.spot(corners.map(place), shore)
+            });
             let corners = corners.map(|n| {
                 let height = heights.of(kind, n);
                 let at = &mut last[n as usize];
-                if (at.0, at.1) != (look, height) {
+                if (at.0, at.1) != (own, height) {
                     let place = self.place(cut.points()[n as usize]);
-                    *at = (look, height, self.vertex(look, place, height));
+                    *at = (
+                        own,
+                        height,
+                        self.vertex(own, place, height, heights.shore(n)),
+                    );
                 }
                 at.2
             });
-            self.mesh(look).triangles.push(corners);
+            self.mesh(own).triangles.push(corners);
         }
         let mut rims = vec![];
         if self.named.ground.flat() {
@@ -195,24 +276,28 @@ impl<'a> Standing<'a> {
         }
         let gap = (0..2).map(|k| (right.0[k] - left.0[k]).abs());
         let gap = gap.fold(0., f64::max);
-        let look = match [r, l] {
+        // the look, and the kind it is of
+        let (look, kind) = match [r, l] {
             [Stand::Lying, Stand::Level] | [Stand::Level, Stand::Lying]
                 if gap >= rules::LEVEL_FACE_M =>
             {
                 let level = if r == Stand::Level { right } else { left };
-                self.named.face(self.named.look(level.1))
+                (self.named.face(self.named.look(level.1)), NONE)
             }
-            [Stand::Lying, Stand::Level] => self.named.look(left.1),
-            [Stand::Level, Stand::Lying] => self.named.look(right.1),
+            [Stand::Lying, Stand::Level] => (self.named.look(left.1), left.1),
+            [Stand::Level, Stand::Lying] => (self.named.look(right.1), right.1),
             // what is drawn earlier goes on under the other
-            _ => self.named.look(right.1.min(left.1)),
+            _ => {
+                let earlier = right.1.min(left.1);
+                (self.named.look(earlier), earlier)
+            }
         };
         if right.0[0] + right.0[1] <= left.0[0] + left.0[1] {
-            self.strip(look, ends, right.0, left.0);
+            self.strip((look, kind), ends, right.0, left.0);
         } else {
             let [a, b] = ends;
             let turned = |h: [f64; 2]| [h[1], h[0]];
-            self.strip(look, [b, a], turned(left.0), turned(right.0));
+            self.strip((look, kind), [b, a], turned(left.0), turned(right.0));
         }
     }
 
@@ -232,13 +317,14 @@ impl<'a> Standing<'a> {
             Look::BARE => opening.look,
             look => look,
         };
-        self.strip(look, ends, rims, [0, 1].map(|k| height[k].max(rims[k])));
+        let tops = [0, 1].map(|k| height[k].max(rims[k]));
+        self.strip((look, beside.1), ends, rims, tops);
         if !opening.floor.is_empty() {
             let floor = ends.map(|p| between(&opening.floor, p));
             let [a, b] = ends;
             // seen from what lies beside it
             self.strip(
-                named.face(opening.look),
+                (named.face(opening.look), NONE),
                 [b, a],
                 [height[1], height[0]],
                 [floor[1].max(height[1]), floor[0].max(height[0])],
@@ -247,22 +333,26 @@ impl<'a> Standing<'a> {
     }
 
     /// An upright strip over an edge that runs to the right for who looks at it.
-    fn strip(&mut self, look: u32, ends: Ends, low: [f64; 2], high: [f64; 2]) {
+    fn strip(&mut self, (look, kind): (u32, Kind), ends: Ends, low: [f64; 2], high: [f64; 2]) {
         if low == high {
             return;
         }
+        let own = self.named.used(look, kind, || {
+            let [a, b] = [0, 1].map(|k| (ends[k], low[k]));
+            self.named.spot([a, b, a], 0)
+        });
         let mut corner = |k: usize, height: f64| {
-            let key = (look, ends[k], height.to_bits());
+            let key = (own, ends[k], height.to_bits());
             let known = self.corners.get(&key).copied();
             known.unwrap_or_else(|| {
-                let made = self.vertex(look, ends[k], height);
+                let made = self.vertex(own, ends[k], height, false);
                 self.corners.insert(key, made);
                 made
             })
         };
         let foot = [0, 1].map(|k| corner(k, low[k]));
         let top = [0, 1].map(|k| (high[k] != low[k]).then(|| corner(k, high[k])));
-        let triangles = &mut self.mesh(look).triangles;
+        let triangles = &mut self.mesh(own).triangles;
         if let Some(b) = top[1] {
             triangles.push([foot[0], foot[1], b]);
         }
@@ -279,11 +369,23 @@ impl<'a> Standing<'a> {
             meshes,
             ..
         } = self;
-        let one = |(n, mesh): (u32, Mesh)| {
+        let one = |((n, skin), mesh): ((u32, Skin), Mesh)| {
             let look = named.looks[n as usize];
-            let paint = Paint {
-                colour: rules::shown(look.colour, 1., look.palette),
-                unlit: look.unlit,
+            let paint = match named.ground.land() {
+                None => Paint {
+                    colour: rules::shown(look.colour, 1., look.palette),
+                    unlit: look.unlit,
+                    ..Paint::default()
+                },
+                Some(_) => Paint {
+                    colour: if look.cover == Cover::Flat {
+                        look.colour
+                    } else {
+                        WHITE
+                    },
+                    unlit: true,
+                    skin,
+                },
             };
             let patch = Patch {
                 object: look.object,
@@ -301,26 +403,55 @@ impl<'a> Standing<'a> {
         [0, 1].map(|k| self.from[k] + i64::from(p[k]))
     }
 
-    fn mesh(&mut self, look: u32) -> &mut Mesh {
-        let shaded = self.named.looks[look as usize].shaded && !self.named.ground.flat();
-        self.meshes.entry(look).or_insert_with(|| Mesh {
+    fn mesh(&mut self, own: Use) -> &mut Mesh {
+        let look = self.named.looks[own.look as usize];
+        let ground = self.named.ground;
+        let covers = look.cover != Cover::Flat;
+        let (shaded, smooth) = match ground.land() {
+            None => (look.shaded && !ground.flat(), false),
+            Some(_) => (covers, covers && !ground.flat()),
+        };
+        let entry = self.meshes.entry((own.look, own.skin));
+        entry.or_insert_with(|| Mesh {
             shades: shaded.then(Vec::new),
+            coords: own.skin.picture().map(|_| vec![]),
+            normals: smooth.then(Vec::new),
             ..Mesh::default()
         })
     }
 
-    fn vertex(&mut self, number: u32, place: [i64; 2], height: f64) -> u32 {
-        let [x, y] = place.map(|v| v as f64 / PER_M);
-        let (looks, ground) = (self.named.looks, self.named.ground);
-        let mesh = self.mesh(number);
+    fn vertex(&mut self, own: Use, place: [i64; 2], height: f64, shore: bool) -> u32 {
+        let at = place.map(|v| v as f64 / PER_M);
+        let (named, ground) = (self.named, self.named.ground);
+        let look = named.looks[own.look as usize];
+        let coord = named.coord(own, at);
+        let mesh = self.mesh(own);
+        let [x, y] = at;
         mesh.places.push([x, height, 0. - y]);
+        if let (Some(coords), Some(coord)) = (&mut mesh.coords, coord) {
+            coords.push(coord);
+        }
+        let normal = ground.land().map(|_| ground.normal_at(at));
+        if let (Some(normals), Some([east, north, up])) = (&mut mesh.normals, normal) {
+            // water lies level
+            normals.push(match look.cover.wet() {
+                true => [0., 1., 0.],
+                false => [east as f32, up as f32, (0. - north) as f32],
+            });
+        }
         if let Some(shades) = &mut mesh.shades {
-            let look = looks[number as usize];
-            shades.push(rules::shown(
-                look.colour,
-                ground.shade_at([x, y]),
-                look.palette,
-            ));
+            shades.push(match (ground.land(), normal) {
+                (Some(land), Some(normal)) => {
+                    let spot = Spot {
+                        at,
+                        height,
+                        normal,
+                        shore,
+                    };
+                    land.colour(look.cover, own.skin, &spot)
+                }
+                _ => rules::shown(look.colour, ground.shade_at(at), look.palette),
+            });
         }
         mesh.places.len() as u32 - 1
     }
@@ -335,6 +466,8 @@ struct Heights<'a> {
     lying: Vec<f64>,
     /// Of level pieces where they take another's height.
     moved: HashMap<(u32, Kind), f64>,
+    /// Of a look: which points lie between water and land.
+    shores: Vec<bool>,
 }
 
 impl<'a> Heights<'a> {
@@ -346,7 +479,18 @@ impl<'a> Heights<'a> {
             lying: vec![0.; places.len()],
             places,
             moved: HashMap::new(),
+            shores: vec![],
         };
+        if named.ground.land().is_some() {
+            let wet = |kind: Kind| named.looks[named.look(kind) as usize].cover.wet();
+            out.shores = vec![false; out.places.len()];
+            for e in cut.edges() {
+                if e.below != NONE && e.above != NONE && wet(e.below) != wet(e.above) {
+                    out.shores[e.a as usize] = true;
+                    out.shores[e.b as usize] = true;
+                }
+            }
+        }
         if named.ground.flat() {
             return out;
         }
@@ -383,6 +527,10 @@ impl<'a> Heights<'a> {
             }
         }
         out
+    }
+
+    fn shore(&self, point: u32) -> bool {
+        self.shores.get(point as usize).is_some_and(|shore| *shore)
     }
 
     fn of(&self, kind: Kind, point: u32) -> f64 {

@@ -70,6 +70,12 @@ class GlbSmoke
 
         var editable = await GlbExporter.ExportAsync(city, terrain, new GlbOptions { Editable = true, ShapesOnly = true });
         Check(editable.Report.Contains("\"from_features\""), "Editable objects in the report");
+        foreach (var style in new[] { GlbStyle.Natural, GlbStyle.Model })
+        {
+            var look = await GlbExporter.ExportAsync(city, terrain, new GlbOptions { Style = style, ShapesOnly = true });
+            var name = "\"style\":\"" + style.ToString().ToLowerInvariant() + "\"";
+            Check(look.Report.Contains(name), "The look in the report");
+        }
 
         string other = await Refused(city, File.ReadAllBytes(args[2]));
         Check(other.Contains("another area"), other);

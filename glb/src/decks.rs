@@ -9,6 +9,7 @@ use crate::{
     joints::{Climb, Cover, Cut, Joints, Look, Only, on_border},
     junctions::Crossings,
     lines::{self, Clearance, Stretch, along_line, measured, miters, stations, stretches},
+    looks::{self, Bearer, Dress},
     mesh::{Mesh, Object, Paint, Patch, Square, square_of},
     net::{Line, Mode, Net, P, State, between, midway},
     piers::{self, Around, Pier, Shape},
@@ -31,13 +32,42 @@ const OUTLINE_LOW_M: f64 = 1.05;
 #[derive(Default)]
 struct Sheets {
     object: Object,
+    /// The look, and who runs on what is drawn.
+    dress: Dress,
+    bearer: Bearer,
     sheets: BTreeMap<(Object, Square, Paint), Sheet>,
 }
 #[derive(Default)]
 struct Sheet {
     mesh: Mesh,
-    known: HashMap<[u64; 3], u32>,
+    known: HashMap<([u64; 3], [u32; 2]), u32>,
 }
+
+/// What a face is painted with.
+#[derive(Clone, Copy)]
+enum Coat {
+    /// A part of the body, by its colour in the plain look.
+    Part([u8; 3]),
+    /// The surface people and trains go on, so many metres wide.
+    Way(Paint, f64),
+}
+impl From<[u8; 3]> for Coat {
+    fn from(colour: [u8; 3]) -> Coat {
+        Coat::Part(colour)
+    }
+}
+impl Coat {
+    /// Of the sides of a surface: its colour without what is painted on it.
+    fn side(self) -> Coat {
+        match self {
+            Coat::Way(paint, wide) => Coat::Way(looks::untextured(paint), wide),
+            part => part,
+        }
+    }
+}
+
+/// Where a corner of a surface lies on its way: how far across from its right edge, 0 to 1, and along in metres.
+type OnWay = [f64; 2];
 
 /// A place: east, north, height.
 type Place = [f64; 3];
@@ -50,7 +80,7 @@ enum Seen {
 }
 
 impl Sheets {
-    fn face(&mut self, square: Square, colour: [u8; 3], corners: [Place; 3]) {
+    fn face(&mut self, square: Square, coat: Coat, corners: [Place; 3], on: Option<[OnWay; 3]>) {
         // no face where it has no area, as at the foot of a ramp
         let [u, v] = [1, 2].map(|k| [0, 1, 2].map(|c| corners[k][c] - corners[0][c]));
         if [(0, 1), (1, 2), (2, 0)]
@@ -59,16 +89,29 @@ impl Sheets {
         {
             return;
         }
-        let paint = Paint {
-            colour,
-            unlit: false,
+        let (paint, wide) = match coat {
+            Coat::Part(colour) => (self.dress.part(colour, self.bearer), 0.),
+            Coat::Way(paint, wide) => (paint, wide),
         };
+        let picture = paint.skin.picture();
         let Sheet { mesh, known } = self.sheets.entry((self.object, square, paint)).or_default();
-        let triangle = corners.map(|[east, north, up]| {
+        let triangle = [0, 1, 2].map(|k| {
+            let [east, north, up] = corners[k];
+            let coord = picture.map(|picture| match on {
+                Some(on) => looks::along(picture, on[k][0], wide, on[k][1]),
+                None => looks::on_plane(picture, [east, north]),
+            });
             // + 0.: the two zeros are one place
             let place = [east + 0., up + 0., 0. - north];
-            *known.entry(place.map(f64::to_bits)).or_insert_with(|| {
+            let key = (
+                place.map(f64::to_bits),
+                coord.unwrap_or_default().map(f32::to_bits),
+            );
+            *known.entry(key).or_insert_with(|| {
                 mesh.places.push(place);
+                if let Some(coord) = coord {
+                    mesh.coords.get_or_insert_default().push(coord);
+                }
                 (mesh.places.len() - 1) as u32
             })
         });
@@ -76,34 +119,43 @@ impl Sheets {
     }
 
     /// A triangle seen from above or from below; in a sharp bend it is turned over.
-    fn floor(&mut self, square: Square, colour: [u8; 3], [a, b, c]: [Place; 3], seen: Seen) {
+    fn floor(
+        &mut self,
+        square: Square,
+        coat: impl Into<Coat>,
+        [a, b, c]: [Place; 3],
+        on: Option<[OnWay; 3]>,
+        seen: Seen,
+    ) {
         let turn = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-        let corners = if (turn >= 0.) == (seen == Seen::Above) {
-            [a, b, c]
+        let (corners, on) = if (turn >= 0.) == (seen == Seen::Above) {
+            ([a, b, c], on)
         } else {
-            [b, a, c]
+            ([b, a, c], on.map(|[a, b, c]| [b, a, c]))
         };
-        self.face(square, colour, corners);
+        self.face(square, coat.into(), corners, on);
     }
 
     /// A triangle seen from the side that `out` points to: east, north, up.
-    fn seen(&mut self, square: Square, colour: [u8; 3], [a, b, c]: [Place; 3], out: Place) {
+    fn seen(&mut self, square: Square, coat: impl Into<Coat>, [a, b, c]: [Place; 3], out: Place) {
         let [u, v] = [b, c].map(|p| [0, 1, 2].map(|k| p[k] - a[k]));
         let normal = [(1, 2), (2, 0), (0, 1)].map(|(p, q)| u[p] * v[q] - u[q] * v[p]);
         let toward = (0..3).map(|k| normal[k] * out[k]).sum::<f64>();
         let corners = if toward < 0. { [b, a, c] } else { [a, b, c] };
-        self.face(square, colour, corners);
+        self.face(square, coat.into(), corners, None);
     }
 
     /// An upright sheet between two places, each with a lower and an upper height, seen from the side that
     /// `from` points to.
-    fn wall(&mut self, square: Square, colour: [u8; 3], ends: [(P, [f64; 2]); 2], from: P) {
+    fn wall(&mut self, square: Square, coat: impl Into<Coat>, ends: [(P, [f64; 2]); 2], from: P) {
+        let coat = coat.into().side();
         let [(p, _), (q, _)] = ends;
         let behind = (q[1] - p[1]) * from[0] - (q[0] - p[0]) * from[1] < 0.;
         let [[a0, b0], [a1, b1]] =
             ends.map(|([east, north], heights)| heights.map(|up| [east, north, up]));
         for [p, q, r] in [[a0, a1, b0], [b0, a1, b1]] {
-            self.face(square, colour, if behind { [q, p, r] } else { [p, q, r] });
+            let corners = if behind { [q, p, r] } else { [p, q, r] };
+            self.face(square, coat, corners, None);
         }
     }
 
@@ -155,8 +207,8 @@ struct Strip {
 }
 
 /// A face of a strip as a surface: its corners with the height over the ground's line and the height of
-/// that, and the edge it lies beside.
-type Facet = ([(P, f64, f64); 3], usize);
+/// that, the edge it lies beside, and where its corners lie on the way.
+type Facet = ([(P, f64, f64); 3], usize, [OnWay; 3]);
 
 impl Strip {
     /// The triangles of the surface of the strip.
@@ -176,14 +228,21 @@ impl Strip {
         let mut out = vec![];
         for k in 0..n - 1 {
             let ([l0, r0], [l1, r1]) = (own(k), own(k + 1));
-            out.extend([([l0, r0, l1], k), ([r0, r1, l1], k)]);
+            let [s0, s1] = [k, k + 1].map(|k| self.sections[k].s);
+            let on = [
+                [[1., s0], [0., s0], [1., s1]],
+                [[0., s0], [0., s1], [1., s1]],
+            ];
+            out.extend([([l0, r0, l1], k, on[0]), ([r0, r1, l1], k, on[1])]);
         }
         for (end, narrow, next, edge) in [(0, 0, 1, 0), (1, n - 1, n - 2, n - 2)] {
             let section = &self.sections[narrow];
             let corner = |side: usize| (section.at[side], section.up[side], section.base);
             if self.core[end].is_some() {
                 for side in 0..2 {
-                    out.push(([corner(side), own(narrow)[side], own(next)[side]], edge));
+                    let across = 1. - side as f64;
+                    let on = [narrow, narrow, next].map(|k| [across, self.sections[k].s]);
+                    out.push(([corner(side), own(narrow)[side], own(next)[side]], edge, on));
                 }
             }
             let mut lip: Vec<_> = self.lip[end]
@@ -197,7 +256,7 @@ impl Strip {
             if !self.lip[end].is_empty() {
                 out.extend(
                     lip.windows(2)
-                        .map(|pair| ([corner(0), pair[0], pair[1]], edge)),
+                        .map(|pair| ([corner(0), pair[0], pair[1]], edge, [[0.1, section.s]; 3])),
                 );
             }
         }
@@ -302,11 +361,12 @@ struct Body<'a> {
 }
 impl Body<'_> {
     /// A surface as wide as the stretch.
-    fn floor(&mut self, colour: [u8; 3], up: impl Fn(f64) -> f64, seen: Seen) {
-        for (corners, edge) in self.strip.facets() {
+    fn floor(&mut self, coat: impl Into<Coat>, up: impl Fn(f64) -> f64, seen: Seen) {
+        let coat = coat.into();
+        for (corners, edge, on) in self.strip.facets() {
             let corners = corners.map(|([x, y], z, base)| [x, y, up(z) + base]);
             self.sheets
-                .floor(self.strip.square(edge), colour, corners, seen);
+                .floor(self.strip.square(edge), coat, corners, Some(on), seen);
         }
     }
 
@@ -314,12 +374,13 @@ impl Body<'_> {
     /// from the middle; but where another way comes in: `gaps`, from where to where along the stretch.
     fn wall(
         &mut self,
-        colour: [u8; 3],
+        coat: impl Into<Coat>,
         side: usize,
         inward: bool,
         heights: impl Fn(f64) -> [f64; 2],
         gaps: &[[f64; 2]],
     ) {
+        let coat = coat.into();
         let sections = &self.strip.sections;
         let end = sections[sections.len() - 1].s;
         let mut gaps = gaps.to_vec();
@@ -332,7 +393,7 @@ impl Body<'_> {
             if whole {
                 for k in 0..sections.len() - 1 {
                     self.piece(
-                        colour,
+                        coat,
                         side,
                         inward,
                         &heights,
@@ -349,7 +410,7 @@ impl Body<'_> {
                 let (last, until) = self.section_at(to);
                 for (n, (k, own)) in at.iter().enumerate() {
                     let (_, next) = at.get(n + 1).copied().unwrap_or((last, until));
-                    self.piece(colour, side, inward, &heights, *k, [*own, next]);
+                    self.piece(coat, side, inward, &heights, *k, [*own, next]);
                 }
             }
             from = from.max(b);
@@ -375,7 +436,7 @@ impl Body<'_> {
 
     fn piece(
         &mut self,
-        colour: [u8; 3],
+        coat: Coat,
         side: usize,
         inward: bool,
         heights: &impl Fn(f64) -> [f64; 2],
@@ -391,15 +452,14 @@ impl Body<'_> {
             [dy, -dx]
         };
         let ends = ends.map(|own| (own.at[side], heights(own.up[side]).map(|up| up + own.base)));
-        self.sheets
-            .wall(self.strip.square(edge), colour, ends, from);
+        self.sheets.wall(self.strip.square(edge), coat, ends, from);
     }
 
     /// An upright sheet across the way at its first or its last section, between two places of it, each with
     /// its height; seen from beyond the end or, `inward`, from the stretch.
     fn across(
         &mut self,
-        colour: [u8; 3],
+        coat: impl Into<Coat>,
         end: usize,
         inward: bool,
         places: [(P, f64); 2],
@@ -415,8 +475,7 @@ impl Body<'_> {
             along.map(|v| -v)
         };
         let ends = places.map(|(p, up)| (p, heights(up).map(|up| up + base)));
-        self.sheets
-            .wall(self.strip.square(edge), colour, ends, from);
+        self.sheets.wall(self.strip.square(edge), coat, ends, from);
     }
 
     /// The corners of an end with their heights.
@@ -1024,7 +1083,7 @@ fn open(strip: &Strip, ground: &Ground, object: Object, out: &mut Openings) {
         }
     }
     // the wedges and what lies between an end and the edge it meets
-    for (corners, _) in strip.facets().into_iter().skip(2 * (n - 1)) {
+    for (corners, ..) in strip.facets().into_iter().skip(2 * (n - 1)) {
         if corners.iter().all(|(_, up, _)| *up <= 0.) {
             let corners = corners.map(|(p, up, base)| (p, [base, up + base]));
             lines::triangle(corners).into_iter().for_each(&mut put);
@@ -1061,12 +1120,17 @@ impl Drawer<'_> {
             .enumerate()
         {
             self.sheets.object = city.object(Object::Generated("crossing", index));
+            self.sheets.bearer = Bearer::Road;
             let way = if paved {
                 rules::way_of(1, rules::FOOTWAY)
             } else {
                 self.net.lines[line].way
             };
-            let colour = rules::bridge_tint(way.colour);
+            let plain = Paint {
+                colour: rules::bridge_tint(way.colour),
+                ..Paint::default()
+            };
+            let top = Coat::Way(self.sheets.dress.crossing(&way, plain), 0.);
             let place = |n: usize, by: f64| -> Place {
                 let [x, y, up] = surface.places[n];
                 [x, y, up + by]
@@ -1074,9 +1138,15 @@ impl Drawer<'_> {
             for corners in &surface.index {
                 let square = square_of([place(corners[0], 0.)[0], place(corners[0], 0.)[1]]);
                 let sheets = &mut self.sheets;
-                sheets.floor(square, colour, corners.map(|n| place(n, 0.)), Seen::Above);
+                sheets.floor(
+                    square,
+                    top,
+                    corners.map(|n| place(n, 0.)),
+                    None,
+                    Seen::Above,
+                );
                 let under = corners.map(|n| place(n, -thick));
-                sheets.floor(square, rules::CONCRETE, under, Seen::Below);
+                sheets.floor(square, rules::CONCRETE, under, None, Seen::Below);
             }
             for (line, bare) in &surface.sides {
                 self.decks.push(piers::Deck {
@@ -1243,6 +1313,23 @@ impl Drawer<'_> {
         }
     }
 
+    /// What a stretch is painted with, from above; `deck`: as a bridge.
+    fn surface(&self, line: &Line, stretch: &Stretch, deck: bool) -> Coat {
+        let colour = if deck {
+            rules::bridge_tint(line.way.colour)
+        } else {
+            line.way.colour
+        };
+        let plain = Paint {
+            colour,
+            ..Paint::default()
+        };
+        let half = line.half(&stretch.state);
+        let dress = &self.sheets.dress;
+        let paint = dress.way(&line.way, line.rail(), line.oneway, half, plain);
+        Coat::Way(paint, 2. * half)
+    }
+
     /// A deck, open below or on sides down to the ground.
     fn raised(
         &mut self,
@@ -1265,11 +1352,7 @@ impl Drawer<'_> {
             seen.iter().collect()
         };
         let covered_on = |side: usize| covered.iter().map(move |[p, q]| [p[side], q[side]]);
-        let top = if bridge {
-            rules::bridge_tint(line.way.colour)
-        } else {
-            line.way.colour
-        };
+        let top = self.surface(line, stretch, bridge);
         // a walk lies on what it crosses in one plane, and tracks over the surface of a crossing
         let over = match line.way.name {
             _ if !bridge => 0.,
@@ -1393,11 +1476,12 @@ impl Drawer<'_> {
         gaps: &Gaps,
     ) {
         let net = self.net;
+        let top = self.surface(line, stretch, false);
         let mut body = Body {
             sheets: &mut self.sheets,
             strip,
         };
-        body.floor(line.way.colour, |up| up, Seen::Above);
+        body.floor(top, |up| up, Seen::Above);
         for (side, gaps) in gaps.iter().enumerate() {
             body.wall(rules::TRENCH, side, true, |up| [up.min(0.), 0.], gaps);
         }
@@ -1546,7 +1630,10 @@ pub fn layers(
         joints,
         floors,
         thickness: Thickness::new(city),
-        sheets: Sheets::default(),
+        sheets: Sheets {
+            dress: *ground.dress(),
+            ..Sheets::default()
+        },
         openings: vec![],
         decks: vec![],
     };
@@ -1558,6 +1645,7 @@ pub fn layers(
         }
         if !line.flat {
             drawer.sheets.object = city.object(Object::Row(line.number));
+            drawer.sheets.bearer = Bearer::of(&line.way, line.rail());
             for part in line.parts.clone() {
                 drawer.part(number, part);
             }
@@ -1570,6 +1658,7 @@ pub fn layers(
         decks,
         ..
     } = drawer;
+    sheets.bearer = Bearer::Road;
     if !decks.is_empty() {
         let ways = Clearance::new(lines::pieces(net, piers::CLEAR_M), 50.);
         let ribbons = lines::pieces(net, 0.);

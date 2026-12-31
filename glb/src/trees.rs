@@ -16,6 +16,7 @@ use crate::{
     joints::Look,
     junctions,
     lines::Clearance,
+    looks::trees as looks,
     math,
     mesh::{Copies, Mesh, Paint},
     net::{P, hypot},
@@ -28,12 +29,34 @@ use terrabake_reader::{Q, Row};
 
 /// The mapped trees, all of one size; the file states none.
 pub fn mapped(city: &City, ground: &Ground) -> Layer {
-    let trees = city.layer("trees").filter_map(|row| row.points().next());
-    let places: Vec<_> = trees.map(|q| (stand(city, ground, q), 0., 1.)).collect();
+    let rows = city.layer("trees");
+    let trees = rows.filter_map(|row| row.points().next().map(|q| (row, q)));
+    let places: Vec<_> = trees
+        .map(|(_, q)| (stand(city, ground, q), 0., 1.))
+        .collect();
+    let drawn = places.len();
+    let copies = if ground.dress().plain() {
+        copies(places)
+    } else {
+        let rows = city.layer("trees");
+        let trees = rows.filter_map(|row| row.points().next().map(|q| (row, q)));
+        // the number of a tree is that of the place it is mapped at
+        let from = |row: &Row, q: Q| match row.mapped {
+            Some(by) => [0, 1].map(|k| q[k] + by[k]),
+            None => q,
+        };
+        let trees = trees.map(|(row, q)| looks::Tree {
+            at: stand(city, ground, q),
+            seed: seed(from(row, q)),
+            mapped: true,
+            place: q.map(|v| f64::from(v) * city.unit),
+        });
+        dressed(ground, trees)
+    };
     Layer {
         name: "trees",
-        drawn: places.len(),
-        copies: copies(places),
+        drawn,
+        copies,
         ..Layer::default()
     }
 }
@@ -276,17 +299,33 @@ const RING: usize = 16;
 
 /// The template trees of the forests.
 pub fn template(city: &City, paved: &Paved, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
-    let places: Vec<_> = place(city, paved, cancel)?
-        .into_iter()
-        .map(|tree| (stand(city, ground, tree.at), 0., tree.size))
-        .collect();
-    let drawn = places.len();
+    let trees = place(city, paved, cancel)?;
+    let drawn = trees.len();
+    let copies = if ground.dress().plain() {
+        let places = trees.into_iter();
+        let places = places.map(|tree| (stand(city, ground, tree.at), 0., tree.size));
+        copies(places.collect())
+    } else {
+        let trees = trees.into_iter().map(|tree| looks::Tree {
+            at: stand(city, ground, tree.at),
+            seed: seed(tree.at),
+            mapped: false,
+            place: tree.at.map(|v| f64::from(v) * city.unit),
+        });
+        dressed(ground, trees)
+    };
     Ok(Layer {
         name: "template_trees",
-        copies: copies(places),
+        copies,
         drawn,
         ..Layer::default()
     })
+}
+
+/// The trees of a look.
+fn dressed(ground: &Ground, trees: impl Iterator<Item = looks::Tree>) -> Vec<Copies> {
+    let dress = ground.dress();
+    looks::copies(dress.style, dress.high, trees)
 }
 
 fn stand(city: &City, ground: &Ground, q: Q) -> [f64; 3] {
@@ -301,7 +340,7 @@ fn copies(places: Vec<([f64; 3], f64, f64)>) -> Vec<Copies> {
     // the mesh has a colour at every corner
     let paint = Paint {
         colour: [255; 3],
-        unlit: false,
+        ..Paint::default()
     };
     vec![Copies {
         mesh: Arc::new(tree()),
@@ -345,6 +384,7 @@ pub fn tree() -> Mesh {
         places,
         triangles,
         shades: Some(shades),
+        ..Mesh::default()
     }
 }
 
@@ -393,7 +433,7 @@ pub fn place(city: &City, paved: &Paved, cancel: &Cancel) -> Result<Vec<Tree>> {
     Ok(trees.into_iter().map(|(_, tree)| tree).collect())
 }
 
-fn mix32(mut h: u32) -> u32 {
+pub(crate) fn mix32(mut h: u32) -> u32 {
     h ^= h >> 16;
     h = h.wrapping_mul(0x85eb_ca6b);
     h ^= h >> 13;

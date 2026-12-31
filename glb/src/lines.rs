@@ -3,10 +3,11 @@
 use crate::{
     Cancel, City,
     drape::Ground,
-    ground::Area,
+    ground::{Area, Chart},
     in_order,
     joints::{Corners, Cut, Joints, LEAST_M, Look, Only, is_round, way::round_end},
     junctions,
+    looks::Style,
     mesh::Paint,
     net::{Mode, Net, P, State, half_width, hypot, midway, of_data, states},
     roads::Roads,
@@ -730,11 +731,15 @@ pub struct Ribbon {
     pub feature: usize,
     /// In the viewer's drawing order (`rules::order`).
     pub order: u32,
-    pub colour: rules::Colour,
+    pub paint: Paint,
     pub left: Vec<P>,
     pub right: Vec<P>,
     pub heights: [Vec<f64>; 2],
     pub wide: [Option<[P; 2]>; 2],
+    /// Half its width in metres.
+    pub half: f64,
+    /// Where it has no lane lines, in metres along it, and its paint there.
+    pub unlined: (Vec<[f64; 2]>, Paint),
 }
 
 impl Ribbon {
@@ -765,31 +770,83 @@ impl Ribbon {
     /// What it covers. On a flat map it is one area, or the pieces that a sharp bend folds; on terrain a piece
     /// between two cross-sections each, with the heights of its corners.
     fn areas(&self, flat: bool) -> Vec<Area> {
-        let area = |(ring, heights): (Vec<P>, Vec<f64>)| Area {
+        let area = |(ring, heights): (Vec<P>, Vec<f64>), chart: Option<Chart>, k: usize| Area {
             layer: "segments",
             object: crate::mesh::Object::Row(self.feature),
             order: self.order,
-            paint: Paint {
-                colour: self.colour,
-                unlit: true,
-            },
+            paint: self.paint_at(k),
             rings: vec![ring],
             heights: if flat { vec![] } else { heights },
+            chart,
         };
-        let wedges = self.wedges().into_iter().filter_map(triangle);
-        if flat {
+        // a texture runs along the way, piece by piece
+        let painted = self.paint.skin.picture().is_some();
+        let along = self.along();
+        let chart = |k: usize| painted.then(|| self.chart(k, along[k])).flatten();
+        let count = self.left.len();
+        let ends = self.wedges().into_iter().enumerate();
+        let wedges = ends.filter_map(|(n, wedge)| {
+            let k = if n < 2 && self.wide[0].is_some() {
+                0
+            } else {
+                count - 2
+            };
+            Some(area(triangle(wedge)?, chart(k), k))
+        });
+        if flat && !painted {
             let rings = outline_of(&self.left, &self.right);
             let strip = rings.into_iter().map(|ring| (ring, vec![]));
-            return strip.chain(wedges).map(area).collect();
+            return strip.map(|own| area(own, None, 0)).chain(wedges).collect();
         }
-        let strip = (0..self.left.len() - 1).flat_map(|k| {
+        let strip = (0..count - 1).flat_map(|k| {
             let ends = [k, k + 1];
-            between(
+            let pieces = between(
                 ends.map(|k| (self.left[k], self.heights[0][k])),
                 ends.map(|k| (self.right[k], self.heights[1][k])),
-            )
+            );
+            pieces
+                .into_iter()
+                .map(move |own| (own, k))
+                .collect::<Vec<_>>()
         });
-        strip.chain(wedges).map(area).collect()
+        let strip = strip.map(|(own, k)| area(own, chart(k), k));
+        strip.chain(wedges).collect()
+    }
+
+    /// Its paint from a cross-section to the next.
+    fn paint_at(&self, k: usize) -> Paint {
+        let (none, bare) = &self.unlined;
+        if none.is_empty() {
+            return self.paint;
+        }
+        let along = self.along();
+        let middle = (along[k] + along[k + 1]) / 2.;
+        match none.iter().any(|[a, b]| (*a..*b).contains(&middle)) {
+            true => *bare,
+            false => self.paint,
+        }
+    }
+
+    /// How far along the middle every cross-section lies.
+    fn along(&self) -> Vec<f64> {
+        let middle = |k: usize| midway(self.left[k], self.right[k], 0.5);
+        let mut out = vec![0.; self.left.len()];
+        for k in 1..out.len() {
+            out[k] = out[k - 1] + length(way(middle(k - 1), middle(k)));
+        }
+        out
+    }
+
+    /// How a texture lies on the piece from a cross-section to the next, `s` metres along; none where that has no length.
+    fn chart(&self, k: usize, s: f64) -> Option<Chart> {
+        let [a, b] = [k, k + 1].map(|k| midway(self.left[k], self.right[k], 0.5));
+        let long = length(way(a, b));
+        (long > 1e-6).then(|| Chart {
+            from: a,
+            way: way(a, b).map(|v| v / long),
+            s,
+            half: self.half,
+        })
     }
 }
 
@@ -838,6 +895,7 @@ fn ribbon(
     part: usize,
     stretch: &Stretch,
     ground: &Ground,
+    unlined: &HashMap<usize, Vec<[f64; 2]>>,
 ) -> Ribbon {
     let net = &roads.net;
     let own = &net.lines[line];
@@ -953,14 +1011,26 @@ fn ribbon(
         }
     }
     let [left, right] = edges;
+    let dress = ground.dress();
+    let plain = Paint {
+        colour: own.way.colour,
+        unlit: true,
+        ..Paint::default()
+    };
+    // told from the start of the stretch
+    let from = net.length(net.parts[part].vertices.start, stretch.from);
+    let none = unlined.get(&part).into_iter().flatten();
+    let none = none.map(|gap| gap.map(|s| s - from)).collect();
     Ribbon {
         feature: own.number,
         order: rules::order::ribbon(stretch.state.order, own.way.rank),
-        colour: own.way.colour,
+        paint: dress.way(&own.way, own.rail(), own.oneway, half, plain),
         left,
         right,
         heights: both,
         wide,
+        half,
+        unlined: (none, dress.crossing(&own.way, plain)),
     }
 }
 
@@ -1015,6 +1085,10 @@ pub fn strips(
         .map(|from| from..(from + 4096).min(count))
         .collect();
     let paved = junctions::paved(roads);
+    let unlined = match ground.dress().style {
+        Style::Natural => junctions::unlined(roads),
+        _ => HashMap::new(),
+    };
     let found = in_order(&shares, threads, cancel, |share| {
         let mut joints = Joints::new(net, &roads.table, &roads.looks, None, Only::Lying);
         joints.paved = Some(&paved);
@@ -1023,7 +1097,15 @@ pub fn strips(
             for part in net.lines[line].parts.clone() {
                 for stretch in stretches(net, part, |_| false) {
                     if stretch.mode == Mode::Ground && !stretch.state.hidden() {
-                        out.push(ribbon(roads, &mut joints, line, part, &stretch, ground));
+                        out.push(ribbon(
+                            roads,
+                            &mut joints,
+                            line,
+                            part,
+                            &stretch,
+                            ground,
+                            &unlined,
+                        ));
                     }
                 }
             }

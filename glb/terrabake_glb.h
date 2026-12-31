@@ -13,6 +13,9 @@ uint32_t tbg_abi_version(void);
 #define TBG_TEMPLATE_TREES 2u /* the template trees of forests, which no file stores */
 #define TBG_SHAPES_ONLY 4u    /* without the city file and the terrain file inside */
 #define TBG_EDITABLE 8u       /* a separate named mesh per visible feature */
+/* One of the viewer's looks in the file's own materials, for the plain one; both at once end the job. */
+#define TBG_NATURAL 16u       /* daylight: windows, lane lines, rock, foliage */
+#define TBG_MODEL 32u         /* an architectural model of card and wood */
 
 /* What a job gives, by tbg_size and tbg_copy. A part a job does not have has no bytes: the
  * message is there only after a failure or a cancel, all others only after status 1. All texts

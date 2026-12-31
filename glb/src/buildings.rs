@@ -7,11 +7,17 @@ use crate::{
     drape::Ground,
     in_order,
     lines::Clearance,
+    looks::{
+        Skin, Style,
+        fronts::{self, Skins},
+        houses::{self, Facts},
+    },
     mesh::{Mesh, Object, Paint, Patch, Square, square_of},
     net::{P, round},
     outline::{self, Failed},
     rules::{self, house as rule},
     sections::{self, Ring},
+    water::Areas,
 };
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -21,6 +27,7 @@ use terrabake_reader::{OVER_HALL, Row};
 const PAINT: Paint = Paint {
     colour: [255; 3],
     unlit: false,
+    skin: Skin::Plain,
 };
 const DECIMETRES: f64 = 10.;
 
@@ -49,11 +56,22 @@ pub fn layer(city: &City, decks: &Clearance, ground: &Ground, cancel: &Cancel) -
         .into_iter()
         .map(|([j, i], rows)| ([i, j], rows))
         .collect();
+    let water = (!ground.dress().plain())
+        .then(|| Areas::water(city))
+        .flatten();
     let parts = in_order(&squares, city.threads, cancel, |(square, rows)| {
         let mut houses = Houses::default();
         let mut left_out: Vec<Failed> = vec![];
         let mut patches = vec![];
-        let mut put = |object, houses: Houses| {
+        let mut put = |object, mut houses: Houses| {
+            for (paint, mesh) in std::mem::take(&mut houses.skins).0 {
+                patches.push(Patch {
+                    object,
+                    square: *square,
+                    paint,
+                    mesh,
+                });
+            }
             if !houses.triangles.is_empty() {
                 patches.push(Patch {
                     object,
@@ -64,6 +82,7 @@ pub fn layer(city: &City, decks: &Clearance, ground: &Ground, cancel: &Cancel) -
             }
         };
         for house in rows {
+            houses.look = look(city, ground, water.as_ref(), house.1);
             left_out.extend(houses.add(city, (ground, decks), *house).err());
             if city.editable {
                 put(Object::Row(house.0), std::mem::take(&mut houses));
@@ -80,6 +99,24 @@ pub fn layer(city: &City, decks: &Clearance, ground: &Ground, cancel: &Cancel) -
         out.patches.extend(patches);
     }
     Ok(out)
+}
+
+/// What a house is in the look of the map.
+fn look(city: &City, ground: &Ground, water: Option<&Areas>, row: &Row) -> Option<houses::Look> {
+    let dress = ground.dress();
+    if dress.style == Style::Plain {
+        return None;
+    }
+    let wet = |p: [f64; 2]| {
+        let place = [0, 1].map(|k| (p[k] - city.origin[k] as f64) * city.unit);
+        water.is_some_and(|water| water.holds(place))
+    };
+    houses::look(
+        dress.style,
+        &Facts::of(row, city.unit, wet),
+        dress.high,
+        city.unit,
+    )
 }
 
 /// The middle of the box around a house in metres from the origin.
@@ -334,6 +371,9 @@ fn polygons_of(rings: Vec<Ring>, unit: f64) -> Result<Vec<Polygon>, Failed> {
 
 #[derive(Default)]
 struct Houses {
+    /// Of a look: what the house at hand is, and all of them by their materials.
+    look: Option<houses::Look>,
+    skins: Skins,
     places: Vec<[f64; 3]>,
     shades: Vec<[u8; 3]>,
     triangles: Vec<[u32; 3]>,
@@ -345,6 +385,7 @@ impl Houses {
             places: self.places,
             triangles: self.triangles,
             shades: Some(self.shades),
+            ..Mesh::default()
         }
     }
 
@@ -374,20 +415,28 @@ impl Houses {
                 .collect();
             let roofs: Vec<f64> = stands.iter().map(|s| s.span(row)[1]).collect();
             for (step, stands) in steps.into_iter().zip(&stands) {
-                self.solid(row, stands, step, &roofs);
+                self.solid(row, (stands, under.0), step, &roofs);
             }
             return Ok(());
         }
         if over.is_some() {
-            self.underside(stands.span(row)[0], &polygons);
+            self.underside(stands.span(row)[0], &polygons, under.0);
         }
-        self.solid(row, &stands, polygons, &[]);
+        self.solid(row, (&stands, under.0), polygons, &[]);
         Ok(())
     }
 
     /// What closes a house over a street from beneath, of concrete.
-    fn underside(&mut self, foot: f64, polygons: &[Polygon]) {
+    fn underside(&mut self, foot: f64, polygons: &[Polygon], ground: &Ground) {
         for polygon in polygons {
+            if self.look.is_some() {
+                let corners = polygon.rings.iter().flatten();
+                let concrete = ground.dress().paint(rules::CONCRETE, false).colour;
+                let corner = |&[east, north]: &P| ([east, foot, -north], concrete, [0.; 2]);
+                let turned = polygon.roof.iter().map(|[a, b, c]| [*a, *c, *b]);
+                self.skins.piece(Skin::Matt, corners.map(corner), turned);
+                continue;
+            }
             let first = self.places.len() as u32;
             for &[east, north] in polygon.rings.iter().flatten() {
                 self.places.push([east, foot, -north]);
@@ -400,10 +449,39 @@ impl Houses {
 
     /// Walls and roofs of a house, or of a step of one, from its foot to its roof. `steps`: the roofs of
     /// all steps of the house: where two meet the higher one alone has a wall.
-    fn solid(&mut self, row: &Row, stands: &Stands, polygons: Vec<Polygon>, steps: &[f64]) {
+    fn solid(
+        &mut self,
+        row: &Row,
+        (stands, ground): (&Stands, &Ground),
+        polygons: Vec<Polygon>,
+        steps: &[f64],
+    ) {
         let [foot, top] = stands.span(row);
         let [walls, roofs] = rules::house(row.height);
         for polygon in polygons {
+            if let Some(look) = &self.look {
+                let inner = |ring: usize, edge: usize| {
+                    let beside = polygon.beside.get(ring);
+                    let step = beside.and_then(|beside| beside[edge]);
+                    step.is_some_and(|step| steps[step] >= top)
+                };
+                let body = fronts::Body {
+                    rings: &polygon.rings,
+                    roof: &polygon.roof,
+                    foot,
+                    top,
+                    // only what stands on the ground is lifted by it
+                    lift: if row.min == 0 {
+                        stands.lift / DECIMETRES
+                    } else {
+                        0.
+                    },
+                    tall: f64::from(row.height) / DECIMETRES,
+                    inner: &inner,
+                };
+                fronts::solid(&mut self.skins, ground.dress(), look, &body);
+                continue;
+            }
             if top > foot {
                 for (k, ring) in polygon.rings.iter().enumerate() {
                     let beside = polygon.beside.get(k);

@@ -31,6 +31,7 @@ pub mod joints;
 mod judge;
 pub mod junctions;
 pub mod lines;
+pub mod looks;
 /// The transcendental functions of the bake, which give the same bits on every system.
 #[path = "../../native/math.rs"]
 #[allow(dead_code)]
@@ -57,6 +58,7 @@ mod water;
 pub mod write;
 
 pub use city::City;
+pub use looks::Style;
 pub use mesh::Layer;
 
 /// What the caller chooses.
@@ -69,6 +71,8 @@ pub struct Options {
     pub trees: bool,
     /// Write separate named objects with independent geometry for editing.
     pub editable: bool,
+    /// Which of the viewer's looks the file has in its own materials.
+    pub style: Style,
     /// The city file and its terrain file inside the GLB, as they are, from which the viewer
     /// draws the map in all its looks. Other programs pass over them.
     pub source: bool,
@@ -85,6 +89,7 @@ impl Default for Options {
             small: false,
             trees: false,
             editable: false,
+            style: Style::Plain,
             source: true,
             threads: 0,
             limit: write::LIMIT,
@@ -133,6 +138,7 @@ pub fn export(
 ) -> Result<Export> {
     let mut city = City::read_with(file, terrain, &cancel.0)?;
     city.editable = options.editable;
+    city.style = options.style;
     city.threads = match options.threads {
         0 => std::thread::available_parallelism().map_or(1, usize::from),
         n => n,
@@ -142,6 +148,9 @@ pub fn export(
     let mut asset = meta::asset(&city)?;
     if options.editable {
         asset["extras"][meta::KEY]["editable"] = true.into();
+    }
+    if options.style != Style::Plain {
+        asset["extras"][meta::KEY]["style"] = options.style.name().into();
     }
     let within: Vec<&[u8]> = match options.source {
         true => [Some(file), terrain].into_iter().flatten().collect(),
@@ -173,6 +182,10 @@ pub fn export(
     report["bytes"] = made.bytes.len().into();
     report["vertices"] = made.vertices.into();
     report["triangles"] = made.triangles.into();
+    if options.style != Style::Plain {
+        report["style"] = options.style.name().into();
+        report["textures"] = made.textures.into();
+    }
     if options.editable {
         report["objects"] = serde_json::to_value(made.objects)?;
     }

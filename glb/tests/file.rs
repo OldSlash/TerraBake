@@ -12,10 +12,12 @@ use terrabake_glb::{
 const GREY: Paint = Paint {
     colour: [0x80, 0x80, 0x80],
     unlit: false,
+    skin: terrabake_glb::looks::Skin::Plain,
 };
 const GROUND: Paint = Paint {
     colour: [0xe1, 0xe4, 0xdf],
     unlit: true,
+    skin: terrabake_glb::looks::Skin::Plain,
 };
 
 /// A square of 10 m with its south-west corner at (x, y), at height h.
@@ -25,7 +27,7 @@ fn tile(x: f64, y: f64, h: f64) -> Mesh {
             .map(|[x, y]| [x, h, -y])
             .to_vec(),
         triangles: vec![[0, 1, 2], [0, 2, 3]],
-        shades: None,
+        ..Mesh::default()
     }
 }
 
@@ -153,7 +155,7 @@ fn small_form_in_whole_units() {
             [-1234.5, 87.65, -1999.9],
         ],
         triangles: vec![[0, 1, 2]],
-        shades: None,
+        ..Mesh::default()
     };
     let mut wide = house.clone();
     wide.places[1][0] = 9000.;

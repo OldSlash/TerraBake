@@ -333,7 +333,7 @@ fn shapes(city: &City, files: [Option<&Path>; 2]) -> Option<Result<String, Strin
     let (layers, _) = decks::layers(city, &roads, &ground, &cancel).expect("decks");
     let took = started.elapsed();
     let ribbons = strips.iter().flat_map(|strip| {
-        let colour = strip.colour;
+        let colour = strip.paint.colour;
         strip
             .triangles()
             .into_iter()

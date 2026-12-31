@@ -147,11 +147,8 @@ pub fn layer(
 }
 
 /// The cliffs: dark bands along their lines, flat on the ground.
-pub fn cliffs(city: &City, _: &Ground) -> Result<Vec<Area>> {
-    let paint = Paint {
-        colour: rules::CLIFF_COLOUR,
-        unlit: true,
-    };
+pub fn cliffs(city: &City, ground: &Ground) -> Result<Vec<Area>> {
+    let paint = ground.dress().paint(rules::CLIFF_COLOUR, true);
     let bands = city
         .layer(LAYER)
         .enumerate()
@@ -173,6 +170,7 @@ pub fn cliffs(city: &City, _: &Ground) -> Result<Vec<Area>> {
             paint,
             rings: vec![ring],
             heights: vec![],
+            chart: None,
         });
     Ok(bands.collect())
 }
@@ -202,10 +200,7 @@ fn body(row: &Row, city: &City, ground: &Ground, patches: &mut Patches) {
             &line,
             &corners,
             ends.map(|own| own && !closed),
-            Paint {
-                colour,
-                unlit: false,
-            },
+            ground.dress().paint(colour, false),
             patches,
         );
     }
