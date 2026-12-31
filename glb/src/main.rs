@@ -18,6 +18,7 @@ terrain file beside it (<area>.terrain.parquet), and writes the notices beside i
       --terrain <file>  the terrain file, when it does not lie beside the city file
       --flat            without terrain, also when there is one
       --small           places as 16-bit whole numbers; a program needs KHR_mesh_quantization
+      --editable        separate named objects for editing houses, road segments and other features
       --trees           with the template trees of forests
       --shapes-only     without the city file and the terrain file inside, from which the
                         TerraBake viewer draws all its looks
@@ -81,6 +82,7 @@ fn parse(args: Vec<OsString>) -> Result<Asked> {
             "--flat" => flat = true,
             "--small" => options.small = true,
             "--trees" => options.trees = true,
+            "--editable" => options.editable = true,
             "--shapes-only" => options.source = false,
             _ if name.starts_with('-') => bail!("unknown option {name}"),
             _ if city.is_some() => bail!("more than one city file"),

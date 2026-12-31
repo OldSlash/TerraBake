@@ -55,9 +55,22 @@ pub struct Paint {
 /// What a colour per vertex is multiplied with.
 pub const WHITE: [u8; 3] = [255; 3];
 
+/// The owner of a visible piece. Row numbers are local to the input layer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Object {
+    /// Group by square, including the bare ground of an editable scene.
+    #[default]
+    Square,
+    /// One input feature, including any pieces in other squares.
+    Row(usize),
+    /// Geometry shared by several features or created by the drawing rules.
+    Generated(&'static str, usize),
+}
+
 /// The triangles of one paint in one square.
 #[derive(Clone, Debug)]
 pub struct Patch {
+    pub object: Object,
     pub square: Square,
     pub paint: Paint,
     pub mesh: Mesh,

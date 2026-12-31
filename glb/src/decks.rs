@@ -9,7 +9,7 @@ use crate::{
     joints::{Climb, Cover, Cut, Joints, Look, Only, on_border},
     junctions::Crossings,
     lines::{self, Clearance, Stretch, along_line, measured, miters, stations, stretches},
-    mesh::{Mesh, Paint, Patch, Square, square_of},
+    mesh::{Mesh, Object, Paint, Patch, Square, square_of},
     net::{Line, Mode, Net, P, State, between, midway},
     piers::{self, Around, Pier, Shape},
     roads::Roads,
@@ -29,7 +29,10 @@ const OUTLINE_LOW_M: f64 = 1.05;
 
 /// Triangles by the square of the map and the colour, points of one place once.
 #[derive(Default)]
-struct Sheets(BTreeMap<(Square, Paint), Sheet>);
+struct Sheets {
+    object: Object,
+    sheets: BTreeMap<(Object, Square, Paint), Sheet>,
+}
 #[derive(Default)]
 struct Sheet {
     mesh: Mesh,
@@ -60,7 +63,7 @@ impl Sheets {
             colour,
             unlit: false,
         };
-        let Sheet { mesh, known } = self.0.entry((square, paint)).or_default();
+        let Sheet { mesh, known } = self.sheets.entry((self.object, square, paint)).or_default();
         let triangle = corners.map(|[east, north, up]| {
             // + 0.: the two zeros are one place
             let place = [east + 0., up + 0., 0. - north];
@@ -105,12 +108,13 @@ impl Sheets {
     }
 
     fn patches(self) -> Vec<Patch> {
-        let patch = |((square, paint), Sheet { mesh, .. })| Patch {
+        let patch = |((object, square, paint), Sheet { mesh, .. })| Patch {
+            object,
             square,
             paint,
             mesh,
         };
-        self.0.into_iter().map(patch).collect()
+        self.sheets.into_iter().map(patch).collect()
     }
 }
 
@@ -974,7 +978,7 @@ fn under_ground(a: &Section, b: &Section, ground: &Ground) -> Vec<[f64; 2]> {
 
 /// The openings of a trench in the ground, a piece between two cross-sections, on terrain with the heights of
 /// the upper rim and of the floor. Where the floor is over the ground, that goes on under it.
-fn open(strip: &Strip, ground: &Ground, out: &mut Openings) {
+fn open(strip: &Strip, ground: &Ground, object: Object, out: &mut Openings) {
     let n = strip.sections.len();
     let mut put = |(ring, heights): (Vec<P>, Vec<[f64; 2]>)| {
         let [rims, floors] = [0, 1].map(|k| {
@@ -984,7 +988,12 @@ fn open(strip: &Strip, ground: &Ground, out: &mut Openings) {
                 heights.iter().map(|h| h[k]).collect()
             }
         });
-        out.push(Opening { ring, rims, floors });
+        out.push(Opening {
+            object,
+            ring,
+            rims,
+            floors,
+        });
     };
     let corner = |own: &Section, side: usize| (own.at[side], [own.base, own.up[side] + own.base]);
     for (k, pair) in strip.sections.windows(2).enumerate() {
@@ -1038,14 +1047,20 @@ struct Drawer<'a> {
 impl Drawer<'_> {
     /// The surfaces of the crossings up on bridges, in the colour of their widest road, and the floor between their walks in that
     /// of these. The piers of other decks keep off their outlines as off a track beneath them.
-    fn floor(&mut self) {
+    fn floor(&mut self, city: &City) {
         let thick = self.thickness.deck;
-        for Laid {
-            line,
-            paved,
-            surface,
-        } in std::mem::take(&mut self.floors.laid)
+        for (
+            index,
+            Laid {
+                line,
+                paved,
+                surface,
+            },
+        ) in std::mem::take(&mut self.floors.laid)
+            .into_iter()
+            .enumerate()
         {
+            self.sheets.object = city.object(Object::Generated("crossing", index));
             let way = if paved {
                 rules::way_of(1, rules::FOOTWAY)
             } else {
@@ -1386,7 +1401,7 @@ impl Drawer<'_> {
         for (side, gaps) in gaps.iter().enumerate() {
             body.wall(rules::TRENCH, side, true, |up| [up.min(0.), 0.], gaps);
         }
-        open(strip, self.ground, &mut self.openings);
+        open(strip, self.ground, body.sheets.object, &mut self.openings);
         let own = &net.parts[part];
         let ends = [(stretch.from, own.first()), (stretch.to, own.last())];
         for (end, (v, last)) in ends.into_iter().enumerate() {
@@ -1542,12 +1557,13 @@ pub fn layers(
             Some(reason) => *layer.left_out.entry(reason).or_default() += 1,
         }
         if !line.flat {
+            drawer.sheets.object = city.object(Object::Row(line.number));
             for part in line.parts.clone() {
                 drawer.part(number, part);
             }
         }
     }
-    drawer.floor();
+    drawer.floor(city);
     let Drawer {
         mut sheets,
         openings,
@@ -1584,14 +1600,17 @@ pub fn layers(
                 supports: &supports,
             },
         );
-        for pier in piers {
+        for (index, pier) in piers.into_iter().enumerate() {
+            sheets.object = city.object(Object::Generated("pier", index));
             stand(&pier, &mut sheets);
         }
         for face in bodies {
+            sheets.object = city.object(Object::Generated("arch", face.bridge));
             sheets.seen(square_of(face.at), rules::CONCRETE, face.corners, face.out);
         }
     }
-    for mouth in &roads.openings.mouths {
+    for (index, mouth) in roads.openings.mouths.iter().enumerate() {
+        sheets.object = city.object(Object::Generated("portal", index));
         // from the lowest ground on, so that nothing shows beneath it
         let ground = mouth.line.iter().map(|p| ground.height_at(*p));
         let foot = mouth.foot + ground.fold(f64::INFINITY, f64::min);
@@ -1627,7 +1646,7 @@ mod tests {
             lip: [vec![], vec![]],
         };
         let mut openings = vec![];
-        open(&strip, &Ground::over(None), &mut openings);
+        open(&strip, &Ground::over(None), Object::Square, &mut openings);
         let ends = openings.iter().flat_map(|o| &o.ring).map(|p| p[0]);
         let [from, to] = ends.fold([f64::MAX, f64::MIN], |[a, b], x| [a.min(x), b.max(x)]);
         assert!(

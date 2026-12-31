@@ -68,6 +68,9 @@ class GlbSmoke
         Console.WriteLine("Same bytes with one thread, flat " + flat.Bytes.Length + " bytes, small " +
             small.Bytes.Length + " bytes");
 
+        var editable = await GlbExporter.ExportAsync(city, terrain, new GlbOptions { Editable = true, ShapesOnly = true });
+        Check(editable.Report.Contains("\"from_features\""), "Editable objects in the report");
+
         string other = await Refused(city, File.ReadAllBytes(args[2]));
         Check(other.Contains("another area"), other);
         string cut = await Refused(city.Take(city.Length / 2).ToArray(), terrain);

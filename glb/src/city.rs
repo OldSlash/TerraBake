@@ -26,6 +26,8 @@ pub struct City {
     pub corrected: bool,
     /// How many threads a layer may use for its squares.
     pub threads: usize,
+    /// Keep features apart through all the steps that normally combine them.
+    pub editable: bool,
     layers: [Range<usize>; LAYERS.len()],
 }
 
@@ -49,6 +51,14 @@ pub struct Terrain {
 }
 
 impl City {
+    pub(crate) fn object(&self, object: crate::mesh::Object) -> crate::mesh::Object {
+        if self.editable {
+            object
+        } else {
+            crate::mesh::Object::Square
+        }
+    }
+
     /// Read a city file and, if given, the terrain file of the same area.
     pub fn read(city: &[u8], terrain: Option<&[u8]>) -> Result<City> {
         Self::read_with(city, terrain, &AtomicBool::new(false))
@@ -106,6 +116,7 @@ impl City {
             rows,
             terrain,
             threads: 1,
+            editable: false,
             layers,
         })
     }

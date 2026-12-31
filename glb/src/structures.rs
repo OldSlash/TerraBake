@@ -1,6 +1,7 @@
 //! The large structures of the infrastructure layer: areas of bridges, piers, quays and platforms
 //! flat on the ground, power and ropeway lines as ribbons in the air, towers as square columns.
 //! The plain look draws nothing for the rest of the layer.
+use crate::mesh::Object;
 use crate::{
     Cancel, City, Layer,
     drape::Ground,
@@ -79,6 +80,7 @@ pub fn layer(city: &City, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
         if n % 1024 == 0 {
             cancel.check()?;
         }
+        patches.object = city.object(Object::Row(n));
         match of_row(row) {
             None => {
                 *layer
@@ -119,20 +121,22 @@ pub fn layer(city: &City, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
 pub fn flat(city: &City, _: &Ground) -> Result<Vec<Area>> {
     let mut rows: Vec<_> = city
         .layer(LAYER)
-        .filter_map(|row| match of_row(row) {
-            Some(Drawn::Area { colour }) => Some((row, colour)),
+        .enumerate()
+        .filter_map(|(index, row)| match of_row(row) {
+            Some(Drawn::Area { colour }) => Some((row, colour, index)),
             _ => None,
         })
         .collect();
-    rows.sort_by(|(a, _), (b, _)| a.points().cmp(b.points()));
+    rows.sort_by(|(a, ..), (b, ..)| a.points().cmp(b.points()));
     let ring = |part: &Part| part.pts.iter().map(|&q| city.at(q)).collect::<Vec<_>>();
     let mut out: Vec<Area> = vec![];
-    for (row, colour) in rows {
+    for (row, colour, index) in rows {
         let mut own = false;
         for part in &row.parts {
             match out.last_mut() {
                 Some(area) if own && part.role == HOLE => area.rings.push(ring(part)),
                 _ => out.push(Area {
+                    object: Object::Row(index),
                     layer: LAYER,
                     order: rules::order::WORKS,
                     paint: Paint {

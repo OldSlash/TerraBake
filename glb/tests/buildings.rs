@@ -62,6 +62,7 @@ fn houses(city: &City) -> Layer {
 /// The corners a GLB of the layer holds, read back out of its bytes, with their colours.
 fn corners(city: &City, layer: &Layer, small: bool) -> Vec<Corner> {
     let form = Form {
+        editable: city.editable,
         small: small.then_some(city.unit),
         threads: 1,
         limit: LIMIT,
@@ -274,6 +275,43 @@ fn block([w, s, e, n]: [i32; 4], height: u16, source: u8) -> Row {
             pts: pts.to_vec(),
         }],
         ..Row::default()
+    }
+}
+
+#[test]
+fn neighbours_and_steps_are_independent_in_an_editable_scene() {
+    let header = json!({"unit_m": 0.1, "extent_m": [0, 0, 200, 200]});
+    let rows = vec![
+        block([10, 10, 70, 30], 6, 1),
+        block([70, 10, 80, 30], 15, 1),
+    ];
+    let mut city = City::of_rows(header, rows, Some(slope())).unwrap();
+    city.editable = true;
+    let layer = houses(&city);
+    assert_eq!(layer.patches.len(), 2);
+    let form = Form {
+        editable: true,
+        small: None,
+        threads: 2,
+        limit: LIMIT,
+        within: &[],
+        cancel: &Cancel::new(),
+    };
+    let made = write::glb(&json!({"version":"2.0"}), vec![(layer, json!({}))], &form).unwrap();
+    let glb = common::Glb::parse(&made.bytes);
+    let parts = glb.parts();
+    assert_eq!(parts.len(), 2);
+    assert!(
+        parts[0].triangles.len() > 10,
+        "the first house climbs in steps"
+    );
+    for (i, [west, east]) in [[-90., -30.], [-30., -20.]].into_iter().enumerate() {
+        assert_eq!(parts[i].node, format!("buildings_{i}"));
+        let xs = parts[i].places.iter().map(|p| p[0]);
+        assert_eq!(xs.clone().reduce(f64::min), Some(west));
+        assert_eq!(xs.reduce(f64::max), Some(east));
+        let x = glb.root["nodes"][i]["translation"][0].as_f64().unwrap();
+        assert!((west..=east).contains(&x), "local pivot of house {i}");
     }
 }
 

@@ -1,8 +1,8 @@
 //! The layers as one glTF 2.0 binary file: a node per layer, below it a node and a mesh per
-//! square, a primitive per paint, and copies as nodes that share a mesh.
+//! square or editable object, and a primitive per paint.
 use crate::{
     Cancel, Layer, in_order,
-    mesh::{Copies, Mesh, Paint, Patch, SQUARE_M, Square, WHITE, square_of},
+    mesh::{Copies, Mesh, Object, Paint, Patch, SQUARE_M, Square, WHITE, square_of},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
@@ -25,6 +25,8 @@ pub struct Form<'a> {
     /// The unit of the city file in metres, for places in 16-bit whole numbers of a part of it;
     /// `None` for 32-bit floats.
     pub small: Option<f64>,
+    /// Give every copy its own geometry and use local coordinates for features.
+    pub editable: bool,
     pub threads: usize,
     /// The most bytes the file may have.
     pub limit: u64,
@@ -39,6 +41,8 @@ pub struct Written {
     pub bytes: Vec<u8>,
     pub vertices: u64,
     pub triangles: u64,
+    /// Selectable objects by layer in the editable form, after clipping and packing.
+    pub objects: BTreeMap<&'static str, Value>,
 }
 
 /// Write layers, each with the `extras` of its node, under an `asset` entry.
@@ -56,41 +60,50 @@ pub fn glb(asset: &Value, layers: Vec<(Layer, Value)>, form: &Form) -> Result<Wr
     }
     file.materials(&pieces, &copies);
     let mut squares = squares(&pieces);
-    if let Some(unit) = form.small {
+    if form.small.is_some() || form.editable {
         let bounds = in_order(&squares, form.threads, form.cancel, |s| {
             let all = pieces[s.pieces.clone()].iter().map(Piece::bounds);
             Ok(all.fold(Bounds::NONE, |a, b| a.with(b.low).with(b.high)))
         })?;
-        frame(&mut squares, &bounds, unit);
+        for (group, b) in squares.iter_mut().zip(&bounds) {
+            if group.object != Object::Square {
+                // An editor rotates the shape about its own centre. Whole metres keep
+                // translations exact even for neighbours that share an edge.
+                group.pivot = [0, 1, 2].map(|k| ((b.low[k] + b.high[k]) * 0.5).round() + 0.);
+            }
+        }
+        if let Some(unit) = form.small {
+            frame(&mut squares, &bounds, unit);
+        }
     }
-    let frames: Vec<Option<Frame>> = squares
+    let frames = squares
         .iter()
-        .flat_map(|s| s.pieces.clone().map(|_| s.frame))
-        .collect();
+        .flat_map(|s| s.pieces.clone().map(move |_| s));
     let work: Vec<_> = pieces
         .into_iter()
-        .zip(&frames)
+        .zip(frames)
         .map(|(p, frame)| (Mutex::new(Some(p)), frame))
         .collect();
-    let packed = in_order(&work, form.threads, form.cancel, |(piece, frame)| {
+    let packed = in_order(&work, form.threads, form.cancel, |(piece, group)| {
         // The triangles as the layer gave them are let go as soon as they are packed.
         let piece = piece.lock().expect("taken once").take();
         let piece = piece.context("a piece packed twice")?;
-        Ok(pack(&piece, frame.as_ref()))
+        Ok(pack(&piece, group.frame.as_ref(), group.pivot))
     })?;
     drop(work);
     let mut order = packed.into_iter();
     for (n, copies) in copies.iter().enumerate() {
         let of_layer = squares.iter().filter(|s| s.layer == n);
-        file.layer(n, of_layer, &mut order, copies)?;
+        file.layer(n, of_layer, &mut order, copies, form)?;
     }
     form.cancel.check()?;
     file.finish(asset, form)
 }
 
-/// The triangles of one layer, square and paint.
+/// The triangles of one layer, object and paint.
 struct Piece {
     layer: usize,
+    object: Object,
     square: Square,
     paint: Paint,
     /// Whether its vertices have colours of their own; its paint is white then.
@@ -119,21 +132,27 @@ fn paint_of(paint: Paint, mesh: &Mesh) -> (Paint, bool) {
     }
 }
 
-/// Put the patches of one square and paint together, by square (south to north, then west to
-/// east) and paint.
+/// Keep all the paints of an object together, even where it crosses a square boundary.
+/// The grouped form stays in square order (south to north, then west to east).
 fn gather(layer: usize, patches: Vec<Patch>, out: &mut Vec<Piece>) {
     let mut all: BTreeMap<_, Vec<Patch>> = BTreeMap::new();
     for patch in patches {
         if patch.mesh.triangles.is_empty() {
             continue;
         }
-        let [i, j] = patch.square;
+        let [i, j] = match patch.object {
+            Object::Square => patch.square,
+            _ => [0, 0],
+        };
         let paint = paint_of(patch.paint, &patch.mesh);
-        all.entry((j, i, paint)).or_default().push(patch);
+        all.entry((patch.object, j, i, paint))
+            .or_default()
+            .push(patch);
     }
     let pieces = all
         .into_iter()
-        .map(|((j, i, (paint, shaded)), patches)| Piece {
+        .map(|((object, j, i, (paint, shaded)), patches)| Piece {
+            object,
             layer,
             square: [i, j],
             paint,
@@ -171,9 +190,11 @@ struct Frame {
     step: [f64; 3],
 }
 
-/// The pieces of one layer in one square: a node with a mesh.
+/// All the pieces of a single node and its mesh.
 struct Group {
     layer: usize,
+    object: Object,
+    pivot: [f64; 3],
     square: Square,
     pieces: Range<usize>,
     /// `None`: places in metres.
@@ -187,9 +208,15 @@ fn squares(pieces: &[Piece]) -> Vec<Group> {
     let mut out: Vec<Group> = vec![];
     for (n, piece) in pieces.iter().enumerate() {
         match out.last_mut() {
-            Some(g) if (g.layer, g.square) == (piece.layer, piece.square) => g.pieces.end = n + 1,
+            Some(g)
+                if (g.layer, g.object, g.square) == (piece.layer, piece.object, piece.square) =>
+            {
+                g.pieces.end = n + 1;
+            }
             _ => out.push(Group {
                 layer: piece.layer,
+                object: piece.object,
+                pivot: [0.; 3],
                 square: piece.square,
                 pieces: n..n + 1,
                 frame: None,
@@ -207,17 +234,24 @@ fn frame(squares: &mut [Group], bounds: &[Bounds], unit: f64) {
     let step = unit / parts;
     // One step of heights for the whole file, so that what meets at a square's border and what
     // stands on the ground keep the same height: a tenth of a unit, or as much more as the
-    // square with the most relief needs.
-    let relief = bounds
+    // square with the most relief needs. An object may span the whole map: it then stays in metres
+    // and does not make the heights of all others coarser.
+    let relief = squares
         .iter()
-        .map(|b| b.high[1] - b.low[1])
+        .zip(bounds)
+        .filter(|(group, _)| group.object == Object::Square)
+        .map(|(_, b)| b.high[1] - b.low[1])
         .fold(0., f64::max);
     let mut rise = unit / 10.;
     while relief > 2. * (MOST - 1.) * rise {
         rise *= 2.;
     }
     for (group, Bounds { low, high }) in squares.iter_mut().zip(bounds) {
-        let [i, j] = group.square.map(|v| (f64::from(v) + 0.5) * SQUARE_M);
+        let [i, j] = if group.object == Object::Square {
+            group.square.map(|v| (f64::from(v) + 0.5) * SQUARE_M)
+        } else {
+            [group.pivot[0], -group.pivot[2]].map(|v| (v / step).round() * step)
+        };
         let height = (((low[1] + high[1]) / 2.) / rise).round() * rise;
         let frame = Frame {
             middle: [i, height, -j],
@@ -247,7 +281,7 @@ struct Packed {
 const VERTICES: usize = u16::MAX as usize;
 
 /// The triangles of a piece in as few primitives as hold them.
-fn pack(piece: &Piece, frame: Option<&Frame>) -> Vec<Packed> {
+fn pack(piece: &Piece, frame: Option<&Frame>, pivot: [f64; 3]) -> Vec<Packed> {
     let empty = || Packed {
         paint: piece.paint,
         places: vec![],
@@ -273,7 +307,7 @@ fn pack(piece: &Piece, frame: Option<&Frame>) -> Vec<Packed> {
             let [a, b, c] = corners.map(|v| {
                 if numbers[v] == NONE {
                     let shade = mesh.shades.as_ref().map(|s| s[v]);
-                    numbers[v] = seen.number(&mut part, place(mesh.places[v], frame), shade);
+                    numbers[v] = seen.number(&mut part, place(mesh.places[v], frame, pivot), shade);
                 }
                 numbers[v]
             });
@@ -297,9 +331,9 @@ fn pack(piece: &Piece, frame: Option<&Frame>) -> Vec<Packed> {
 }
 
 /// A place as the file holds it; a negative zero becomes a zero.
-fn place(p: [f64; 3], frame: Option<&Frame>) -> [u32; 3] {
+fn place(p: [f64; 3], frame: Option<&Frame>, pivot: [f64; 3]) -> [u32; 3] {
     match frame {
-        None => p.map(|v| (v as f32 + 0.).to_bits()),
+        None => [0, 1, 2].map(|k| ((p[k] - pivot[k]) as f32 + 0.).to_bits()),
         Some(f) => [0, 1, 2].map(|k| ((p[k] - f.middle[k]) / f.step[k]).round() as i32 as u32),
     }
 }
@@ -353,6 +387,7 @@ impl Seen {
 #[derive(Default)]
 struct File {
     layers: Vec<(&'static str, Value)>,
+    objects: BTreeMap<&'static str, Value>,
     /// Per paint, without colours per vertex or with them: the number of its material.
     materials: BTreeMap<(Paint, bool), usize>,
     data: Vec<Block>,
@@ -394,6 +429,27 @@ impl View {
     }
 }
 
+/// Both the name in the outliner and the metadata survive a shapes-only export.
+fn identify(node: &mut Map<String, Value>, layer: &str, object: Object) -> String {
+    match object {
+        Object::Row(index) => {
+            node.insert(
+                "extras".into(),
+                json!({"layer":layer, "feature_index":index}),
+            );
+            format!("{layer}_{index}")
+        }
+        Object::Generated(kind, index) => {
+            node.insert(
+                "extras".into(),
+                json!({"layer":layer, "generated":kind, "index":index}),
+            );
+            format!("{layer}_{kind}_{index}")
+        }
+        Object::Square => unreachable!("a square has a name from its coordinates"),
+    }
+}
+
 impl File {
     /// A view of bytes that no part of the scene uses.
     fn hold(&mut self, bytes: &[u8]) {
@@ -427,6 +483,7 @@ impl File {
         squares: impl Iterator<Item = &'a Group>,
         packed: &mut std::vec::IntoIter<Vec<Packed>>,
         copies: &[Copies],
+        form: &Form,
     ) -> Result<()> {
         let (name, extras) = self.layers[n].clone();
         let mut views = [
@@ -437,6 +494,7 @@ impl File {
         ];
         let mut children = vec![];
         for group in squares {
+            form.cancel.check()?;
             let parts: Vec<Value> = packed
                 .by_ref()
                 .take(group.pieces.len())
@@ -447,18 +505,38 @@ impl File {
                 continue;
             }
             let [i, j] = group.square;
-            let title = format!("{name} {i} {j}");
             let mut node = Map::new();
+            let title = match group.object {
+                Object::Square => format!("{name} {i} {j}"),
+                object => identify(&mut node, name, object),
+            };
             node.insert("name".into(), json!(title));
             node.insert("mesh".into(), json!(self.meshes.len()));
             if let Some(frame) = group.frame {
                 node.insert("translation".into(), json!(frame.middle));
                 node.insert("scale".into(), json!(frame.step));
+            } else if group.object != Object::Square {
+                node.insert("translation".into(), json!(group.pivot));
             }
             self.meshes.push(json!({"name":title,"primitives":parts}));
             children.push(self.node(node));
         }
-        children.extend(self.copies(name, copies, &mut views));
+        children.extend(self.copies(name, copies, &mut views, form)?);
+        if form.editable {
+            let mut features = 0;
+            let mut generated = 0;
+            for &index in &children {
+                let data = &self.nodes[index]["extras"];
+                features += usize::from(data["feature_index"].is_number());
+                generated += usize::from(data["generated"].is_string());
+            }
+            self.objects.insert(
+                name,
+                json!({
+                    "total": children.len(), "from_features": features, "generated": generated,
+                }),
+            );
+        }
         self.close(views);
         let mut node = Map::new();
         node.insert("name".into(), json!(name));
@@ -475,42 +553,71 @@ impl File {
         self.nodes.len() - 1
     }
 
-    /// The copies of a layer: a node per square and below it one per copy. Copies of the same
-    /// places in several paints are one mesh.
-    fn copies(&mut self, name: &str, all: &[Copies], views: &mut [View; 4]) -> Vec<usize> {
+    /// In a grouped scene the copies share a mesh. In an editable scene even the
+    /// accessors are separate so that changing one tree's vertices affects only it.
+    fn copies(
+        &mut self,
+        name: &str,
+        all: &[Copies],
+        views: &mut [View; 4],
+        form: &Form,
+    ) -> Result<Vec<usize>> {
         let all: Vec<&Copies> = all
             .iter()
             .filter(|c| !c.places.is_empty() && !c.mesh.triangles.is_empty())
             .collect();
         let mut squares: BTreeMap<[i32; 2], Vec<usize>> = BTreeMap::new();
+        let mut individual = vec![];
         for same in all.chunk_by(|a, b| a.places == b.places) {
-            let parts: Vec<Value> = same
+            let packed: Vec<Packed> = same
                 .iter()
                 .flat_map(|c| {
                     let (paint, shaded) = paint_of(c.paint, &c.mesh);
                     let piece = Piece {
+                        object: Object::Square,
                         layer: 0,
                         square: [0, 0],
                         paint,
                         shaded,
                         patches: vec![Patch {
+                            object: Default::default(),
                             square: [0, 0],
                             paint,
                             mesh: Arc::unwrap_or_clone(c.mesh.clone()),
                         }],
                     };
-                    pack(&piece, None)
+                    pack(&piece, None, [0.; 3])
                 })
-                .map(|p| self.primitive(&p, views))
                 .collect();
-            if parts.is_empty() {
+            if packed.is_empty() {
                 continue;
             }
-            let mesh = self.meshes.len();
-            self.meshes
-                .push(json!({"name":format!("{name} copy"),"primitives":parts}));
+            let shared = self.meshes.len();
             for &([x, y, z], turn, size) in &same[0].places {
+                form.cancel.check()?;
                 let mut node = Map::new();
+                let mesh = if form.editable {
+                    self.meshes.len()
+                } else {
+                    shared
+                };
+                if mesh == self.meshes.len() {
+                    let title = if form.editable {
+                        let index = individual.len();
+                        let object = if name == "trees" {
+                            Object::Row(index)
+                        } else {
+                            Object::Generated("tree", index)
+                        };
+                        let title = identify(&mut node, name, object);
+                        node.insert("name".into(), json!(title));
+                        title
+                    } else {
+                        format!("{name} copy")
+                    };
+                    let parts: Vec<_> = packed.iter().map(|p| self.primitive(p, views)).collect();
+                    self.meshes.push(json!({"name":title,"primitives":parts}));
+                }
                 node.insert("mesh".into(), json!(mesh));
                 node.insert(
                     "translation".into(),
@@ -526,10 +633,17 @@ impl File {
                 }
                 let [i, j] = square_of([x, -z]);
                 let number = self.node(node);
-                squares.entry([j, i]).or_default().push(number);
+                if form.editable {
+                    individual.push(number);
+                } else {
+                    squares.entry([j, i]).or_default().push(number);
+                }
             }
         }
-        squares
+        if form.editable {
+            return Ok(individual);
+        }
+        Ok(squares
             .into_iter()
             .map(|([j, i], children)| {
                 let mut node = Map::new();
@@ -537,7 +651,7 @@ impl File {
                 node.insert("children".into(), json!(children));
                 self.node(node)
             })
-            .collect()
+            .collect())
     }
 
     /// One primitive: its stretches in the views of its layer and the entries that name them.
@@ -661,8 +775,8 @@ impl File {
             "asset": asset,
             "scene": 0,
             "scenes": [{"name": "map", "nodes": roots}],
-            "nodes": self.nodes,
         });
+        root["nodes"] = Value::Array(self.nodes);
         let materials: Vec<Value> = self
             .materials
             .keys()
@@ -721,6 +835,7 @@ impl File {
             bytes,
             vertices: self.vertices,
             triangles: self.triangles,
+            objects: self.objects,
         })
     }
 }

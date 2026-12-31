@@ -67,6 +67,8 @@ pub struct Options {
     pub small: bool,
     /// The template trees of forests, which no file stores.
     pub trees: bool,
+    /// Write separate named objects with independent geometry for editing.
+    pub editable: bool,
     /// The city file and its terrain file inside the GLB, as they are, from which the viewer
     /// draws the map in all its looks. Other programs pass over them.
     pub source: bool,
@@ -82,6 +84,7 @@ impl Default for Options {
         Self {
             small: false,
             trees: false,
+            editable: false,
             source: true,
             threads: 0,
             limit: write::LIMIT,
@@ -129,6 +132,7 @@ pub fn export(
     cancel: &Cancel,
 ) -> Result<Export> {
     let mut city = City::read_with(file, terrain, &cancel.0)?;
+    city.editable = options.editable;
     city.threads = match options.threads {
         0 => std::thread::available_parallelism().map_or(1, usize::from),
         n => n,
@@ -136,6 +140,9 @@ pub fn export(
     let layers = layers(&city, options, cancel)?;
     cancel.check()?;
     let mut asset = meta::asset(&city)?;
+    if options.editable {
+        asset["extras"][meta::KEY]["editable"] = true.into();
+    }
     let within: Vec<&[u8]> = match options.source {
         true => [Some(file), terrain].into_iter().flatten().collect(),
         false => vec![],
@@ -146,6 +153,7 @@ pub fn export(
     let notices = meta::notices(&city)?;
     let mut report = meta::report(&city, &layers);
     let form = write::Form {
+        editable: options.editable,
         small: options.small.then_some(city.unit),
         threads: city.threads,
         limit: options.limit.min(write::LIMIT),
@@ -165,6 +173,9 @@ pub fn export(
     report["bytes"] = made.bytes.len().into();
     report["vertices"] = made.vertices.into();
     report["triangles"] = made.triangles.into();
+    if options.editable {
+        report["objects"] = serde_json::to_value(made.objects)?;
+    }
     Ok(Export {
         bytes: made.bytes,
         report,

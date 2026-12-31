@@ -28,6 +28,7 @@ many were left out for which reason, goes to the standard output as JSON.
 | `--terrain <file>` | takes a terrain file that does not lie beside the city file |
 | `--flat` | makes a flat map although there is terrain |
 | `--small` | writes places in 16 bits, in steps of 5 cm in the plane and of 1 to 4 cm in height. In the plane a building's corner stays exact, and a corner of a road or of a cut surface moves by up to 2.5 cm. The file is smaller, and only programs with the extension `KHR_mesh_quantization` open it |
+| `--editable` | gives each visible feature an independent named mesh [for editing](#editing-individual-objects) |
 | `--trees` | adds the template trees of forests, which no file of a map stores |
 | `--shapes-only` | leaves out the city file and the terrain file that lie in the GLB for the project's own viewer |
 | `--threads <n>` | works in that many threads, else in one per processor |
@@ -36,6 +37,47 @@ An input it cannot read, a terrain file of another area and a result above 4 GiB
 can hold, end it with a message and without a file. For a map that large, export the tiles of the
 set: each is a map of its own, and `origin_m` (below) says how they lie to one another. The same
 input and options give the same bytes, whatever the number of threads.
+
+## Editing individual objects
+
+Use `--editable` to select a house, a piece of road or another visible feature in an editor.
+For a dense city, start with one tile. A joined map can have hundreds of thousands of objects.
+
+```powershell
+.\glb\target\release\terrabake-glb.exe data/baked/tokyo/tiles/0_0.city.parquet --editable -o data/baked/tokyo-tile-editable.glb
+```
+
+- A layer has one named node and one independent mesh per visible input row. The walls, roof and
+  steps of a house move together. A road or rail segment stays together across square boundaries.
+  A mesh may have several primitives for different colours. The origin lies near the centre of
+  the feature, or at the foot of a tree. Each tree has its own geometry. Materials are shared,
+  so duplicate a material before changing it for just one object.
+- `buildings_42` has `extras.layer = "buildings"` and `extras.feature_index = 42`. This is the
+  zero-based row in this input layer. For an input with a matching `.ids.tsv`, look up the
+  layer and index there. Row numbers can change across bakes and between a tile and a joined map.
+- Common junctions, deck crossings, piers, arches, portals and template trees have their own
+  nodes, such as `segments_pier_7`, with `extras.generated` and `extras.index`. Bare ground
+  stays in squares. The JSON report gives `objects.<layer>.total`, `from_features` and
+  `generated` after clipping. A completely covered feature has no triangles to select.
+- The scene keeps the cuts in the ground. Moving a road leaves its cut in place. Edits affect
+  only the scene. The embedded map remains the original input. To see the scene in the project's
+  viewer, use `&shapes=1` or export with `--shapes-only`. The procedural windows, roof details,
+  lane markings and atmospheric effects of the other looks require the viewer.
+- With `--small`, an object more than about 3.2 km wide, such as a forest or a bay, stays in metres.
+- With `--trees` every template tree has its own geometry as well: Kamikōchi has 218,005 of them and
+  its GLB grows from 19,625,704 to 265,584,928 bytes.
+
+Measured on this Windows machine, release build, joined maps with terrain and embedded inputs,
+without template trees. The set is the GLB plus the two input files. The increase in bytes is
+the same for the GLB and the set.
+
+| Area | Objects | Grouped GLB, bytes | Editable GLB, bytes | Added bytes | GLB increase | Set increase |
+|---|---:|---:|---:|---:|---:|---:|
+| Boston | 159,853 | 129,989,956 | 238,700,304 | 108,710,348 | 83.63 % | 80.23 % |
+| Tokyo | 333,138 | 192,079,348 | 413,352,464 | 221,273,116 | 115.20 % | 110.44 % |
+| Osaka | 398,193 | 191,249,192 | 450,826,104 | 259,576,912 | 135.73 % | 130.19 % |
+| Bangkok | 279,881 | 145,901,576 | 333,323,460 | 187,421,884 | 128.46 % | 123.34 % |
+| Kamikōchi | 1,245 | 18,897,164 | 19,625,704 | 728,540 | 3.86 % | 3.14 % |
 
 ## What the file holds
 
@@ -86,7 +128,7 @@ What it holds:
   origin in it (`origin_m`) and in degrees (`origin_lonlat`), and the extent.
 - **Layers.** One node per layer, named as in the city file: `buildings`, `segments` (roads and
   rail with their bridges and trenches), `water_areas`, `water_lines`, `green_areas`, `land_use`,
-  `walls`, `infrastructure`, `trees`, and `ground` for what none of them covers. Below it lies one
+  `walls`, `infrastructure`, `trees`, and `ground` for what none of them covers. By default it holds one
   mesh per square of 2 000 m, so that a program can leave out what is out of sight. The node's
   extras give the features it holds and those left out, by reason.
 - **One ground.** What lies on the ground does not lie over anything: a park ends at the edge of
@@ -98,7 +140,7 @@ What it holds:
 - **Colours.** Materials, and a colour per vertex for the shade of slopes. What lies on the ground
   is marked unlit (`KHR_materials_unlit`, which a program may ignore). There are no normals, so a
   program shades every face flat, as the plain look does. There are no textures.
-- **Trees.** The mapped trees, which the plain look leaves out, are one mesh that many nodes share. They stand
+- **Trees.** The mapped trees, which the plain look leaves out, share one mesh by default. They stand
   where the city file has them, as in the other looks.
   The template trees are in the file only with `--trees`, as the node `template_trees`; without it
   a forest is a green surface.
@@ -134,7 +176,7 @@ maps it has. The C interface is [terrabake_glb.h](../glb/terrabake_glb.h), after
 job is started with the bytes of both files, polled or awaited by a notification, cancelled, and
 gives the GLB, the report, the notices or the message why there is none. The C# wrapper is
 [MapGlb.cs](../glb/csharp/MapGlb.cs) for .NET and Unity. [glb/README.md](../glb/README.md) shows
-both.
+both. Use `Options.editable` in Rust, `TBG_EDITABLE` in C or `GlbOptions.Editable` in C#.
 
 `tools/package-native.ps1 -Glb` stages the library, the header, the wrapper, the program and the
 licence texts of its crates into `dist/glb/`:

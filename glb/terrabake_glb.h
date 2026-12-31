@@ -12,6 +12,7 @@ uint32_t tbg_abi_version(void);
 #define TBG_SMALL 1u          /* places in 16 bits; a program needs KHR_mesh_quantization */
 #define TBG_TEMPLATE_TREES 2u /* the template trees of forests, which no file stores */
 #define TBG_SHAPES_ONLY 4u    /* without the city file and the terrain file inside */
+#define TBG_EDITABLE 8u       /* a separate named mesh per visible feature */
 
 /* What a job gives, by tbg_size and tbg_copy. A part a job does not have has no bytes: the
  * message is there only after a failure or a cancel, all others only after status 1. All texts

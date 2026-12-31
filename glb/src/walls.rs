@@ -1,4 +1,5 @@
 //! Walls as thin bodies that stand on the ground along their lines, and cliffs as bands on it.
+use crate::mesh::Object;
 use crate::{
     Cancel, City, Layer,
     drape::Ground,
@@ -136,6 +137,7 @@ pub fn layer(
             continue;
         }
         if !cliff {
+            patches.object = city.object(Object::Row(n));
             body(row, city, ground, &mut patches);
         }
         layer.drawn += 1;
@@ -152,12 +154,20 @@ pub fn cliffs(city: &City, _: &Ground) -> Result<Vec<Area>> {
     };
     let bands = city
         .layer(LAYER)
-        .filter(|row| row.kind == rules::CLIFF_KIND)
-        .flat_map(|row| &row.parts)
-        .map(|part| line_of(city, &part.pts))
-        .filter(|line| line.len() > 1)
-        .flat_map(|line| outline(&line, rules::CLIFF_WIDTH_M / 2.))
-        .map(|ring| Area {
+        .enumerate()
+        .filter(|(_, row)| row.kind == rules::CLIFF_KIND)
+        .flat_map(|(index, row)| row.parts.iter().map(move |part| (index, part)))
+        .flat_map(|(index, part)| {
+            let line = line_of(city, &part.pts);
+            let rings = if line.len() > 1 {
+                outline(&line, rules::CLIFF_WIDTH_M / 2.)
+            } else {
+                vec![]
+            };
+            rings.into_iter().map(move |ring| (index, ring))
+        })
+        .map(|(index, ring)| Area {
+            object: Object::Row(index),
             layer: LAYER,
             order: rules::order::CLIFFS,
             paint,
@@ -289,19 +299,23 @@ pub(crate) fn runs(line: &[[f64; 2]]) -> Vec<(Square, std::ops::Range<usize>)> {
 
 /// The meshes of a layer while it is worked out, by square and paint.
 #[derive(Default)]
-pub(crate) struct Patches(BTreeMap<(Square, Paint), Mesh>);
+pub(crate) struct Patches {
+    pub(crate) object: Object,
+    meshes: BTreeMap<(Object, Square, Paint), Mesh>,
+}
 
 impl Patches {
     pub(crate) fn mesh(&mut self, square: Square, paint: Paint) -> &mut Mesh {
-        self.0.entry((square, paint)).or_default()
+        self.meshes.entry((self.object, square, paint)).or_default()
     }
 
     pub(crate) fn finish(self) -> Vec<Patch> {
-        let patch = |((square, paint), mesh)| Patch {
+        let patch = |((object, square, paint), mesh)| Patch {
+            object,
             square,
             paint,
             mesh,
         };
-        self.0.into_iter().map(patch).collect()
+        self.meshes.into_iter().map(patch).collect()
     }
 }

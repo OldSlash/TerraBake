@@ -16,6 +16,8 @@ namespace TerraBake
         public bool TemplateTrees;
         // Without the city file and the terrain file inside, from which the TerraBake viewer draws all looks.
         public bool ShapesOnly;
+        // Give each visible feature its own named object and mesh.
+        public bool Editable;
         // 0 for one per processor. The GLB does not depend on it.
         public int Threads;
     }
@@ -75,7 +77,7 @@ namespace TerraBake
             if (tbg_abi_version() != 1)
                 throw new NotSupportedException("Install terrabake_glb.dll from the same package as MapGlb.cs.");
             uint flags = (options.Small ? 1u : 0u) | (options.TemplateTrees ? 2u : 0u) |
-                (options.ShapesOnly ? 4u : 0u);
+                (options.ShapesOnly ? 4u : 0u) | (options.Editable ? 8u : 0u);
             var export = new Pending();
             long submitted = 0;
             using (token.Register(() =>
