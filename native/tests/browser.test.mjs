@@ -266,6 +266,19 @@ browser('a bake ends when the page has too few threads for it, and leaves the ma
   assert.equal(alone.code, 0, alone.err)
 })
 
+browser('an error on a helper ends the bake with its message', async () => {
+  // a grid counts from the equator, too far away for coordinates in millimetres
+  const far = text => text.replace(/^mode = "point"/m, 'mode = "grid"').replace(/^unit_m = 0\.1/m, 'unit_m = 0.001')
+  const files = prepared(settings({ 'bake.toml': far }))
+  files.put('areas/demo.toml', Buffer.from('name = "demo"\ntiles = [[139, 22, 3950]]\n'))
+  const steps = [['fetch', 'demo', ...place(), '--bake-settings', 'bake.toml'], ['bake', 'demo', '--workers', '4']]
+  const [fetched, baked] = [await run(threads, files, steps[0], { answer }), await run(threads, files, steps[1])]
+  assert.equal(fetched.code, 0, fetched.err)
+  assert.equal(baked.code, 1)
+  assert.equal(baked.threads, 4)
+  assert.match(baked.err, /demo: chunk of the tiles .*: coordinates must lie within/)
+})
+
 browser('a lost answer is asked for again and named in the manifest', async () => {
   const files = prepared(settings())
   let lost

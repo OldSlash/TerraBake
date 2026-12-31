@@ -24,6 +24,10 @@ fn projection_sample() -> Result<()> {
             36.25999999999973
         ]
     );
+    // a point exactly 90 degrees of longitude away
+    let g = Grid::new([83.21333, 53.16972], None, 1000., 0.1)?;
+    let far = g.forward([173.2133299, 52.9381707]);
+    assert!(far.iter().all(|v| v.is_finite()), "{far:?}");
     Ok(())
 }
 

@@ -351,6 +351,13 @@ async function help ({ module, memory, call, clock }) {
       return 0
     },
     sched_yield: () => 0,
+    // an error made here asks for the environment, which holds nothing
+    environ_sizes_get (count, size) {
+      view().setUint32(count, 0, true)
+      view().setUint32(size, 0, true)
+      return 0
+    },
+    environ_get: () => 0,
     // what a thread that fails says before it stops
     fd_write (fd, buffers, count, at) {
       let n = 0

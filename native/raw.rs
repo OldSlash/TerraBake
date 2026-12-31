@@ -947,6 +947,13 @@ impl<'a> Chunk<'a> {
 
     fn polygons(&mut self, mut r: Row, shape: &Shape, ty: &str, class: &str) -> Result<()> {
         let (layer, g, s) = (r.layer, self.g, self.s);
+        if planar::polygons(shape)
+            .into_iter()
+            .all(|p| geometry::beyond(p, g))
+        {
+            // no part of it is on this side of the globe: outside the tiles
+            return Ok(());
+        }
         let scale = g.unit.recip();
         let (min, hole) = if layer == 1 {
             (s.buildings.min_area_m2, s.buildings.min_hole_area_m2)

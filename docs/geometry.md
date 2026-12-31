@@ -36,6 +36,15 @@ simplifying would move, and because rounding can break rings, so validation come
    eight times. Every sine, cosine, arctangent, inverse hyperbolic function, logarithm and
    exponent on the way comes from `native/math.rs` (see below), so the vertices are the
    same on every system.
+   The projection holds on this side of the globe only: about 90° of longitude from the central
+   meridian, near the equator, the series throws a point out of the range of the cut or folds the
+   plane, and what lies farther than 90° comes back towards the anchor. A few features of the
+   data have parts all round the globe (nature reserves of island groups), and every place within
+   their box reads them. A part of a polygon with every point more than 60° of a great circle or
+   90° of longitude from the central meridian, and all on one side of it, is therefore left out
+   before it is projected (`beyond` of `native/geometry.rs`); a feature with no other part counts
+   as outside the tiles. Across the 180th meridian a part is as near as it is on the globe. Lines
+   are projected whole: the data gives them in one part, the longest seen 70° of longitude long.
 4. **Filter** by rules that need metres, in each layer: a building's area on its whole
    projected footprint; a segment whose box lies more than 1 m outside the chunk's tiles is
    part of the height network only ([bake-layers.md](bake-layers.md)).

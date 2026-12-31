@@ -196,7 +196,8 @@ an intended change, which then shows in the diff. [native.md](native.md) gives e
   left out, the progress of four chunks, and the functions the modules take against the lists
   in [browser-bake.md](browser-bake.md). The module with threads goes the whole way too, its threads
   being Node's workers, which fail the run when they ask for a file; it bakes the same bytes with
-  1, 2, 3, 4 and 8 workers, and ends with a message on a page with too few. The test reads
+  1, 2, 3, 4 and 8 workers, and ends with a message on a page with too few and after an error on a
+  helper. The test reads
   `terrabake.wasm` and `terrabake-threads.wasm` in `dist/browser/` (`TERRABAKE_WASM` and
   `TERRABAKE_WASM_THREADS` name others); without both it passes with a note.
 - `terrabake-dev seams`, `compare`, `views` and `mask` are the seams check of a grid folder,

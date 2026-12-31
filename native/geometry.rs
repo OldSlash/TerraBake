@@ -34,6 +34,24 @@ pub fn dense(a: &[P]) -> Vec<P> {
     }
     out
 }
+/// The sine of 60 degrees: how far from the grid's central meridian a part of a polygon still is
+/// projected.
+const REACH: f64 = 0.8660254037844386;
+/// Whether a part of a polygon lies wholly on another side of the globe: every point more than 60
+/// degrees of a great circle or 90 degrees of longitude off the grid's central meridian, and all
+/// on one side of it. There the projection does not hold: near 90 degrees its series throws a
+/// point out of the range of the cut or folds the plane, and what lies farther comes back towards
+/// the anchor, so that an island would lie over the area. The sine and the cosine take a longitude
+/// across the 180th meridian as it is.
+pub fn beyond(part: &Polygon, g: &Grid) -> bool {
+    let points = &part.exterior().0;
+    let far = |c: &planar::Coord| {
+        let (sin, cos) = math::sincos((c.x - g.anchor[0]).to_radians());
+        cos <= 0. || (sin * math::sincos(c.y.to_radians()).1).abs() > REACH
+    };
+    let east = |c: &planar::Coord| c.x > g.anchor[0];
+    points.iter().all(far) && (points.iter().all(east) || !points.iter().any(east))
+}
 fn ring(a: &[P], g: &Grid) -> Vec<P> {
     dense(a).into_iter().map(|p| g.forward(p)).collect()
 }
@@ -47,7 +65,7 @@ pub fn projected(
     projected_counted(shape, g, min_area, min_hole, repair).0
 }
 /// As `projected`, with the holes closed for being smaller than `min_hole` and whether the
-/// polygon was repaired, as the figures count them.
+/// polygon was repaired, as the figures count them. A part `beyond` the plane is left out.
 pub fn projected_counted(
     shape: &Shape,
     g: &Grid,
@@ -59,6 +77,9 @@ pub fn projected_counted(
     let mut area = 0.;
     let mut closed = 0;
     for p in planar::polygons(shape) {
+        if beyond(p, g) {
+            continue;
+        }
         let rings = planar::rings(p);
         let mut kept = vec![ring(&rings[0], g)];
         for h in &rings[1..] {

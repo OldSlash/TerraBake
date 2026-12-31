@@ -121,7 +121,8 @@ fn project(lon: f64, lat: f64) -> P {
     let beta = atan(sinhcosh(asinh(s / c) - E * atanh(E * s)).0);
     let (s, c) = sincos(beta);
     let y = atanh(c * sincos(lon.to_radians()).0);
-    let x = asin(s * sinhcosh(y).1);
+    // 90 degrees off the meridian the product may round to a little more than 1
+    let x = asin((s * sinhcosh(y).1).clamp(-1., 1.));
     let [dx, dy] = series(x, y, F);
     [B * (y + dy), B * (x + dx)]
 }
