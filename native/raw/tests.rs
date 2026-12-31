@@ -216,20 +216,20 @@ fn classes_layers_kinds_and_labels() -> Result<()> {
     Ok(())
 }
 
-/// A park on the western half of a tile, and four car parks in its middle: two on the ground, of
-/// which the source gives one no level, and two below it, one of which lies wholly under the park.
-#[test]
-fn a_car_park_below_the_ground_gives_way_to_the_park_above_it() -> Result<()> {
-    use arrow_schema::{DataType as D, Field, Schema};
-    let s = settings::shipped()?;
-    let g = Grid::new([0., 0.], None, 1000., 0.1)?;
-    let square = |[w, south, e, north]: [f64; 4]| {
-        let mut b = vec![1, 3, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0];
+/// A polygon for each box in degrees, as well-known binary: a MultiPolygon.
+fn boxes(parts: &[[f64; 4]]) -> Vec<u8> {
+    let mut b = vec![1, 6, 0, 0, 0, parts.len() as u8, 0, 0, 0];
+    for &[w, south, e, north] in parts {
+        b.extend([1, 3, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0]);
         for p in [[w, south], [e, south], [e, north], [w, north], [w, south]] {
-            b.extend(g.inverse(p).into_iter().flat_map(f64::to_le_bytes));
+            b.extend(p.into_iter().flat_map(f64::to_le_bytes));
         }
-        b
-    };
+    }
+    b
+}
+/// A row of one area: its id, subtype and class, level and geometry.
+fn area(id: &str, [sub, c]: [&str; 2], level: Option<i32>, wkb: &[u8]) -> Result<RecordBatch> {
+    use arrow_schema::{DataType as D, Field, Schema};
     let dataset = D::Struct(vec![Field::new("dataset", D::Utf8, true)].into());
     let sources = Arc::new(Field::new("item", dataset, true));
     let schema = Arc::new(Schema::new(vec![
@@ -240,17 +240,79 @@ fn a_car_park_below_the_ground_gives_way_to_the_park_above_it() -> Result<()> {
         Field::new("level", D::Int32, true),
         Field::new("sources", D::List(sources.clone()), true),
     ]));
-    let row = |id: &str, [sub, c]: [&str; 2], level: Option<i32>, at: [f64; 4]| {
-        let columns: Vec<ArrayRef> = vec![
-            Arc::new(StringArray::from(vec![id])),
-            Arc::new(BinaryArray::from_vec(vec![&square(at)])),
-            Arc::new(StringArray::from(vec![sub])),
-            Arc::new(StringArray::from(vec![c])),
-            Arc::new(Int32Array::from(vec![level])),
-            Arc::new(ListArray::new_null(sources.clone(), 1)),
-        ];
-        RecordBatch::try_new(schema.clone(), columns)
+    let columns: Vec<ArrayRef> = vec![
+        Arc::new(StringArray::from(vec![id])),
+        Arc::new(BinaryArray::from_vec(vec![wkb])),
+        Arc::new(StringArray::from(vec![sub])),
+        Arc::new(StringArray::from(vec![c])),
+        Arc::new(Int32Array::from(vec![level])),
+        Arc::new(ListArray::new_null(sources, 1)),
+    ];
+    Ok(RecordBatch::try_new(schema, columns)?)
+}
+
+/// A park of several parts, some of them on the other side of the globe: the tile holds what it
+/// holds of the near parts alone, and a park with no near part lies outside the tiles.
+#[test]
+fn a_part_on_the_other_side_of_the_globe_is_left_out() -> Result<()> {
+    let s = settings::shipped()?;
+    let baked = |anchor: P, parts: &[[f64; 4]]| -> Result<_> {
+        let g = Grid::new(anchor, None, 1000., 0.1)?;
+        let mut chunk = Chunk::new(&g, &s, Tiles::from([([0, 0], vec![])]), &[5]);
+        let row = area("park", ["park", "park"], None, &boxes(parts))?;
+        chunk.row("land_use", &row, 0, &Bridges::default())?;
+        let reason = chunk.stats.last_reason().context("not counted")?;
+        let mut tiles = std::mem::take(&mut chunk.tiles);
+        chunk
+            .areas
+            .finish(&mut tiles, &g, &s.tolerance_m, &mut chunk.stats)?;
+        let rows = tiles[&[0, 0]].iter();
+        let points: Vec<Vec<Q>> = rows.map(|r| r.points().collect()).collect();
+        Ok((points, reason))
     };
+    for (anchor, far) in [
+        // some 90 degrees away on the equator: out of the range of the cut
+        ([114.158, 22.279], [-163.34, -3.73, -157.41, 2.06]),
+        // half way round the globe on the same latitude: folded back over the anchor
+        ([-15.98, 18.08], [163.07, 16.04, 170.18, 22.67]),
+        // the same from a place beside the 180th meridian
+        ([179.995, 18.08], [-4., 16.04, 3., 22.67]),
+    ] {
+        let [x, y] = anchor;
+        let near = [x + 0.002, y + 0.002, x + 0.004, y + 0.004];
+        let alone = baked(anchor, &[near])?;
+        assert_eq!(alone.0.len(), 1, "{anchor:?}");
+        assert_eq!(baked(anchor, &[near, far])?, alone, "{anchor:?}");
+        assert_eq!(baked(anchor, &[far, near])?, alone, "{anchor:?}");
+        assert_eq!(baked(anchor, &[far])?, (vec![], "outside the tiles"));
+    }
+    // near is also what lies across the 180th meridian, written with the other sign
+    let (points, _) = baked(
+        [179.995, 0.],
+        &[
+            [179.996, 0.001, 179.998, 0.002],
+            [-180., 0.001, -179.998, 0.002],
+        ],
+    )?;
+    let [lo, hi] = bounds(points.into_iter().flatten());
+    assert_eq!([lo[0] / 10, hi[0] / 10], [111, 779]);
+    Ok(())
+}
+
+/// A park on the western half of a tile, and four car parks in its middle: two on the ground, of
+/// which the source gives one no level, and two below it, one of which lies wholly under the park.
+#[test]
+fn a_car_park_below_the_ground_gives_way_to_the_park_above_it() -> Result<()> {
+    let s = settings::shipped()?;
+    let g = Grid::new([0., 0.], None, 1000., 0.1)?;
+    let square = |[w, south, e, north]: [f64; 4]| {
+        let mut b = vec![1, 3, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0];
+        for p in [[w, south], [e, south], [e, north], [w, north], [w, south]] {
+            b.extend(g.inverse(p).into_iter().flat_map(f64::to_le_bytes));
+        }
+        b
+    };
+    let row = |id, names, level, at| area(id, names, level, &square(at));
     let car_park = ["transit", "parking"];
     let mut chunk = Chunk::new(&g, &s, Tiles::from([([0, 0], vec![])]), &[5, 8]);
     for (ty, batch) in [

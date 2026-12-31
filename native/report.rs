@@ -262,6 +262,11 @@ impl Chunk {
     pub fn replace_reason(&mut self, r: &'static str) {
         self.events.last_mut().unwrap().2 = r;
     }
+    /// Why the last feature counted gives no piece.
+    #[cfg(test)]
+    pub fn last_reason(&self) -> Option<&'static str> {
+        self.events.last().map(|e| e.2)
+    }
     pub fn input(&mut self, layer: i8, id: &str, reason: &'static str, before: usize) {
         self.events.push((layer, key(id), reason, before as u32));
     }

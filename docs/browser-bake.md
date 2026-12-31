@@ -161,8 +161,10 @@ more); with `--workers 1`, and for the other commands, none.
 
 The functions of `wasi_snapshot_preview1` and `terrabake` go to the command's worker as before. A
 helper gives its instance the same names. Of them it needs `clock_time_get`, `random_get`,
-`sched_yield` and, for the message of a failure, `fd_write` on descriptor 2; the others are never
-called there and may throw.
+`sched_yield`, `environ_sizes_get` and `environ_get` with an empty environment and, for the message of
+a failure, `fd_write` on descriptor 2; the others are never called there and may throw. The
+environment is asked for when an error arises on a helper: a helper without these two functions
+stops there, and the message of the error is lost.
 
 ### In this order
 
@@ -170,7 +172,8 @@ called there and may throw.
    a memory prepares it for the thread that will run `_start`; started from a later one, the command
    would overwrite memory.
 2. It makes the N helpers, sends each the module, the memory and a small shared array, and waits
-   until each has made its instance and said so. They have to be ready before `_start`: from then on
+   until each has made its instance, with the functions a helper needs (above, `environ_sizes_get` and
+   `environ_get` among them), and said so. They have to be ready before `_start`: from then on
    the worker does not return to its event loop, without which a browser starts no worker.
 3. It calls `_start`. `thread-spawn` writes the id and `start` into the array of a waiting helper and
    wakes it.
