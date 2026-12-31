@@ -1,8 +1,8 @@
 //! The C interface of `terrabake_glb.dll` (`terrabake_glb.h`): a job makes a GLB from the bytes
 //! of a city file and of its terrain file. Both are copied before the start returns, and no panic
 //! leaves the library.
-use crate::{Options, export, jobs};
-use anyhow::{Result, ensure};
+use crate::{Options, Style, export, jobs};
+use anyhow::{Result, bail, ensure};
 use std::panic::catch_unwind;
 
 /// The flags of `tbg_start`.
@@ -10,6 +10,8 @@ const SMALL: u32 = 1;
 const TEMPLATE_TREES: u32 = 2;
 const SHAPES_ONLY: u32 = 4;
 const EDITABLE: u32 = 8;
+const NATURAL: u32 = 16;
+const MODEL: u32 = 32;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tbg_abi_version() -> u32 {
@@ -70,9 +72,16 @@ unsafe fn copied(data: *const u8, length: usize) -> Option<Vec<u8>> {
 /// A flag this library does not know ends the job with a message, so that a caller made for a
 /// later one is told why.
 fn options(flags: u32, threads: u32) -> Result<Options> {
-    let unknown = flags & !(SMALL | TEMPLATE_TREES | SHAPES_ONLY | EDITABLE);
+    let unknown = flags & !(SMALL | TEMPLATE_TREES | SHAPES_ONLY | EDITABLE | NATURAL | MODEL);
     ensure!(unknown == 0, "unknown option flags {unknown:#x}");
+    let style = match flags & (NATURAL | MODEL) {
+        0 => Style::Plain,
+        NATURAL => Style::Natural,
+        MODEL => Style::Model,
+        _ => bail!("a file has one look, not the natural and the model look at once"),
+    };
     Ok(Options {
+        style,
         small: flags & SMALL != 0,
         trees: flags & TEMPLATE_TREES != 0,
         source: flags & SHAPES_ONLY == 0,
@@ -310,7 +319,8 @@ mod tests {
             message.contains("the city file cannot be read"),
             "{message}"
         );
-        assert_eq!(failure(started(CITY, &[], 17)), "unknown option flags 0x10");
+        assert_eq!(failure(started(CITY, &[], 65)), "unknown option flags 0x40");
+        assert!(failure(started(CITY, &[], 48)).contains("one look"));
         let panics = jobs::start(None, |_| panic!("on purpose"));
         assert_eq!(failure(panics), "the export panicked");
     }

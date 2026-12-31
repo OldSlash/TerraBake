@@ -5,7 +5,9 @@
 // system and the origin, by which the named views and `&cam=` are found, and whether it lies on
 // terrain. Its layers are the named nodes of the scene. What lies on the ground has an unlit
 // material and is one surface without anything under it, so a layer of it that is switched off is
-// painted as bare ground; what stands is taken away. A GLB of another origin is drawn as it is.
+// painted as bare ground; what stands is taken away. A GLB that was exported in the natural or the model look names it
+// (`style`): it is drawn in its own materials under a light of that look, and says by `ground` in the extras of a material what lies
+// on the ground. A GLB of another origin is drawn as it is.
 import * as THREE from 'three'
 import { GLTFLoader } from './vendor/three/loaders/GLTFLoader.js'
 import { MapControls } from './vendor/three/controls/MapControls.js'
@@ -22,6 +24,8 @@ import { showBack } from './maps.js'
 import { mapAddress } from './folders.js'
 import { hasWords, number, say } from './language.js'
 import { rememberedLook } from './shell.js'
+import { SUN_WAY } from './natural-pixels.js'
+import { SUN as MODEL_SUN } from './model-fields.js'
 
 const JSON_CHUNK = 0x4E4F534A
 // the reason why a file is told to be damaged
@@ -91,6 +95,28 @@ function bareGround (terrain) {
   return material
 }
 
+// The light of a look for the shapes of a file that has it: of the sky from above and from below, of the sun, and what is behind the map.
+// Level ground in the open is as bright in it as in the look itself.
+const LIGHTS = {
+  natural: { sky: 0xdfeaff, below: 0x8a8272, up: 2, sun: 0xfff1dc, strong: 4.2, way: SUN_WAY, behind: 0xbdd3e6, curve: THREE.ACESFilmicToneMapping, bare: '#96928a' },
+  model: { sky: 0xfff6ea, below: 0xb9a68e, up: 1.45, sun: 0xffefd8, strong: 2.6, way: [MODEL_SUN.x, MODEL_SUN.y, MODEL_SUN.z], behind: 0xe6dccb, curve: THREE.NoToneMapping, bare: '#b1ac9f' }
+}
+/** The look a GLB of a map was exported in, 'natural' or 'model', or null. */
+export const styleOf = entry => (entry && Object.hasOwn(LIGHTS, entry.style ?? '') ? entry.style : null)
+
+// That light in place of the plain look's.
+function lightLook (style, scene, renderer, lighting) {
+  const { sky, below, up, sun, strong, way, behind, curve } = LIGHTS[style]
+  for (const light of scene.children.filter(child => child.isHemisphereLight)) light.removeFromParent()
+  scene.add(new THREE.HemisphereLight(sky, below, up))
+  lighting.sun.color.set(sun)
+  lighting.sun.intensity = strong
+  lighting.sun.position.set(...way).multiplyScalar(4700)
+  scene.background.set(behind)
+  lighting.fog.color.set(behind)
+  renderer.toneMapping = curve
+}
+
 // The meshes of a layer; what stands many times, a tree in each of thousands of nodes, is drawn at once.
 function gather (node) {
   const by = new Map()
@@ -112,14 +138,16 @@ function gather (node) {
   })
 }
 
-/** The layers of an exported map, dressed as the plain look has them: name -> { meshes, features,
- * show (on) }. */
-export function layersOf (scene, terrain) {
+/** The layers of an exported map, dressed as the plain look has them, or with a `style` in the materials of the file: name ->
+ * { meshes, features, show (on) }. A mesh that lies on the ground has `userData.lies`. */
+export function layersOf (scene, terrain, style = null) {
   const layers = new Map()
-  const bare = bareGround(terrain)
+  const bare = style ? new THREE.MeshLambertMaterial({ color: LIGHTS[style].bare, side: THREE.DoubleSide, flatShading: true }) : bareGround(terrain)
   const dressed = new Map() // a material of the file and the layer -> that of the plain look
+  const lies = material => (style ? Boolean(material.userData.ground) : material.isMeshBasicMaterial)
   const dress = (name, material) => {
-    const lying = material.isMeshBasicMaterial
+    if (style) return material
+    const lying = lies(material)
     const key = `${lying || name === 'buildings' ? name : ''}/${material.uuid}`
     if (dressed.has(key)) return dressed.get(key)
     let out = material
@@ -135,13 +163,16 @@ export function layersOf (scene, terrain) {
   }
   for (const node of scene.children) {
     const meshes = gather(node)
-    for (const mesh of meshes) mesh.userData.own = mesh.material = dress(node.name, mesh.material)
+    for (const mesh of meshes) {
+      mesh.userData.lies = lies(mesh.material)
+      mesh.userData.own = mesh.material = dress(node.name, mesh.material)
+    }
     layers.set(node.name, {
       meshes,
       features: node.userData.features ?? null,
       show (on) {
         for (const mesh of meshes) {
-          if (mesh.userData.own.isMeshBasicMaterial) mesh.material = on ? mesh.userData.own : bare
+          if (mesh.userData.lies) mesh.material = on ? mesh.userData.own : bare
           else mesh.visible = on
         }
       }
@@ -163,7 +194,7 @@ const AROUND = [0.001, 0.1, 1, 3, 6, 10, 14]
  */
 export function groundAt (layers, { origin_m: origin, extent_m: [west, south, east, north] }, x, y) {
   const step = DEFAULT_TERRAIN_STEP_M
-  const lying = [...layers].flatMap(([name, { meshes }]) => (name === 'segments' ? [] : meshes.filter(mesh => mesh.userData.own.isMeshBasicMaterial)))
+  const lying = [...layers].flatMap(([name, { meshes }]) => (name === 'segments' ? [] : meshes.filter(mesh => mesh.userData.lies)))
   const ray = new THREE.Raycaster()
   const corners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]
   const point = (i, j) => {
@@ -248,13 +279,16 @@ export async function showGlb (source, { carryPlace, params, light, views, state
   source.bytes = null
   const scene = new THREE.Scene()
   const lighting = new CityLighting(scene, renderer)
+  const style = styleOf(entry)
+  if (style) lightLook(style, scene, renderer, lighting)
   scene.add(model)
   model.updateMatrixWorld(true)
 
   let pose
   let layers = new Map()
   if (entry) {
-    layers = layersOf(model, entry.terrain)
+    layers = layersOf(model, entry.terrain, style)
+    state.style = style ?? 'plain'
     state.layers = {}
     for (const [name, layer] of layers) {
       state.layers[name] = drawn(name, params)

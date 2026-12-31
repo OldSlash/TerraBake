@@ -8,13 +8,20 @@
 use crate::{
     City,
     city::Terrain,
-    rules::{SHADE_GAIN, SHADE_MAX, SHADE_MIN, SUN, TERRAIN_STEP_M},
+    looks::{
+        Dress,
+        land::{self, Land},
+    },
+    rules::{MOUNTAIN_M, SHADE_GAIN, SHADE_MAX, SHADE_MIN, SUN, TERRAIN_STEP_M},
     shape::{self, Grid, Mesh, over_triangle},
 };
 use std::collections::BTreeMap;
 
 pub struct Ground {
     mesh: Option<Drawn>,
+    dress: Dress,
+    /// How the ground of a look is painted; none in the plain one.
+    land: Option<Land>,
 }
 
 /// The drawn ground and the grid under it.
@@ -75,16 +82,44 @@ impl Drawn {
 impl Ground {
     /// The ground of a map without terrain.
     pub(crate) fn level() -> Ground {
-        Ground { mesh: None }
+        Ground {
+            mesh: None,
+            dress: Dress::default(),
+            land: None,
+        }
     }
 
     pub fn new(city: &City) -> Ground {
-        Ground {
-            mesh: city
-                .terrain
-                .as_ref()
-                .map(|terrain| Drawn::new(terrain, city.origin_m(), Some(city))),
+        let terrain = city.terrain.as_ref();
+        let mut out = Ground {
+            mesh: terrain.map(|terrain| Drawn::new(terrain, city.origin_m(), Some(city))),
+            ..Ground::level()
+        };
+        out.dress = Dress {
+            style: city.style,
+            high: out.highest() > MOUNTAIN_M,
+        };
+        if !out.dress.plain() {
+            let mesh = out.mesh.as_ref().map(|own| &own.mesh);
+            out.land = Some(Land::new(city, mesh, out.dress));
         }
+        out
+    }
+
+    /// How the things that stand on it are painted.
+    pub fn dress(&self) -> &Dress {
+        &self.dress
+    }
+
+    /// How itself is painted in a look.
+    pub fn land(&self) -> Option<&Land> {
+        self.land.as_ref()
+    }
+
+    /// The way the drawn ground faces at a point: east, north, up.
+    pub fn normal_at(&self, p: [f64; 2]) -> [f64; 3] {
+        let mesh = self.mesh.as_ref();
+        mesh.map_or([0., 0., 1.], |own| land::normal(&own.mesh, p))
     }
 
     /// The ground of a terrain whose first point lies on its lines, for tests.
@@ -92,6 +127,7 @@ impl Ground {
     pub(crate) fn over(terrain: Option<&Terrain>) -> Ground {
         Ground {
             mesh: terrain.map(|terrain| Drawn::new(terrain, [0., 0.], None)),
+            ..Ground::level()
         }
     }
 

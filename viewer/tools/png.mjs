@@ -1,9 +1,9 @@
 // PNG decoding and the screenshot checks, with no package: zlib from Node, the five row
-// filters, 8-bit RGB or RGBA without interlace (what Chromium writes for a screenshot).
+// filters, 8-bit grey, RGB or RGBA without interlace (what Chromium writes for a screenshot).
 
 import { deflateSync, inflateSync } from 'node:zlib'
 
-const SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+export const SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 
 export class PngError extends Error {}
 
@@ -32,7 +32,8 @@ export function decodePng (bytes) {
       if (depth !== 8 || body[12] !== 0) throw new PngError('only 8-bit, non-interlaced PNG files are read')
       if (colour === 6) channels = 4
       else if (colour === 2) channels = 3
-      else throw new PngError('only RGB and RGBA PNG files are read')
+      else if (colour === 0) channels = 1
+      else throw new PngError('only grey, RGB and RGBA PNG files are read')
     } else if (type === 'IDAT') {
       idat.push(body)
     } else if (type === 'IEND') {
@@ -82,8 +83,8 @@ export function decodePng (bytes) {
     for (let px = 0; px < width; px++) {
       const o = (y * width + px) * 4
       out[o] = line[px * channels]
-      out[o + 1] = line[px * channels + 1]
-      out[o + 2] = line[px * channels + 2]
+      out[o + 1] = line[px * channels + (channels > 1 ? 1 : 0)]
+      out[o + 2] = line[px * channels + (channels > 1 ? 2 : 0)]
       out[o + 3] = channels === 4 ? line[px * channels + 3] : 255
     }
     previous.set(line)
@@ -149,7 +150,7 @@ function crc (bytes) {
   return (c ^ 0xFFFFFFFF) >>> 0
 }
 
-function chunk (type, body) {
+export function chunk (type, body) {
   const head = Buffer.alloc(8)
   head.writeUInt32BE(body.length, 0)
   head.write(type, 4, 'latin1')

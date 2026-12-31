@@ -1,4 +1,5 @@
 //! A city file and its terrain read into memory, with places counted from the middle of the map.
+use crate::looks::Style;
 use anyhow::{Context, Result, bail, ensure};
 use arrow_array::types::{Int8Type, Int32Type};
 use serde_json::Value;
@@ -28,6 +29,8 @@ pub struct City {
     pub threads: usize,
     /// Keep features apart through all the steps that normally combine them.
     pub editable: bool,
+    /// The look its things are painted in.
+    pub style: Style,
     layers: [Range<usize>; LAYERS.len()],
 }
 
@@ -117,6 +120,7 @@ impl City {
             terrain,
             threads: 1,
             editable: false,
+            style: Style::Plain,
             layers,
         })
     }

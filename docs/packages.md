@@ -256,7 +256,7 @@ draws; the parts `street_widths`, `openings::Corrected` and `road_room::fitted` 
   notices), `write` (the GLB), `jobs` and `abi` (the C interface of `terrabake_glb.dll`,
   [terrabake_glb.h](../glb/terrabake_glb.h)).
 - Public functions: `export(city, terrain, options, cancel)` gives an `Export` (the bytes, the
-  report, the notices); `Options` (`small`, `trees`, `editable`, `source`, `threads`) and `Cancel`.
+  report, the notices); `Options` (`small`, `trees`, `editable`, `style`, `source`, `threads`) and `Cancel`.
 
 ## Extension points
 

@@ -7,7 +7,7 @@ use crate::{
     drape::Ground,
     ground::Area,
     lines::miters,
-    mesh::{Paint, square_of},
+    mesh::square_of,
     rules,
     walls::{Patches, line_of, runs},
 };
@@ -118,7 +118,7 @@ pub fn layer(city: &City, ground: &Ground, cancel: &Cancel) -> Result<Layer> {
 }
 
 /// The areas, in the order the viewer draws them: by their first point.
-pub fn flat(city: &City, _: &Ground) -> Result<Vec<Area>> {
+pub fn flat(city: &City, ground: &Ground) -> Result<Vec<Area>> {
     let mut rows: Vec<_> = city
         .layer(LAYER)
         .enumerate()
@@ -139,12 +139,10 @@ pub fn flat(city: &City, _: &Ground) -> Result<Vec<Area>> {
                     object: Object::Row(index),
                     layer: LAYER,
                     order: rules::order::WORKS,
-                    paint: Paint {
-                        colour,
-                        unlit: true,
-                    },
+                    paint: ground.dress().paint(colour, true),
                     rings: vec![ring(part)],
                     heights: vec![],
+                    chart: None,
                 }),
             }
             own = true;
@@ -171,13 +169,7 @@ fn cable(
         [east, height + ground.height_at([east, north]), -north]
     };
     for (square, edges) in runs(line) {
-        let mesh = patches.mesh(
-            square,
-            Paint {
-                colour,
-                unlit: false,
-            },
-        );
+        let mesh = patches.mesh(square, ground.dress().paint(colour, false));
         let first = mesh.places.len() as u32;
         mesh.places
             .extend((edges.start..=edges.end).flat_map(|i| [edge(i, 1.), edge(i, -1.)]));
@@ -193,10 +185,7 @@ fn cable(
 fn column([east, north]: [f64; 2], height: f64, ground: &Ground, patches: &mut Patches) {
     let mesh = patches.mesh(
         square_of([east, north]),
-        Paint {
-            colour: rules::TOWER_COLOUR,
-            unlit: false,
-        },
+        ground.dress().paint(rules::TOWER_COLOUR, false),
     );
     let first = mesh.places.len() as u32;
     let half = rules::TOWER_WIDTH_M / 2.;

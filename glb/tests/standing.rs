@@ -268,7 +268,7 @@ fn lines_hang_and_towers_stand() {
                 .iter()
                 .map(|t| t.map(|i| i - 8 * k as u32))
                 .collect(),
-            shades: None,
+            ..Mesh::default()
         };
         assert!(faces_out(&own, middle));
         assert_eq!(own.places.iter().map(|p| p[1]).fold(0., f64::max), height);

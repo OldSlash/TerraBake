@@ -12,6 +12,8 @@
 
 The first line takes `tokyo.terrain.parquet` when it lies beside the city file and writes `tokyo.glb`, with the notices `tokyo.glb.NOTICE.txt` and `tokyo.glb.terrain.NOTICE.txt` beside it. `--help` lists the options. The report, what was drawn and what was left out by layer, goes to the standard output as JSON.
 
+`--style natural` or `--style model` gives the map the windows, road markings, roofs and trees of that look of the viewer, in textures inside the file. It goes together with every other option.
+
 With `--editable`, select a house such as `buildings_42` or a road or rail segment such as `segments_19` by name. The number is its zero-based row in the input layer. Each visible feature has its own mesh. Shared junctions and piers are separate objects. Materials can be shared. Moving a road leaves its cut in the ground. For a large map, open one tile at a time. Use `--shapes-only` to omit the embedded inputs if the editor only needs the scene.
 
 ## From C#
@@ -38,7 +40,7 @@ foreach (GlbNotice notice in map.Notices)
 
 ## From C
 
-`terrabake_glb.h` gives the functions. Pass `TBG_EDITABLE` to get separate objects. `tbg_start` copies both files and starts a job, `tbg_poll` gives its status or the notification signals its end, `tbg_size` and `tbg_copy` give its parts (the GLB, the report, the message, the notices) and `tbg_release` frees it. At most 4 jobs run and 32 are held at a time. Cancellation is cooperative: wait for the job's end. Release every job before the library is unloaded.
+`terrabake_glb.h` gives the functions. Pass `TBG_EDITABLE` to get separate objects, and `TBG_NATURAL` or `TBG_MODEL` for a look. `tbg_start` copies both files and starts a job, `tbg_poll` gives its status or the notification signals its end, `tbg_size` and `tbg_copy` give its parts (the GLB, the report, the message, the notices) and `tbg_release` frees it. At most 4 jobs run and 32 are held at a time. Cancellation is cooperative: wait for the job's end. Release every job before the library is unloaded.
 
 ## Notices
 

@@ -9,7 +9,7 @@ import './tools/words.mjs'
 
 // the page's import map
 registerHooks({ resolve: (name, context, next) => next(name === 'three' ? new URL('./vendor/three/three.module.js', import.meta.url).href : name, context) })
-const { cameraOf, drawn, entryOf, glbJson, groundAt, layersOf } = await import('./glb.js')
+const { cameraOf, drawn, entryOf, glbJson, groundAt, layersOf, styleOf } = await import('./glb.js')
 const { GLTFLoader } = await import('./vendor/three/loaders/GLTFLoader.js')
 
 const system = { projection: 'transverse-mercator', ellipsoid: 'WGS84', latitude_of_origin: 42.355, longitude_of_origin: -71.07, scale_factor: 1, false_easting: 0, false_northing: 0 }
@@ -156,10 +156,10 @@ test('the ground under the camera is that of the mesh, also under a road or over
     geometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(places), 3))
     geometry.setIndex([...places.keys()].slice(0, places.length / 3))
     const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial())
-    mesh.userData.own = mesh.material
+    Object.assign(mesh.userData, { own: mesh.material, lies: true })
     const road = new THREE.Mesh(new THREE.BoxGeometry(50, 1, 50), mesh.material)
     road.position.y = 99
-    road.userData.own = mesh.material
+    Object.assign(road.userData, { own: mesh.material, lies: true })
     road.updateMatrixWorld()
     return new Map([['ground', { meshes: [mesh] }], ['segments', { meshes: [road] }]])
   }
@@ -172,4 +172,26 @@ test('the ground under the camera is that of the mesh, also under a road or over
   for (const [x, y] of [[3, 11], [-37.5, -8], [40, 60], [20, 20], [-99, 79], [104, -83]]) same(whole, x, y)
   for (const [x, y] of [[3, 1], [12, 17], [19.9, 0.1], [-60, 5]]) same(cut, x, y)
   assert.equal(groundAt(new Map(), map, 0, 0), 0)
+})
+
+test('the shapes of a file with a look keep its materials', async () => {
+  assert.equal(styleOf({ style: 'model' }), 'model')
+  for (const entry of [null, {}, { style: 'plain' }, { style: 'toString' }]) assert.equal(styleOf(entry), null)
+  const [ground, house] = [{ ground: true }, {}].map(userData => Object.assign(new THREE.MeshStandardMaterial(), { userData }))
+  const scene = new THREE.Group()
+  for (const [name, material] of [['land_use', ground], ['buildings', house]]) {
+    const node = Object.assign(new THREE.Group(), { name })
+    scene.add(node.add(new THREE.Mesh(new THREE.BufferGeometry(), material)))
+  }
+  const layers = layersOf(scene, true, 'natural')
+  const [[lying], [standing]] = ['land_use', 'buildings'].map(name => layers.get(name).meshes)
+  assert.equal(lying.material, ground)
+  assert.equal(standing.material, house)
+  for (const layer of layers.values()) layer.show(false)
+  assert.notEqual(lying.material, ground) // bare ground in its place
+  assert.ok(lying.visible)
+  assert.ok(!standing.visible)
+  for (const layer of layers.values()) layer.show(true)
+  assert.equal(lying.material, ground)
+  assert.ok(standing.visible)
 })

@@ -3,7 +3,7 @@
 //
 //   ?file=/data/baked/tokyo.city.parquet   the city file
 //   ?file=/data/tokyo.glb                  a GLB made of one: from the files inside it, in every look
-//   ?file=/data/tokyo.glb&shapes=1         the shapes a GLB holds, as other programs see them, in the plain look
+//   ?file=/data/tokyo.glb&shapes=1         the shapes a GLB holds, as other programs see them, in the look it has
 //                                          (glb.js): &view=, &cam=, &layers= and &trees= go with it
 //   ?file=/data/baked/tokyo/set.json       a tile set, by the link of its set.json
 //   ?file=/data/baked/grid/set.json&strip=139

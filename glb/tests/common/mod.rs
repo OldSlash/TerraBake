@@ -16,6 +16,8 @@ pub struct Part {
     pub node: String,
     pub places: Vec<[f64; 3]>,
     pub colours: Option<Vec<[u8; 4]>>,
+    /// Where the vertices lie in the texture.
+    pub coords: Option<Vec<[f32; 2]>>,
     pub triangles: Vec<[u32; 3]>,
     pub material: Value,
 }
@@ -49,7 +51,7 @@ impl Glb {
         let view = &self.root["bufferViews"][index(&accessor["bufferView"])];
         let number = |v: &Value| v.as_u64().unwrap_or(0) as usize;
         let width = match accessor["componentType"].as_u64().unwrap() {
-            5121 => 1,
+            5120 | 5121 => 1,
             5122 | 5123 => 2,
             5125 | 5126 => 4,
             other => panic!("component type {other}"),
@@ -57,6 +59,7 @@ impl Glb {
         let size = width
             * match accessor["type"].as_str().unwrap() {
                 "SCALAR" => 1,
+                "VEC2" => 2,
                 "VEC3" => 3,
                 "VEC4" => 4,
                 other => panic!("type {other}"),
@@ -164,6 +167,16 @@ impl Glb {
             })
             .collect();
         assert!(numbers.iter().all(|n| (*n as usize) < own.len()));
+        let coords = p["attributes"].get("TEXCOORD_0").map(|c| {
+            let elements = self.elements(c);
+            let float = |b: &[u8]| f32::from_le_bytes(b.try_into().unwrap());
+            let coords: Vec<[f32; 2]> = elements
+                .iter()
+                .map(|b| [float(&b[..4]), float(&b[4..])])
+                .collect();
+            assert_eq!(coords.len(), own.len());
+            coords
+        });
         let colours = p["attributes"].get("COLOR_0").map(|c| {
             let all: Vec<[u8; 4]> = self
                 .elements(c)
@@ -178,6 +191,7 @@ impl Glb {
             node: node.into(),
             places: own.into_iter().map(here).collect(),
             colours,
+            coords,
             triangles: numbers.as_chunks::<3>().0.to_vec(),
             material: self.root["materials"][index(&p["material"])].clone(),
         }

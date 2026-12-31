@@ -29,6 +29,7 @@ many were left out for which reason, goes to the standard output as JSON.
 | `--flat` | makes a flat map although there is terrain |
 | `--small` | writes places in 16 bits, in steps of 5 cm in the plane and of 1 to 4 cm in height. In the plane a building's corner stays exact, and a corner of a road or of a cut surface moves by up to 2.5 cm. The file is smaller, and only programs with the extension `KHR_mesh_quantization` open it |
 | `--editable` | gives each visible feature an independent named mesh [for editing](#editing-individual-objects) |
+| `--style <look>` | `natural` or `model`: the map in [a look of the viewer](#looks), with windows, road markings, roofs and trees in the file's own materials and textures. Without it, or with `plain`, one flat colour a surface |
 | `--trees` | adds the template trees of forests, which no file of a map stores |
 | `--shapes-only` | leaves out the city file and the terrain file that lie in the GLB for the project's own viewer |
 | `--threads <n>` | works in that many threads, else in one per processor |
@@ -61,8 +62,9 @@ For a dense city, start with one tile. A joined map can have hundreds of thousan
   `generated` after clipping. A completely covered feature has no triangles to select.
 - The scene keeps the cuts in the ground. Moving a road leaves its cut in place. Edits affect
   only the scene. The embedded map remains the original input. To see the scene in the project's
-  viewer, use `&shapes=1` or export with `--shapes-only`. The procedural windows, roof details,
-  lane markings and atmospheric effects of the other looks require the viewer.
+  viewer, use `&shapes=1` or export with `--shapes-only`.
+- With `--style` a house has its windows and its roof in the same mesh, and they move with it. Its colours stand at its
+  vertices (`COLOR_0`), which it shares with no other object; the texture is multiplied with them.
 - With `--small`, an object more than about 3.2 km wide, such as a forest or a bay, stays in metres.
 - With `--trees` every template tree has its own geometry as well: Kamikōchi has 218,005 of them and
   its GLB grows from 19,625,704 to 265,584,928 bytes.
@@ -78,6 +80,69 @@ the same for the GLB and the set.
 | Osaka | 398,193 | 191,249,192 | 450,826,104 | 259,576,912 | 135.73 % | 130.19 % |
 | Bangkok | 279,881 | 145,901,576 | 333,323,460 | 187,421,884 | 128.46 % | 123.34 % |
 | Kamikōchi | 1,245 | 18,897,164 | 19,625,704 | 728,540 | 3.86 % | 3.14 % |
+
+## Looks
+
+```powershell
+.\glb\target\release\terrabake-glb.exe data/baked/tokyo.city.parquet --style natural -o data/baked/tokyo-natural.glb
+.\glb\target\release\terrabake-glb.exe data/baked/tokyo/tiles/0_0.city.parquet --style model --editable -o data/baked/tokyo-tile-model.glb
+```
+
+Both looks need nothing but glTF 2.0: lit materials, textures inside the file, no extension. The shapes are those of the
+plain look. The report and `asset.extras.terrabake.style` name the look.
+
+- **Houses** (`looks/houses.rs`, `looks/fronts.rs`) have the kind of front, the colours and the number of storeys the
+  viewer gives them. A front is one picture that repeats along the wall in whole bays and holds the walls of one storey, of two and so on
+  over one another, so that a wall is one rectangle, that of a tower a few. The base on a slope has no windows.
+- **Roads and rail** have their lane lines, tracks, sleepers and treads as textures along the way. The lines end at the
+  surface of a junction. The textures are made for a usual width of their number of lanes and stretch with the road.
+- **The ground** (`looks/land.rs`) has its colours at the points of its mesh, every 20 m, and between them they go over into one
+  another: the edge of a rock face is soft. Finer patterns are tiled textures. Beside the waters of a mountain lies a band of gravel.
+- **Trees** (`looks/trees.rs`) are round crowns and cones on the model, and trees with foliage cut out of a texture (`alphaMode` `MASK`)
+  in the natural look. With `--trees` those of the forests stand on the 20 m grid of the template trees, thinner than in the
+  viewer, which has one every 7.6 m in the natural look.
+- **Materials.** All are lit, matt but for water and glass, none is metallic, since metal is black in a program without an
+  environment. What lies on the ground has `extras.ground`. The colours of houses, ground and trees stand at the vertices (`COLOR_0`),
+  which glTF 2.0 has multiplied with the texture; a program that leaves them out shows pale houses. three.js uses them (tried), and Unity's
+  glTFast lists them as supported in all its pipelines (by its documentation, not tried). For Blender, Godot and Unreal nothing was
+  confirmed: look at the vertex colours of the material first when a map comes out pale there.
+- **The textures** (`glb/textures/`, 45 pictures of 656 KB in all) are made by `viewer/tools/glb-textures.mjs` from the viewer's
+  own patterns, with `layout.json`, which says what lies where. A file holds only those it uses.
+
+What a file cannot hold belongs to the scene of the program: shadows, the shade between houses, haze, sky, moving water and its mirror. In the
+viewer panes and water mirror the sky; here glass and water have some of it in their colour. Machine rooms and hatches on the roofs of the
+natural look, pavements along the roads and the fading of small things from afar are left out too. The dashes of a lane
+begin at the start of its road and not in the middle between two junctions.
+
+What each look adds to the file and to the set of an area (the GLB and its two input files), against the same form in the plain look. Joined
+maps on terrain with the mapped trees and without the template trees:
+
+| Area | Look | GLB, bytes | Added | GLB | Set | Editable, bytes | Added | GLB | Set |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Boston | natural | 241,262,404 | 111,272,448 | 85.6 % | 82.1 % | 502,287,324 | 263,587,020 | 110.4 % | 107.9 % |
+| Boston | model | 203,574,136 | 73,584,180 | 56.6 % | 54.3 % | 335,547,780 | 96,847,476 | 40.6 % | 39.7 % |
+| Tokyo | natural | 372,637,008 | 180,557,660 | 94.0 % | 90.1 % | 715,335,384 | 301,982,920 | 73.1 % | 71.6 % |
+| Tokyo | model | 345,579,424 | 153,500,076 | 79.9 % | 76.6 % | 606,700,032 | 193,347,568 | 46.8 % | 45.9 % |
+| Osaka | natural | 383,038,616 | 191,789,424 | 100.3 % | 96.2 % | 773,979,060 | 323,152,956 | 71.7 % | 70.4 % |
+| Osaka | model | 366,162,312 | 174,913,120 | 91.5 % | 87.7 % | 670,477,352 | 219,651,248 | 48.7 % | 47.9 % |
+| Bangkok | natural | 283,747,288 | 137,845,712 | 94.5 % | 90.7 % | 641,286,148 | 307,962,688 | 92.4 % | 90.7 % |
+| Bangkok | model | 267,512,828 | 121,611,252 | 83.4 % | 80.0 % | 497,020,328 | 163,696,868 | 49.1 % | 48.2 % |
+| Kamikōchi | natural | 32,786,636 | 13,889,472 | 73.5 % | 59.9 % | 33,554,616 | 13,928,912 | 71.0 % | 58.2 % |
+| Kamikōchi | model | 25,293,864 | 6,396,700 | 33.9 % | 27.6 % | 26,044,244 | 6,418,540 | 32.7 % | 26.8 % |
+
+Time and peak memory of the grouped form with 24 threads, on the same Windows computer as below:
+
+| Area | Plain | Natural | Model |
+|---|---:|---:|---:|
+| Boston | 2.71 s, 760 MiB | 3.21 s, 842 MiB | 3.05 s, 755 MiB |
+| Tokyo | 3.55 s, 930 MiB | 4.16 s, 1,039 MiB | 4.01 s, 943 MiB |
+| Osaka | 3.37 s, 894 MiB | 4.22 s, 973 MiB | 4.03 s, 929 MiB |
+| Bangkok | 2.56 s, 676 MiB | 3.07 s, 783 MiB | 3.01 s, 698 MiB |
+| Kamikōchi | 0.48 s, 108 MiB | 0.55 s, 136 MiB | 0.52 s, 123 MiB |
+
+A change of a look in the viewer has to be made here too. Tests compare the textures, the colours of roads, land use and structures, and 1,024 houses drawn by the
+viewer's shaders (`glb/tests/houses.json`, written by `viewer/tools/house-looks.mjs`). The colours of the ground, the water and the
+trees are carried over by hand and are held by no test.
 
 ## What the file holds
 
@@ -102,7 +167,7 @@ walks (`deck_plate.rs`, `deck_floor.rs`), and the walls that are the parapet of 
 
 Turns are round and the mouths of streets on a slope lean as in the viewer (`lines.rs`). An upright face stands wherever
 a road lies higher or lower than what is beside it, so where a street comes in only for what is left of the step. Lane
-lines are paint of the natural look, which the export has not.
+lines are paint of the natural look.
 
 The ground is open over a trench only where its floor lies under the drawn ground (`under_ground` of `decks.rs`): a line that is
 below its own level may run high over a bank that falls away. The viewer draws the upright faces beside roads without depth, so
@@ -139,7 +204,7 @@ What it holds:
   be cut into triangles is left out and counted, never filled roughly.
 - **Colours.** Materials, and a colour per vertex for the shade of slopes. What lies on the ground
   is marked unlit (`KHR_materials_unlit`, which a program may ignore). There are no normals, so a
-  program shades every face flat, as the plain look does. There are no textures.
+  program shades every face flat, as the plain look does. There are no textures. The [looks](#looks) differ in all of this.
 - **Trees.** The mapped trees, which the plain look leaves out, share one mesh by default. They stand
   where the city file has them, as in the other looks.
   The template trees are in the file only with `--trees`, as the node `template_trees`; without it
@@ -176,7 +241,8 @@ maps it has. The C interface is [terrabake_glb.h](../glb/terrabake_glb.h), after
 job is started with the bytes of both files, polled or awaited by a notification, cancelled, and
 gives the GLB, the report, the notices or the message why there is none. The C# wrapper is
 [MapGlb.cs](../glb/csharp/MapGlb.cs) for .NET and Unity. [glb/README.md](../glb/README.md) shows
-both. Use `Options.editable` in Rust, `TBG_EDITABLE` in C or `GlbOptions.Editable` in C#.
+both. Use `Options.editable` in Rust, `TBG_EDITABLE` in C or `GlbOptions.Editable` in C#; for a look `Options.style`,
+`TBG_NATURAL` or `TBG_MODEL`, and `GlbOptions.Style`.
 
 `tools/package-native.ps1 -Glb` stages the library, the header, the wrapper, the program and the
 licence texts of its crates into `dist/glb/`:

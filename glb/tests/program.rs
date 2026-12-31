@@ -121,6 +121,22 @@ fn refusals_leave_no_file() {
         (2, &["area.city.parquet", "--threads", "0"], "--threads"),
         (
             2,
+            &["area.city.parquet", "--style", "realistic"],
+            "no look is called",
+        ),
+        (
+            2,
+            &[
+                "area.city.parquet",
+                "--style",
+                "model",
+                "--style",
+                "natural",
+            ],
+            "one look, not two",
+        ),
+        (
+            2,
             &["area.city.parquet", "--flat", "--terrain", "x"],
             "exclude",
         ),
@@ -146,4 +162,26 @@ fn refusals_leave_no_file() {
         );
     }
     assert!(folder.names().is_empty(), "{:?}", folder.names());
+}
+
+#[test]
+fn a_look_by_its_name() {
+    let folder = Folder::new("look");
+    fs::write(
+        folder.0.join("map.city.parquet"),
+        golden("full.city.parquet"),
+    )
+    .unwrap();
+    for style in ["plain", "natural", "model"] {
+        let output = run(
+            &folder.0,
+            &["map.city.parquet", "--style", style, "-o", "out.glb"],
+        );
+        assert!(output.status.success(), "{}", told(&output));
+        let glb = Glb::parse(&fs::read(folder.0.join("out.glb")).unwrap());
+        let named = &glb.root["asset"]["extras"]["terrabake"]["style"];
+        assert_eq!(named.as_str().unwrap_or("plain"), style);
+        // (its houses are too low for a front of the model look)
+        assert_eq!(glb.root.get("textures").is_some(), style == "natural");
+    }
 }
