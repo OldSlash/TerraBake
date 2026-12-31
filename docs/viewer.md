@@ -268,7 +268,7 @@ What is drawn (meshes, terrain, markings, the drawing order) is in
 - `language.js` and `words/`: the languages of the page.
   - Every text of the interface stands in `words/<code>.json` under a key, a value in braces (`{count}`), a text that
     depends on a number as an object by plural form (`one`, `few`, `many`, `other`, those that `Intl.PluralRules` has for
-    the language). `words/languages.json` names the 24 languages in themselves, in the order they are offered. The modules
+    the language). `words/languages.json` names the 25 languages in themselves, in the order they are offered. The modules
     hold keys: `say(key, values)` gives the text, `number` a number as the language writes it. English in this document
     is what `words/en.json` says.
   - The language of a page (`languageOf`): `?lang=<code>` in the address, else the one kept on this computer, else the

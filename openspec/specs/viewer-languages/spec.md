@@ -10,7 +10,7 @@ The languages of the viewer and its bake panel: which there are, where their wor
 
 The viewer SHALL offer its interface in English, Bulgarian, Croatian, Czech, Danish, Dutch, Finnish, French,
 German, Greek, Hungarian, Italian, Polish, Portuguese, Romanian, Russian, Slovak, Spanish, Swedish, Brazilian
-Portuguese, Simplified Chinese, Traditional Chinese, Japanese and Korean.
+Portuguese, Simplified Chinese, Traditional Chinese, Japanese, Korean and Thai.
 
 #### Scenario: Map in German
 
